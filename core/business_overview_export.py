@@ -23,10 +23,12 @@ from reportlab.platypus import (
 from .models import (
     Customer, House, Employee, Department, Supplier,
     WorkEntry, VillaProgram, Invoice,
-    CustomerPayment, SupplierPayment, Ownership,
+    CustomerPayment, SupplierPayment, Ownership, IKA, IkaGift, Company_Gas, DepartmentCost,
 )
 
-from .customer_statement_export import _build_pdf
+from .customer_statement_export import _build_pdf, _display_date
+from .material_billing import customer_movements, money as round_money
+from .services import monthly_employee_expenses, department_program_revenue, PROGRAM_DEPARTMENTS, get_month_dates
 
 
 ZERO = Decimal("0")
@@ -168,7 +170,7 @@ class RevenueBarChart(Flowable):
             canvas.setFillColor(NAVY)
             canvas.setFont(normal, 7)
             canvas.drawCentredString(
-                x, bottom - 14, str(period)[2:]
+                x, bottom - 14, str(_display_date(period))
             )
 
             if value:
@@ -282,10 +284,10 @@ def create_pdf(title, subtitle, sections):
             for row in rows:
                 matrix.append([
                     Paragraph(
-                        escape(str(value if value is not None else "")),
+                        escape(str(_display_date(value) if headers[index] in ("Date", "Month", "Period", "From", "To", "Work date", "Invoice date", "Payment date") else (value if value is not None else ""))),
                         cell_style,
                     )
-                    for value in row
+                    for index, value in enumerate(row)
                 ])
 
             if len(matrix) == 1:
@@ -347,7 +349,7 @@ def pdf_table(archive, filename, headers, rows):
         filename,
         create_pdf(
             filename.split("/")[-1].replace("_", " ").replace(".pdf", ""),
-            f"{len(rows)} records | Generated {timezone.localdate()}",
+            f"{len(rows)} records | Generated {timezone.localdate():%d/%m/%Y}",
             [
                 ("table", "", (headers, rows)),
             ],
@@ -384,16 +386,17 @@ def add_attachment(archive, folder, invoice):
 
 
 def program_months(program, today):
-    if not program.start_date or program.start_date > today:
+    start = program.start_date or timezone.localdate(program.house.created_at)
+    if start > today:
         return []
 
     end = min(program.end_date or today, today)
 
-    if end < program.start_date:
+    if end < start:
         return []
 
-    year = program.start_date.year
-    month = program.start_date.month
+    year = start.year
+    month = start.month
     result = []
 
     while (year, month) <= (end.year, end.month):
@@ -481,6 +484,14 @@ def export_business_overview():
         lambda: defaultdict(lambda: ZERO)
     )
 
+    customer_performance = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
+    department_performance = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
+    customer_department = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
+    program_department_ids = {}
+    for d in sorted(departments, key=lambda d: d.pk):
+        kind = PROGRAM_DEPARTMENTS.get(d.name.strip().lower())
+        if kind:
+            program_department_ids.setdefault(kind, d.pk)
     customer_works = defaultdict(list)
     customer_invoices = defaultdict(list)
     customer_programs = defaultdict(list)
@@ -509,6 +520,7 @@ def export_business_overview():
         monthly[period]["employee_cost"] += cost
 
         customer_data[customer_id]["work_revenue"] += revenue
+        customer_data[customer_id]["additional"] += amount(work.additional_charges) if work.ownership == Ownership.CUSTOMER else ZERO
         customer_data[customer_id]["employee_cost"] += cost
 
         employee_data[employee_id]["revenue"] += revenue
@@ -525,6 +537,15 @@ def export_business_overview():
         service_data[service]["revenue"] += revenue
         service_data[service]["cost"] += cost
 
+        if customer_id is not None:
+            customer_performance[customer_id][period]["revenue"] += revenue
+            customer_performance[customer_id][period]["cost"] += cost
+            bucket = customer_department[customer_id][work.service.department_id]
+            bucket["revenue"] += revenue
+            bucket["cost"] += cost
+        if work.service.department_id:
+            department_performance[work.service.department_id][period]["revenue"] += revenue
+            department_performance[work.service.department_id][period]["cost"] += cost
         customer_works[customer_id].append(work)
         employee_works[employee_id].append(work)
 
@@ -536,6 +557,7 @@ def export_business_overview():
             monthly[period]["supplier_invoices"] += value
             if invoice.department_id:
                 department_data[invoice.department.name]["invoices"] += value
+                department_performance[invoice.department_id][period]["cost"] += value
             supplier_data[invoice.supplier_id]["invoices"] += value
             supplier_invoices[invoice.supplier_id].append(invoice)
         elif invoice.ownership == Ownership.CUSTOMER and invoice.house_id:
@@ -559,7 +581,89 @@ def export_business_overview():
 
             monthly[period]["program_revenue"] += value
             customer_data[customer_id]["program_revenue"] += value
+            customer_performance[customer_id][period]["revenue"] += value
+            customer_department[customer_id][program_department_ids.get(program.program_type)]["revenue"] += value
             villa_data[program.house_id]["program_revenue"] += value
+
+    # Allocate subscription revenue to eligible employee work, once per program/month.
+    employee_subscription_months = defaultdict(lambda: defaultdict(lambda: ZERO))
+    program_map = {(p.house_id, p.program_type): p for p in programs}
+    groups = defaultdict(lambda: defaultdict(lambda: ZERO))
+    for w in works:
+        kind = PROGRAM_DEPARTMENTS.get(w.service.name.strip().lower())
+        if (w.ownership != Ownership.CUSTOMER or not kind or not w.service.department_id
+                or PROGRAM_DEPARTMENTS.get(w.service.department.name.strip().lower()) != kind
+                or w.customer_charge != ZERO or w.hours <= ZERO):
+            continue
+        p = program_map.get((w.house_id, kind))
+        if not p or w.work_date < (p.start_date or timezone.localdate(p.house.created_at)) or (p.end_date and w.work_date > p.end_date):
+            continue
+        groups[(p.pk, month_of(w.work_date))][w.employee_id] += w.hours
+    prices = {p.pk: p.price for p in programs}
+    for (pid, period), weights in groups.items():
+        total = sum(weights.values(), ZERO)
+        cumulative = previous = ZERO
+        for eid, hours in sorted(weights.items(), key=lambda pair: str(pair[0])):
+            cumulative += hours
+            current = round_money(prices[pid] * cumulative / total)
+            share = current - previous
+            employee_data[eid]["revenue"] += share
+            employee_subscription_months[eid][period] += share
+            previous = current
+
+    customer_material_months = defaultdict(lambda: defaultdict(lambda: ZERO))
+    for movement in customer_movements(cutoff=today):
+        period = month_of(movement.movement_date or timezone.localtime(movement.created_at).date())
+        value = round_money(movement.quantity * movement.selling_price)
+        monthly[period]["material_revenue"] += value
+        customer_data[movement.house.customer_id]["material_revenue"] += value
+        villa_data[movement.house_id]["material_revenue"] += value
+        customer_material_months[movement.house.customer_id][period] += value
+        bucket = customer_performance[movement.house.customer_id][period]
+        bucket["revenue"] += value
+        if movement.purchase_unit_cost is not None:
+            bucket["cost"] += round_money(movement.quantity * movement.purchase_unit_cost)
+        else:
+            bucket["unknown"] += 1
+        if movement.purchase_unit_cost is not None:
+            villa_data[movement.house_id]["material_cost"] += round_money(movement.quantity * movement.purchase_unit_cost)
+        else:
+            villa_data[movement.house_id]["unknown_material_cost"] += 1
+
+    for model, field, date_field in ((IKA, "amount", "period"), (IkaGift, "amount", "period"), (Company_Gas, "price_total", "date"), (DepartmentCost, "amount", "cost_date")):
+        for day, value in model.objects.filter(**{date_field + "__lte": today}).values_list(date_field, field):
+            monthly[month_of(day)]["overhead"] += amount(value)
+
+    for model, field, date_field in ((IKA, "amount", "period"), (IkaGift, "amount", "period"), (Company_Gas, "price_total", "date")):
+        for eid, value in model.objects.filter(**{date_field + "__lte": today}).values_list("employee_id", field):
+            employee_data[eid]["overhead"] += amount(value)
+    department_names = {d.pk: d.name for d in departments}
+    house_customers = {v.pk: v.customer_id for v in villas}
+    for hid, did, day, value in DepartmentCost.objects.filter(cost_date__lte=today).values_list("house_id", "department_id", "cost_date", "amount"):
+        period = month_of(day)
+        if hid in house_customers:
+            customer_performance[house_customers[hid]][period]["cost"] += amount(value)
+            customer_department[house_customers[hid]][did]["cost"] += amount(value)
+        if did is not None:
+            department_performance[did][period]["cost"] += amount(value)
+        villa_data[hid]["overhead"] += amount(value)
+        department_data[department_names.get(did)]["overhead"] += amount(value)
+    for period in list(monthly):
+        year, month = map(int, period.split("-"))
+        start, end = get_month_dates(year, month)
+        for (hid, did), (ika, gas) in monthly_employee_expenses(year, month).items():
+            if hid in house_customers:
+                customer_performance[house_customers[hid]][period]["cost"] += ika + gas
+                customer_department[house_customers[hid]][did]["cost"] += ika + gas
+            if did is not None:
+                department_performance[did][period]["cost"] += ika + gas
+            villa_data[hid]["overhead"] += ika + gas
+            department_data[department_names.get(did)]["overhead"] += ika + gas
+        for d in departments:
+            program_revenue = department_program_revenue(d, start, min(end, today))
+            department_data[d.name]["program_revenue"] += program_revenue
+            if program_revenue:
+                department_performance[d.pk][period]["revenue"] += program_revenue
 
     for payment in customer_payments:
         value = amount(payment.amount)
@@ -595,12 +699,12 @@ def export_business_overview():
         employee_cost = values["employee_cost"]
         invoice_cost = values["supplier_invoices"]
 
-        revenue = work_revenue + program_revenue
+        revenue = work_revenue + program_revenue + values["material_revenue"]
         gross_margin = revenue - employee_cost
-        result = gross_margin - invoice_cost
+        result = gross_margin - invoice_cost - values["overhead"]
 
         margin_percent = (
-            gross_margin / revenue * 100
+            result / revenue * 100
             if revenue else ZERO
         )
 
@@ -611,6 +715,7 @@ def export_business_overview():
             "result": result,
             "employee_cost": employee_cost,
             "invoice_cost": invoice_cost,
+            "overhead": values["overhead"],
             "customer_payments": values["customer_payments"],
             "supplier_payments": values["supplier_payments"],
         }
@@ -644,11 +749,12 @@ def export_business_overview():
         return (
             f"Total revenue: {money(fin['revenue'])}. "
             f"Recorded gross margin: {money(fin['gross_margin'])}. "
-            f"Gross margin percentage: "
+            f"Net operating profit percentage: "
             f"{fin['gross_margin_percent']:.1f}%. "
             f"Employee work costs: {money(fin['employee_cost'])}. "
             f"Company invoice costs: {money(fin['invoice_cost'])}. "
-            f"Result after company invoices: {money(fin['result'])}. "
+            f"IKA, gifts, fuel and other department costs: {money(fin['overhead'])}. "
+            f"Net operating profit: {money(fin['result'])}. "
             f"Customer payments: {money(fin['customer_payments'])}. "
             f"Supplier payments: {money(fin['supplier_payments'])}."
         )
@@ -669,6 +775,64 @@ def export_business_overview():
             ))
 
         return rows
+
+    def performance_totals(source):
+        totals = defaultdict(lambda: ZERO)
+        for values in source.values():
+            for key, value in values.items():
+                totals[key] += value
+        return totals
+
+    def entity_performance_sections(source):
+        yearly = defaultdict(lambda: defaultdict(lambda: ZERO))
+        for period, values in source.items():
+            for key, value in values.items():
+                yearly[period[:4]][key] += value
+
+        def rows(periods):
+            for period, values in sorted(periods.items()):
+                revenue, cost = values["revenue"], values["cost"]
+                profit = revenue - cost
+                yield (period, money(revenue), money(cost), money(profit),
+                       f"{profit / revenue * 100:.1f}%" if revenue else "N/A",
+                       str(values["unknown"]))
+
+        sections = []
+        for label, period_label, periods in (("Monthly", "Month", source), ("Annual", "Year", yearly)):
+            headers = [period_label, "Revenue", "Operating costs", "Net operating profit", "Net profit %"]
+            data = list(rows(periods))
+            if any(v["unknown"] for v in source.values()):
+                headers.append("Unknown material costs")
+            else:
+                data = [row[:-1] for row in data]
+            sections.extend([("heading", f"{label} financial performance", None), ("table", "", (headers, data))])
+        sections.append(("text", "", "Net profit percentage = net operating profit divided by revenue. N/A means no revenue. Current periods are through the report date. Annual percentages use annual totals, not average monthly percentages."))
+        if any(v["unknown"] for v in source.values()):
+            sections.append(("text", "", "Material issues with unknown purchase cost are counted in revenue but their missing costs are excluded; reported profit may therefore be overstated."))
+        return sections
+
+    def customer_department_sections(cid, totals):
+        buckets = customer_department[cid]
+        rows = []
+        def make_row(label, revenue, cost):
+            profit = revenue - cost
+            return (label, money(revenue), money(cost), money(profit),
+                    f"{profit / revenue * 100:.1f}%" if revenue else "N/A")
+        for did, values in sorted(buckets.items(), key=lambda item: (
+                -(item[1]["revenue"] - item[1]["cost"]),
+                department_names.get(item[0], "Unassigned"))):
+            rows.append(make_row(department_names.get(did, "Unassigned department"),
+                                 values["revenue"], values["cost"]))
+        remaining_revenue = totals["revenue"] - sum((v["revenue"] for v in buckets.values()), ZERO)
+        remaining_cost = totals["cost"] - sum((v["cost"] for v in buckets.values()), ZERO)
+        if remaining_revenue or remaining_cost:
+            rows.append(make_row("Materials / other unattributed", remaining_revenue, remaining_cost))
+        rows.append(make_row("Total customer", totals["revenue"], totals["cost"]))
+        return [
+            ("heading", "Department profitability breakdown (all recorded periods)", None),
+            ("table", "", (["Department", "Revenue", "Operating costs", "Net operating profit", "Net profit %"], rows)),
+            ("text", "", "Includes all villas of this customer. Department revenue includes work and matching subscriptions; costs include recorded labour, allocated IKA, gifts and fuel, and directly assigned department expenses. Company-wide overhead and customer invoice reimbursements are excluded. Material sales and known material costs are shown separately, not assigned to a department. Unmatched subscriptions are shown under Unassigned department."),
+        ]
 
     executive_sections = [
         ("heading", "Business at a glance", None),
@@ -700,7 +864,7 @@ def export_business_overview():
             (
                 [
                     "Month", "Revenue", "Gross margin",
-                    "Margin %", "Result", "Collected"
+                    "Net profit %", "Net operating profit", "Collected"
                 ],
                 period_rows(monthly)[-12:],
             )
@@ -712,7 +876,7 @@ def export_business_overview():
             (
                 [
                     "Year", "Revenue", "Gross margin",
-                    "Margin %", "Result", "Collected"
+                    "Net profit %", "Net operating profit", "Collected"
                 ],
                 period_rows(annual),
             )
@@ -722,10 +886,10 @@ def export_business_overview():
         (
             "text", "",
             "Revenue includes recorded work-entry customer charges "
-            "and monthly villa-program revenue. Recorded gross margin "
+            "monthly villa-program revenue and material sales. Recorded gross margin "
             "subtracts employee work-entry costs. The result after "
             "invoices also subtracts supplier invoice expenses. "
-            "IKA, fuel and other department overhead are not included in this report result. "
+            "The result also subtracts IKA, gifts, fuel and other department costs. "
             "These are management calculations, not audited profit."
         ),
         (
@@ -747,7 +911,7 @@ def export_business_overview():
             f"{root}/00_Executive_Overview.pdf",
             create_pdf(
                 "PAROS KATOIKIA | Executive Overview",
-                f"Management report | {today:%d %B %Y}",
+                f"Management report | {today:%d/%m/%Y}",
                 executive_sections,
             ),
         )
@@ -757,7 +921,7 @@ def export_business_overview():
             f"{root}/01_Financials/Monthly_Performance.pdf",
             [
                 "Month", "Revenue", "Gross margin",
-                "Margin %", "Result", "Collected"
+                "Net profit %", "Net operating profit", "Collected"
             ],
             period_rows(monthly),
         )
@@ -767,7 +931,7 @@ def export_business_overview():
             f"{root}/01_Financials/Annual_Performance.pdf",
             [
                 "Year", "Revenue", "Gross margin",
-                "Margin %", "Result", "Collected"
+                "Net profit %", "Net operating profit", "Collected"
             ],
             period_rows(annual),
         )
@@ -800,7 +964,7 @@ def export_business_overview():
             archive,
             f"{root}/02_Customers/Customer_Balances.pdf",
             [
-                "Customer", "Work", "Programs",
+                "Customer", "Work", "Programs", "Materials", "Additional",
                 "Invoices", "Paid", "Balance"
             ],
             [
@@ -808,11 +972,15 @@ def export_business_overview():
                     c.name,
                     money(customer_data[c.pk]["work_revenue"]),
                     money(customer_data[c.pk]["program_revenue"]),
+                    money(customer_data[c.pk]["material_revenue"]),
+                    money(customer_data[c.pk]["additional"]),
                     money(customer_data[c.pk]["invoices"]),
                     money(customer_data[c.pk]["paid"]),
                     money(
                         customer_data[c.pk]["work_revenue"]
                         + customer_data[c.pk]["program_revenue"]
+                        + customer_data[c.pk]["material_revenue"]
+                        + customer_data[c.pk]["additional"]
                         + customer_data[c.pk]["invoices"]
                         - customer_data[c.pk]["paid"]
                     ),
@@ -853,10 +1021,13 @@ def export_business_overview():
             revenue = (
                 info["work_revenue"]
                 + info["program_revenue"]
+                + info["material_revenue"]
             )
-            margin = revenue - info["employee_cost"]
+            performance = customer_performance[cid]
+            totals = performance_totals(performance)
+            margin = totals["revenue"] - totals["cost"]
 
-            customer_months = defaultdict(lambda: ZERO)
+            customer_months = defaultdict(lambda: ZERO, customer_material_months[cid])
 
             for work in customer_works[cid]:
                 customer_months[month_of(work.work_date)] += (
@@ -871,15 +1042,16 @@ def export_business_overview():
                 f"{folder}/Financial_Analysis.pdf",
                 create_pdf(
                     f"Customer | {customer.name}",
-                    f"Financial analysis | {today}",
+                    f"Financial analysis | {today:%d/%m/%Y}",
                     [
-                        ("heading", "Revenue and gross margin", None),
+                        ("heading", "Revenue and net operating profit", None),
                         (
                             "text", "",
                             f"Total revenue: {money(revenue)}. "
                             f"Recorded employee work costs: "
                             f"{money(info['employee_cost'])}. "
-                            f"Recorded gross margin: {money(margin)}."
+                            f"Total recorded operating costs: {money(totals['cost'])}. "
+                            f"Net operating profit: {money(margin)}."
                         ),
                         ("heading", "Account balance", None),
                         (
@@ -890,13 +1062,16 @@ def export_business_overview():
                             f"Invoice payments: {money(info['invoice_paid'])}. "
                             f"Unmatched payments: {money(info['unmatched'])}. "
                             f"Balance: "
-                            f"{money(revenue + info['invoices'] - info['paid'])}."
+                            f"{money(revenue + info['additional'] + info['invoices'] - info['paid'])}."
                         ),
                         ("heading", "Monthly revenue", None),
                         (
                             "chart", "",
                             sorted(customer_months.items())[-12:]
                         ),
+                        *customer_department_sections(cid, totals),
+                        *entity_performance_sections(performance),
+                        ("text", "", "Customer invoice reimbursements, payments and unassigned company overhead are excluded from operating profit. Costs include recorded labour, allocated IKA, gifts and fuel, direct villa department expenses and known material purchase costs."),
                     ],
                 ),
             )
@@ -966,7 +1141,7 @@ def export_business_overview():
                 f"{folder}/Supplier_Summary.pdf",
                 create_pdf(
                     f"Supplier | {supplier.name}",
-                    f"Supplier report | {today}",
+                    f"Supplier report | {today:%d/%m/%Y}",
                     [
                         ("heading", "Financial position", None),
                         (
@@ -986,8 +1161,8 @@ def export_business_overview():
                             "text", "",
                             f"Company revenue: "
                             f"{money(overall['revenue'])}. "
-                            f"Company recorded gross margin: "
-                            f"{money(overall['gross_margin'])}. "
+                            f"Company net operating profit: "
+                            f"{money(overall['result'])}. "
                             "These company totals are context, not "
                             "revenue generated by the supplier."
                         ),
@@ -1041,7 +1216,7 @@ def export_business_overview():
             f"{root}/04_Staff/Staff_Performance.pdf",
             [
                 "Employee", "Entries", "Hours",
-                "Revenue", "Work cost", "Gross margin"
+                "Revenue", "Work cost", "IKA/gifts/fuel", "Net operating profit"
             ],
             [
                 (
@@ -1050,9 +1225,10 @@ def export_business_overview():
                     employee_data[e.pk]["hours"],
                     money(employee_data[e.pk]["revenue"]),
                     money(employee_data[e.pk]["cost"]),
+                    money(employee_data[e.pk]["overhead"]),
                     money(
                         employee_data[e.pk]["revenue"]
-                        - employee_data[e.pk]["cost"]
+                        - employee_data[e.pk]["cost"] - employee_data[e.pk]["overhead"]
                     ),
                 )
                 for e in employees
@@ -1067,7 +1243,7 @@ def export_business_overview():
                 f"{eid}_{safe(str(employee))}"
             )
 
-            employee_months = defaultdict(lambda: ZERO)
+            employee_months = defaultdict(lambda: ZERO, employee_subscription_months[eid])
 
             for work in employee_works[eid]:
                 employee_months[
@@ -1078,19 +1254,19 @@ def export_business_overview():
                 f"{folder}/Staff_Summary.pdf",
                 create_pdf(
                     f"Staff | {employee}",
-                    f"Work performance | {today}",
+                    f"Work performance | {today:%d/%m/%Y}",
                     [
                         ("heading", "Recorded work", None),
                         (
                             "text", "",
                             f"Entries: {info['entries']}. "
                             f"Hours: {info['hours']}. "
-                            f"Work revenue: {money(info['revenue'])}. "
+                            f"Revenue including allocated subscriptions: {money(info['revenue'])}. "
                             f"Recorded work cost: {money(info['cost'])}. "
-                            f"Recorded gross margin: "
-                            f"{money(info['revenue'] - info['cost'])}."
+                            f"IKA, gifts and fuel: {money(info['overhead'])}. "
+                            f"Net operating profit: {money(info['revenue'] - info['cost'] - info['overhead'])}."
                         ),
-                        ("heading", "Monthly work revenue", None),
+                        ("heading", "Monthly revenue including allocated subscriptions", None),
                         (
                             "chart", "",
                             sorted(employee_months.items())[-12:]
@@ -1134,8 +1310,9 @@ def export_business_overview():
             revenue = (
                 info["work_revenue"]
                 + info["program_revenue"]
+                + info["material_revenue"]
             )
-            margin = revenue - info["employee_cost"]
+            margin = revenue - info["employee_cost"] - info["overhead"] - info["material_cost"]
 
             archive.writestr(
                 f"{root}/05_Villas/"
@@ -1148,7 +1325,10 @@ def export_business_overview():
                         (
                             "text", "",
                             f"Total revenue: {money(revenue)}. "
-                            f"Recorded gross margin: {money(margin)}. "
+                            f"Net operating profit (recorded costs): {money(margin)}. "
+                            f"Material purchase cost: {money(info['material_cost'])}. "
+                            f"Allocated and direct overhead: {money(info['overhead'])}. "
+                            f"Material issues with unknown cost: {info['unknown_material_cost']}. "
                             f"Customer invoice reimbursements: "
                             f"{money(info['invoices'])}. "
                             "Reimbursements are excluded from operating margin."
@@ -1165,20 +1345,22 @@ def export_business_overview():
                 f"{department.pk}_{safe(department.name)}.pdf",
                 create_pdf(
                     f"Department | {department.name}",
-                    f"Performance report | {today}",
+                    f"Performance report | {today:%d/%m/%Y}",
                     [
                         ("heading", "Financial performance", None),
                         (
                             "text", "",
                             f"Work revenue: {money(info['revenue'])}. "
                             f"Employee work costs: {money(info['cost'])}. "
-                            f"Recorded gross margin: "
-                            f"{money(info['revenue'] - info['cost'])}. "
+                            f"Program revenue: {money(info['program_revenue'])}. "
+                            f"IKA, gifts, fuel and department expenses: {money(info['overhead'])}. "
                             f"Company invoice costs: "
                             f"{money(info['invoices'])}. "
-                            f"Result after company invoices: "
-                            f"{money(info['revenue'] - info['cost'] - info['invoices'])}."
+                            f"Net operating profit: "
+                            f"{money(info['revenue'] + info['program_revenue'] - info['cost'] - info['invoices'] - info['overhead'])}."
                         ),
+                        *entity_performance_sections(department_performance[department.pk]),
+                        ("text", "", "Department revenue includes work and matching monthly programs. Costs include recorded labour, allocated IKA, gifts and fuel, company invoices and direct department expenses. Material sales are not attributed to departments."),
                     ],
                 ),
             )
@@ -1188,7 +1370,7 @@ def export_business_overview():
                 f"{root}/07_Services/{safe(service_name)}.pdf",
                 create_pdf(
                     f"Service | {service_name}",
-                    f"Performance report | {today}",
+                    f"Performance report | {today:%d/%m/%Y}",
                     [
                         ("heading", "Financial performance", None),
                         (
@@ -1208,13 +1390,13 @@ def export_business_overview():
             f"{root}/00_Report_Guide.pdf",
             create_pdf(
                 "Financial Reporting Guide",
-                f"PAROS KATOIKIA | {today}",
+                f"PAROS KATOIKIA | {today:%d/%m/%Y}",
                 [
                     ("heading", "Revenue", None),
                     (
                         "text", "",
                         "Revenue is recorded work-entry customer charges "
-                        "plus full-month villa-program charges."
+                        "plus full-month villa-program charges and material sales."
                     ),
                     ("heading", "Gross margin", None),
                     (
@@ -1222,11 +1404,11 @@ def export_business_overview():
                         "Recorded gross margin is revenue minus "
                         "employee costs stored in work entries."
                     ),
-                    ("heading", "Result after invoices", None),
+                    ("heading", "Net operating profit", None),
                     (
                         "text", "",
                         "The calculated result also subtracts "
-                        "company-owned supplier invoice expenses. This is not "
+                        "company-owned supplier invoice expenses, IKA, gifts, fuel and other department costs. This is not "
                         "a complete accounting net profit."
                     ),
                     ("heading", "Customer balances", None),
@@ -1242,7 +1424,7 @@ def export_business_overview():
                         "Future-dated records are excluded. "
                         "Villa programs are charged for whole "
                         "overlapping months without proration. "
-                        "Programs missing a start date are excluded. "
+                        "Programs missing a start date use the villa creation date. "
                         "Linked payments are assigned to individual invoices. "
                         "Unlinked supplier payments remain supplier-account payments. "
                         "Unmatched customer references are excluded from allocated balances."

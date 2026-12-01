@@ -30,6 +30,7 @@ from .views import (
     ImportantJobReminderViewSet,
     CompanyGasViewSet,
     IKAViewSet,
+    IkaGiftViewSet,
 )
 
 from .weekly_checks_api import (
@@ -39,6 +40,8 @@ from .weekly_checks_api import (
 )
 
 from .business_overview_export import export_business_overview
+
+from .storage_api import StorageManagerView
 
 
 # ============================================================
@@ -58,7 +61,6 @@ class BusinessOverviewExportView(APIView):
 
 router = DefaultRouter()
 
-# Existing endpoints
 router.register("customers", CustomerViewSet, basename="customer")
 router.register("villas", HouseViewSet, basename="villa")
 router.register("programs", VillaProgramViewSet, basename="program")
@@ -82,7 +84,11 @@ router.register(
     basename="department-financial-summary",
 )
 
-# Suppliers and payments
+
+# ============================================================
+# SUPPLIERS AND PAYMENTS
+# ============================================================
+
 router.register(
     "suppliers",
     SupplierViewSet,
@@ -101,7 +107,11 @@ router.register(
     basename="customer-payment",
 )
 
-# Weekly house checks and water measurements
+
+# ============================================================
+# HOUSE CHECKS AND WATER MEASUREMENTS
+# ============================================================
+
 router.register(
     "house-inspections",
     HouseInspectionViewSet,
@@ -126,25 +136,33 @@ router.register(
     basename="water-tank-readings",
 )
 
-# Important jobs
+
+# ============================================================
+# OPERATIONS AND EMPLOYEE EXPENSES
+# ============================================================
+
 router.register(
-    r"important-job-reminders",
+    "important-job-reminders",
     ImportantJobReminderViewSet,
     basename="important-job-reminders",
 )
 
-# Company fuel expenses
 router.register(
-    r"company-gas",
+    "company-gas",
     CompanyGasViewSet,
     basename="company-gas",
 )
 
-# IKA recurring monthly insurance expenses
 router.register(
-    r"ika",
+    "ika",
     IKAViewSet,
     basename="ika",
+)
+
+router.register(
+    "ika-gifts",
+    IkaGiftViewSet,
+    basename="ika-gift",
 )
 
 
@@ -161,14 +179,21 @@ urlpatterns = [
         name="business-overview-export",
     ),
 
-    # Independent weekly house and water check statuses
+    # Weekly house and water checks
     path(
         "weekly-checks/",
         WeeklyChecksView.as_view(),
         name="weekly-checks",
     ),
 
-    # All existing and new router endpoints
+    # Storage Manager
+    path(
+        "storage/",
+        StorageManagerView.as_view(),
+        name="storage-manager",
+    ),
+
+    # All router endpoints
     path("", include(router.urls)),
 
     # JWT authentication

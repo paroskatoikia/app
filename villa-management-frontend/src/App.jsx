@@ -37,6 +37,9 @@ const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api").re
 
 let uiLanguage = typeof localStorage !== "undefined" && localStorage.getItem("pk_language") === "el" ? "el" : "en";
 const greek = {
+  "Storage data unavailable — total incomplete":"Μη διαθέσιμα στοιχεία αποθήκης — ελλιπές σύνολο",
+  "Storage Manager":"Διαχείριση αποθήκης",
+  "Add IKA Gift":"Προσθήκη δώρου ΙΚΑ", "IKA Gift / month":"Δώρο ΙΚΑ / μήνα", "Salary cost + IKA + gifts":"Μισθολογικό κόστος + ΙΚΑ + δώρα",
   "Service":"Υπηρεσία", "Payment details":"Στοιχεία πληρωμής", "Invoice summary":"Σύνοψη τιμολογίου", "After this payment":"Μετά την πληρωμή", "Choose receipt":"Επιλογή αποδεικτικού", "Back to payments":"Επιστροφή στις πληρωμές", "Select a party and invoice to see the balance.":"Επιλέξτε συναλλασσόμενο και τιμολόγιο για το υπόλοιπο.", "Register a service payment":"Καταχώριση πληρωμής υπηρεσίας", "Saving...":"Αποθήκευση...", "Payment exceeds outstanding balance":"Το ποσό υπερβαίνει το υπόλοιπο", "PDF or image":"PDF ή εικόνα",
   "Save payment":"Αποθήκευση πληρωμής", "Select invoice":"Επιλογή τιμολογίου", "No outstanding invoices":"Δεν υπάρχουν ανεξόφλητα τιμολόγια", "Invoice Payment":"Πληρωμή τιμολογίου", "Services & Programs":"Υπηρεσίες και προγράμματα",
   "Company invoice payment register": "Μητρώο εξόφλησης εταιρικών τιμολογίων",
@@ -166,8 +169,8 @@ const greek = {
   "Gross margin": "Μικτό περιθώριο",
   "Reimbursable invoices": "Τιμολόγια προς αποζημίωση",
   "Employee work costs + company invoices": "Κόστος εργασίας + εταιρικά τιμολόγια",
-  "Employee work costs + company invoices + fuel + IKA + department costs": "Κόστος εργασίας + εταιρικά τιμολόγια + καύσιμα",
-  "Fuel or IKA costs unavailable — total incomplete": "Μη διαθέσιμο κόστος καυσίμων — ελλιπές σύνολο",
+  "Employee work costs + company invoices + fuel + IKA + gifts + department costs": "Κόστος εργασίας + εταιρικά τιμολόγια + καύσιμα + ΙΚΑ + δώρα + έξοδα τμημάτων",
+  "Fuel or IKA/gift costs unavailable — total incomplete": "Μη διαθέσιμο κόστος καυσίμων — ελλιπές σύνολο",
   "Employee cost": "Κόστος εργαζομένων",
   "Date": "Ημερομηνία",
   "Amount": "Ποσό",
@@ -210,6 +213,12 @@ const greek = {
   "Salary type": "Τύπος αμοιβής",
   "Service type": "Τύπος υπηρεσίας",
   "Revenue earned": "Παραγόμενα έσοδα",
+  "Total revenue & net profit": "Συνολικά έσοδα και καθαρό κέρδος",
+  "Net profit": "Καθαρό κέρδος",
+  "Salary cost + IKA + gifts + fuel": "Μισθολογικό κόστος + ΙΚΑ + δώρα + καύσιμα",
+  "Salary, revenue earned & net profit": "Μισθός, έσοδα και καθαρό κέρδος",
+  "Net operating profit": "Καθαρό λειτουργικό κέρδος",
+  "Villa revenue & recorded profit": "Έσοδα και κέρδος βάσει καταχωρίσεων κατοικιών",
   "Gross earned": "Μικτές αποδοχές",
   "Subscription revenue": "Έσοδα συνδρομών",
   "Direct work revenue": "Έσοδα επιπλέον εργασιών",
@@ -304,7 +313,7 @@ const greek = {
   "JOB REGISTER": "ΜΗΤΡΩΟ ΕΡΓΑΣΙΩΝ",
   "COMPANY EXPENSES / FUEL": "ΕΤΑΙΡΙΚΑ ΕΞΟΔΑ / ΚΑΥΣΙΜΑ",
   "Villa revenue & gross profit": "Έσοδα και μικτό κέρδος κατοικιών",
-  "Department revenue & gross profit": "Έσοδα και μικτό κέρδος τμημάτων",
+  "Department revenue & net operating profit": "Έσοδα και καθαρό λειτουργικό κέρδος τμημάτων",
   "Service revenue & gross profit": "Έσοδα και μικτό κέρδος υπηρεσιών",
   "Salary, revenue earned & gross earned": "Μισθός, έσοδα και μικτές αποδοχές",
   "Supplier payments vs outstanding": "Πληρωμές προμηθευτών και οφειλές",
@@ -342,7 +351,7 @@ const addModels = {
   departments: ["department", "Add Department"], services: ["servicecategory", "Add Service"],
   companyInvoices: ["invoice", "Add Invoice"], customerInvoices: ["invoice", "Add Invoice"], workEntries: ["workentry", "Add Work Entry"], invoices: ["invoice", "Add Invoice"],
   customerPayments: ["customerpayment", "Add Customer Payment"], supplierPayments: ["supplierpayment", "Add Supplier Payment"],
-  companyGas: ["company_gas", "Add Fuel Expense"], groupedWork: ["workentry", "Add Grouped Work Entries"], servicePrices: ["villaserviceprice", "Add Service Price"], departmentCosts: ["departmentcost", "Add Department Cost"], ika: ["ika", "Add IKA"], programs: ["house", "Add Program"]
+  companyGas: ["company_gas", "Add Fuel Expense"], groupedWork: ["workentry", "Add Grouped Work Entries"], servicePrices: ["villaserviceprice", "Add Service Price"], departmentCosts: ["departmentcost", "Add Department Cost"], ika: ["ika", "Add IKA"], ikaGifts: ["ikagift", "Add IKA Gift"], programs: ["house", "Add Program"]
 };
 const EntryContext = createContext(null);
 function AddRecord({page}) {
@@ -366,6 +375,8 @@ function InvoiceLink({record}) {
 }
 
 const ENDPOINTS = {
+  villaSummaries: "/villa-financial-summaries/?period_type=monthly",
+  departmentSummaries: "/department-financial-summaries/?period_type=monthly",
   villas: "/villas/",
   customers: "/customers/",
   employees: "/employees/",
@@ -375,7 +386,7 @@ const ENDPOINTS = {
   programs: "/programs/",
   invoices: "/invoices/",
   companyGas: "/company-gas/",
-  ika: "/ika/",
+  ika: "/ika/", ikaGifts: "/ika-gifts/",
   servicePrices: "/service-prices/",
   departmentCosts: "/department-costs/",
   suppliers: "/suppliers/",
@@ -387,6 +398,7 @@ const navigation = [
   { id: "companyInvoices", label: "Company Invoices", icon: FileText, group: "COMPANY" },
   { id: "supplierPayments", label: "Company Invoice Payments", icon: CreditCard },
   { id: "companyGas", label: "Company Gas", icon: Truck },
+  { id: "storage", label: "Storage Manager", icon: ClipboardList },
   { id: "customers", label: "Customers", icon: Users, group: "CUSTOMERS" },
   { id: "villas", label: "Villas", icon: Building2 },
   { id: "customerInvoices", label: "Customer Invoices", icon: FileText },
@@ -403,9 +415,10 @@ const navigation = [
 ];
 
 const emptyData = {
+  villaSummaries: [], departmentSummaries: [],
   villas: [], customers: [], employees: [], departments: [],
   services: [], workEntries: [], programs: [], invoices: [],
-  servicePrices: [], departmentCosts: [], companyGas: [], ika: [],
+  servicePrices: [], departmentCosts: [], companyGas: [], ika: [], ikaGifts: [],
   suppliers: [], supplierPayments: [], customerPayments: [],
 };
 
@@ -431,12 +444,15 @@ function money(value) {
 
 function dateLabel(value) {
   if (!value) return "—";
+  const iso = typeof value === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
   const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? String(value)
-    : date.toLocaleDateString("en-GB", {
-        day: "2-digit", month: "short", year: "numeric"
-      });
+  if (Number.isNaN(date.getTime())) return String(value);
+  return `${String(date.getDate()).padStart(2,"0")}/${String(date.getMonth()+1).padStart(2,"0")}/${date.getFullYear()}`;
+}
+function dateTimeLabel(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value ?? "—") : `${dateLabel(date)} ${String(date.getHours()).padStart(2,"0")}:${String(date.getMinutes()).padStart(2,"0")}`;
 }
 
 // Uses the computer's local date rather than UTC.
@@ -751,7 +767,7 @@ function allocateEmployeeSubscriptionRevenue(workEntries, programs, services, de
 
 // Builds employee performance from their recorded work entries.
 // Gross earned = direct work revenue + allocated subscription revenue - recorded employee work cost - accrued IKA.
-function buildEmployeePerformance(employees, workEntries, departments, ikaRecords, programs, services, villas) {
+function buildEmployeePerformance(employees, workEntries, departments, ikaRecords, programs, services, villas, fuelRecords = []) {
   const subscription = allocateEmployeeSubscriptionRevenue(workEntries, programs, services, departments, villas);
   const departmentMap = new Map(
     departments.map((department) => [String(department.id), department.name])
@@ -819,7 +835,11 @@ function buildEmployeePerformance(employees, workEntries, departments, ikaRecord
 
   ikaRecords.forEach((record) => {
     const current = totals.get(String(relationId(record.employee)));
-    if (current) current.expenses += number(record.accrued_cost);
+    if (current) current.expenses += number(record.amount);
+  });
+  fuelRecords.forEach((record) => {
+    const current = totals.get(String(relationId(record.employee)));
+    if (current) current.expenses += number(record.price_total);
   });
 
   return [...totals.values()]
@@ -832,9 +852,9 @@ function buildEmployeePerformance(employees, workEntries, departments, ikaRecord
 }
 
 // Switchable financial chart used on the Villas, Employees, Departments and Services pages.
-function FinancialBreakdownChart({ displayType, revenue, expenses, grossProfit }) {
+function FinancialBreakdownChart({ displayType, revenue, expenses, grossProfit, profitLabel = "Gross profit" }) {
   const pieData = [
-    { name: "Gross profit", value: Math.max(0, number(grossProfit)), color: "#187e91" },
+    { name: tr(profitLabel), value: Math.max(0, number(grossProfit)), color: "#187e91" },
     { name: "Costs", value: Math.max(0, number(expenses)), color: "#c65e61" },
   ];
 
@@ -873,7 +893,7 @@ function FinancialBreakdownChart({ displayType, revenue, expenses, grossProfit }
         data={[
           { metric: "Revenue", amount: revenue },
           { metric: "Costs", amount: expenses },
-          { metric: "Gross profit", amount: grossProfit },
+          { metric: tr(profitLabel), amount: grossProfit },
         ]}
         margin={{ top: 8, right: 4, left: -18, bottom: 4 }}
       >
@@ -961,7 +981,7 @@ function PerformancePage({
           <p className="muted">{tr(subtitle)}</p>
         </div>
         {onRefresh && (
-          <><AddRecord page={title === "Services" ? "services" : "employees"}/>{title!=="Services"&&<AddRecord page="ika"/>}</>
+          <><AddRecord page={title === "Services" ? "services" : "employees"}/>{title!=="Services"&&<><AddRecord page="ika"/><AddRecord page="ikaGifts"/></>}</>
         )}
       </div>
 
@@ -1086,6 +1106,7 @@ function PerformancePage({
                     revenue={item.revenue}
                     expenses={item.expenses}
                     grossProfit={item.grossProfit}
+                    profitLabel={grossLabel}
                   />
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: "6px", flexWrap: "wrap", fontSize: "10px", color: "#718477", padding: "2px 4px 4px" }}>
@@ -1126,7 +1147,7 @@ function accruedProgramRevenue(program, villa, today = getTodayLocalDate(), peri
   return number(program.price) * Math.max(0, (ey - sy) * 12 + em - sm + 1);
 }
 
-function buildVillaChart(villas, workEntries, programs, invoices, periodStart = "0001-01-01") {
+function buildVillaChart(villas, workEntries, programs, invoices, periodStart = "0001-01-01", materialMovements = []) {
   const today = getTodayLocalDate();
 
   const totals = new Map(
@@ -1175,6 +1196,11 @@ function buildVillaChart(villas, workEntries, programs, invoices, periodStart = 
     current.income += accruedProgramRevenue(program, villas.find(v => String(v.id) === String(houseId)), today, periodStart);
   });
 
+  for (const m of materialMovements) {
+    const villa = villas.find(v => String(v.id) === String(relationId(m.house)));
+    if (villa && !villa.is_company_property && villa.customer && m.kind === "issue" && m.sale_total != null && m.date >= periodStart && m.date <= today) totals.get(String(villa.id)).income += number(m.sale_total);
+  }
+
   // Add invoices assigned to each villa.
   invoices.forEach((invoice) => {
     const houseId = getHouseId(invoice);
@@ -1195,6 +1221,28 @@ function buildVillaChart(villas, workEntries, programs, invoices, periodStart = 
       netResult: item.income - item.outcome,
     }))
     .sort((a, b) => b.income - a.income);
+}
+
+function summaryVillas(data, start = "0001-01-01") {
+  const end = getTodayLocalDate();
+  const rows = new Map(data.villas.map(v => [String(v.id), {id:v.id, villa:v.name, area:v.area, income:0, outcome:0, netResult:0, reimbursableInvoices:0}]));
+  for (const r of data.villaSummaries) {
+    if (r.period_type !== "monthly" || r.period_start < start || r.period_start > end) continue;
+    const v = rows.get(String(relationId(r.house))); if (!v) continue;
+    v.income += number(r.total_revenue); v.outcome += number(r.total_cost);
+    v.netResult += number(r.gross_margin); v.reimbursableInvoices += number(r.invoice_expenses);
+  }
+  return [...rows.values()].sort((a,b)=>b.income-a.income);
+}
+function summaryDepartments(data, start = "0001-01-01") {
+  const end = getTodayLocalDate();
+  const rows = new Map(data.departments.map(d => [String(d.id), {id:d.id, department:d.name, description:d.description, revenue:0, expenses:0, grossProfit:0}]));
+  for (const r of data.departmentSummaries) {
+    if (r.house != null || r.period_type !== "monthly" || r.period_start < start || r.period_start > end) continue;
+    const d = rows.get(String(relationId(r.department))); if (!d) continue;
+    d.revenue += number(r.total_revenue); d.expenses += number(r.total_cost); d.grossProfit += number(r.gross_margin);
+  }
+  return [...rows.values()].sort((a,b)=>b.revenue-a.revenue);
 }
 
 function StatCard({ label, value, detail, icon: Icon }) {
@@ -1824,6 +1872,7 @@ function customerAccountSplit(data, today) {
   const account = house => { const v = villas.get(String(relationId(house))); return v && !v.is_company_property ? map.get(String(relationId(v.customer))) : null; };
   for (const w of data.workEntries) { if (w.ownership !== "customer") continue; const a=account(w.house ?? w.villa ?? w.house_id); if(a && w.work_date <= today) a.serviceCharges += number(w.customer_charge)+number(w.additional_charges); }
   for (const p of data.programs) { const a=account(p.house ?? p.villa ?? p.house_id); if(!a || !p.start_date || p.start_date>today) continue; let [y,m]=p.start_date.slice(0,7).split('-').map(Number); for(let n=0;n<2400;n++){const k=`${y}-${String(m).padStart(2,'0')}`; if(k>today.slice(0,7)||k>(p.end_date||today).slice(0,7))break; a.serviceCharges+=number(p.price); if(++m>12){m=1;y++;}} }
+  for (const m of (data.materialMovements || [])) { const a=account(m.house); if(a && m.kind==="issue" && m.date<=today && m.sale_total!=null) a.serviceCharges += number(m.sale_total); }
   const eligible = new Map();
   for (const i of data.invoices) { if (!isCustomerInvoice(i)) continue; const a=account(i.house); if(!a || i.invoice_date>today) continue; a.invoiceCharges+=number(i.amount); eligible.set(String(i.id),a); }
   for (const p of data.customerPayments) { const a=map.get(String(relationId(p.customer))); if(!a || p.payment_date>today) continue; const id=relationId(p.invoice); if(id != null && eligible.get(String(id))===a) a.invoicePaid+=number(p.amount); else if(id == null && !String(p.reference??"").trim()) a.servicePaid+=number(p.amount); else a.unmatched+=number(p.amount); }
@@ -1933,12 +1982,10 @@ function RecordEntry({page,data,apiRequest,onClose,onSaved}) {
  const dt=(key,label,required=true,initial=today)=>f(key,label,"date",required,null,initial);
  const notes=f("notes","Notes","textarea"); const desc=f("description","Description","textarea");
  const villas=data.villas.filter(v=>!v.is_company_property); const employees=data.employees.filter(e=>e.is_active!==false);
- const [packages,setPackages]=useState([]); const [packageError,setPackageError]=useState("");
- useEffect(()=>{if(page==="ika")apiRequest("/ika/packages/").then(setPackages).catch(e=>setPackageError(e.message));},[page]);
  const contact=[txt("name","Name",true),f("email","Email","email"),txt("phone","Phone"),txt("tax_number","Tax number"),f("address","Address","textarea"),notes];
- const work=[relation("house","Villa",villas),relation("employee","Employee",employees),relation("service","Service",data.services),dt("work_date","Work date"),num("hours","Hours"),desc,num("additional_charges","Additional charges","0"),f("additional_charges_notes","Additional charges notes","textarea")];
+ const work=[relation("house","Villa",villas),relation("employee","Employee",employees),relation("service","Service",data.services),dt("work_date","Work date"),num("hours","Hours"),desc];
  const invoice=[choice("ownership","Ownership",[["company","Company"],["customer","Customer"]],page==="companyInvoices"?"company":"customer"),relation("supplier","Supplier",data.suppliers),relation("department","Department",data.departments),relation("customer_ui","Customer",data.customers),relation("house","Villa",villas),txt("invoice_number","Invoice number",true),dt("invoice_date","Invoice date"),num("amount","Amount"),desc,f("attachment","Attachment","file")];
- const configs={customers:["/customers/",[...contact.slice(0,1),txt("company_name","Company name"),...contact.slice(1)]],suppliers:["/suppliers/",contact],villas:["/villas/",[txt("name","Name",true),f("is_company_property","Company property","checkbox",false,null,false),relation("customer","Customer",data.customers),txt("area","Area"),desc]],departments:["/departments/",[txt("name","Name",true),desc]],services:["/services/",[relation("department","Department",data.departments),txt("name","Name",true),desc]],employees:["/employees/",[txt("first_name","First name",true),txt("last_name","Last name",true),f("email","Email","email"),txt("phone","Phone"),relation("department","Department",data.departments),choice("salary_type","Salary type",[["hourly","Hourly"],["daily","Daily"],["monthly","Monthly salary"]],"hourly"),num("hourly_rate","Hourly rate","0"),num("daily_rate","Daily rate","0"),num("monthly_salary","Monthly salary","0"),dt("hire_date","Hire date",false,""),f("is_active","Active","checkbox",false,null,true),notes]],workEntries:["/work-entries/",work],groupedWork:["/work-entries/batch/",work],companyInvoices:["/invoices/",invoice],customerInvoices:["/invoices/",invoice],invoices:["/invoices/",invoice],programs:["/programs/",[relation("house","Villa",villas),choice("program_type","Program type",[["bp","Basic Property Management"],["gardening","Gardening Maintenance"],["pool","Pool Maintenance"]]),num("price","Monthly price"),dt("start_date","Start date",false,today),dt("end_date","End date",false,"")]],servicePrices:["/service-prices/",[relation("house","Villa",villas),relation("service","Service",data.services),num("hourly_price","Hourly rate")]],departmentCosts:["/department-costs/",[relation("department","Department",data.departments),relation("house","Villa",data.villas,false),dt("cost_date","Date"),f("description","Description","textarea",true),num("amount","Amount"),notes]],companyGas:["/company-gas/",[relation("employee","Employee",employees),choice("gas_type","Fuel type",[["petrol","Petrol"],["diesel","Diesel"],["lpg","LPG"],["other","Other"]]),num("price_total","Amount"),dt("date","Date"),f("invoice_pdf","Attachment","file"),notes]],ika:["/ika/",[relation("employee","Employee",employees),relation("package","Package",packages),dt("start_date","Start date",true,today.slice(0,7)+"-01"),notes]]};
+ const configs={customers:["/customers/",[...contact.slice(0,1),txt("company_name","Company name"),...contact.slice(1)]],suppliers:["/suppliers/",contact],villas:["/villas/",[txt("name","Name",true),f("is_company_property","Company property","checkbox",false,null,false),relation("customer","Customer",data.customers),txt("area","Area"),desc]],departments:["/departments/",[txt("name","Name",true),desc]],services:["/services/",[relation("department","Department",data.departments),txt("name","Name",true),desc]],employees:["/employees/",[txt("first_name","First name",true),txt("last_name","Last name",true),f("email","Email","email"),txt("phone","Phone"),relation("department","Department",data.departments),choice("salary_type","Salary type",[["hourly","Hourly"],["daily","Daily"],["monthly","Monthly salary"]],"hourly"),num("hourly_rate","Hourly rate","0"),num("daily_rate","Daily rate","0"),num("monthly_salary","Monthly salary","0"),dt("hire_date","Hire date",false,""),f("is_active","Active","checkbox",false,null,true),notes]],workEntries:["/work-entries/",work],groupedWork:["/work-entries/batch/",work],companyInvoices:["/invoices/",invoice],customerInvoices:["/invoices/",invoice],invoices:["/invoices/",invoice],programs:["/programs/",[relation("house","Villa",villas),choice("program_type","Program type",[["bp","Basic Property Management"],["gardening","Gardening Maintenance"],["pool","Pool Maintenance"]]),num("price","Monthly price"),dt("start_date","Start date",false,today),dt("end_date","End date",false,"")]],servicePrices:["/service-prices/",[relation("house","Villa",villas),relation("service","Service",data.services),num("hourly_price","Hourly rate")]],departmentCosts:["/department-costs/",[relation("department","Department",data.departments),relation("house","Villa",data.villas,false),dt("cost_date","Date"),f("description","Description","textarea",true),num("amount","Amount"),notes]],companyGas:["/company-gas/",[relation("employee","Employee",employees),choice("gas_type","Fuel type",[["petrol","Petrol"],["diesel","Diesel"],["lpg","LPG"],["other","Other"]]),num("price_total","Amount"),dt("date","Date"),f("invoice_pdf","Attachment","file"),notes]],ika:["/ika/",[relation("employee","Employee",data.employees),choice("month","Month",Array.from({length:12},(_,i)=>[String(i+1),new Date(2026,i,1).toLocaleString(uiLanguage==="el"?"el-GR":"en-GB",{month:"long"})]),String(new Date().getMonth()+1)),num("amount","Amount"),notes]],ikaGifts:["/ika-gifts/",[relation("employee","Employee",data.employees),choice("month","Month",Array.from({length:12},(_,i)=>[String(i+1),new Date(2026,i,1).toLocaleString(uiLanguage==="el"?"el-GR":"en-GB",{month:"long"})]),String(new Date().getMonth()+1)),num("amount","Amount"),notes]]};
  const [endpoint,fields]=configs[page]||["",[]];
  const blank=()=>Object.fromEntries(fields.map(x=>[x.key,x.initial]));
  const [rows,setRows]=useState(()=>[blank()]); const [busy,setBusy]=useState(false);const [error,setError]=useState("");
@@ -1948,7 +1995,7 @@ function RecordEntry({page,data,apiRequest,onClose,onSaved}) {
  async function submit(e){e.preventDefault();if(busy)return;setBusy(true);setError("");try{const payload=rows.map(row=>{const result={};for(const x of fields){if(x.key==="customer_ui"||(!visible(x,row)&&x.key!=="ownership"))continue;const v=row[x.key];if(v!==""&&v!==null)result[x.key]=v;}if(isInvoice&&row.ownership==="company")result.house=null;if(page==="villas"&&row.is_company_property)result.customer=null;if(endpoint.includes("work-entries"))result.ownership="customer";return result;});let body;if(page==="groupedWork")body=JSON.stringify(payload);else if(fields.some(x=>x.type==="file")){body=new FormData();for(const [k,v] of Object.entries(payload[0]))if(v!==null)body.append(k,v);}else body=JSON.stringify(payload[0]);await apiRequest(endpoint,{method:"POST",body});toast.success(uiLanguage === "el" ? "Η καταχώριση αποθηκεύτηκε" : "Record saved");onClose();await onSaved();}catch(e){setError(e.message);}finally{setBusy(false);}}
  const control={width:"100%",boxSizing:"border-box",padding:"11px 12px",border:"1px solid #d0d5dd",borderRadius:7,background:"white",color:"#172b3a",font:"inherit",minHeight:44};
  const label={display:"grid",gap:7,fontSize:13,fontWeight:600,color:"#344054",minWidth:0};
- return <section style={{maxWidth:1080,margin:"0 auto",display:"grid",gap:16}}><div><button className="refresh-button" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {tr("Back")}</button></div><div style={{border:"1px solid #dbe5e7",borderRadius:16,overflow:"hidden",background:"#f8fafb",boxShadow:"0 12px 36px #123b4612"}}><EntryHeader title={addModels[page]?.[1]||"Add record"}/><form onSubmit={submit} style={{padding:"clamp(16px,3vw,30px)"}}><fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>{rows.map((row,i)=><section key={i} style={{padding:24,background:"white",border:"1px solid #dfe7ea",borderRadius:12,marginBottom:16}}>{page==="groupedWork"&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:16}}><strong>{tr("Work entry")} {i+1}</strong>{rows.length>1&&<button type="button" className="refresh-button" onClick={()=>setRows(r=>r.filter((_,j)=>j!==i))}>{tr("Remove")}</button>}</div>}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:20}}>{fields.filter(x=>visible(x,row)).map(x=>{let options=x.options||[];if(isInvoice&&x.key==="house")options=opts(villas.filter(v=>String(relationId(v.customer))===row.customer_ui));return <label key={x.key} style={{...label,...(["textarea","file"].includes(x.type)?{gridColumn:"1 / -1"}:{})}}>{tr(x.label)}{x.required?" *":""}{x.type==="select"?<select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}><option value="">{tr("Select")}</option>{options.map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</select>:x.type==="textarea"?<textarea style={{...control,minHeight:90}} required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>:x.type==="checkbox"?<input type="checkbox" checked={!!row[x.key]} onChange={e=>change(i,x.key,e.target.checked)}/>:x.type==="file"?<div style={{display:"grid",justifyItems:"center",gap:10,padding:28,border:"1px dashed #80aaa4",borderRadius:10,background:"#f0f8f7",color:"#24564e"}}><UploadCloud size={38}/>{tr("Choose receipt")}<input type="file" accept={page==="companyGas"?".pdf":".pdf,image/*"} style={control} onChange={e=>change(i,x.key,e.target.files[0]||null)}/></div>:<input style={control} type={x.type} required={x.required} min={x.type==="number"?0:undefined} step={x.type==="number"?"0.01":undefined} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>}</label>})}</div></section>)}{page==="groupedWork"&&<button type="button" className="refresh-button" disabled={rows.length>=50} onClick={()=>setRows(r=>[...r,blank()])}>+ {tr("Add row")}</button>}{(error||packageError)&&<p role="alert" style={{padding:16,background:"#fee2e2",color:"#991b1b",borderRadius:10}}>{error||packageError}</p>}<div style={{display:"flex",justifyContent:"flex-end",gap:12,marginTop:24,paddingTop:20,borderTop:"1px solid #dfe7ea"}}><button type="button" className="refresh-button" onClick={onClose}>{tr("Cancel")}</button><button type="submit" className="primary-button" disabled={busy} style={{background:"#24564e",color:"white",padding:"11px 22px",borderRadius:7}}><CheckCircle2 size={18}/> {tr(busy?"Saving...":"Save record")}</button></div></fieldset></form></div></section>;
+ return <section style={{maxWidth:1080,margin:"0 auto",display:"grid",gap:16}}><div><button className="refresh-button" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {tr("Back")}</button></div><div style={{border:"1px solid #dbe5e7",borderRadius:16,overflow:"hidden",background:"#f8fafb",boxShadow:"0 12px 36px #123b4612"}}><EntryHeader title={addModels[page]?.[1]||"Add record"}/><form onSubmit={submit} style={{padding:"clamp(16px,3vw,30px)"}}><fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>{rows.map((row,i)=><section key={i} style={{padding:24,background:"white",border:"1px solid #dfe7ea",borderRadius:12,marginBottom:16}}>{page==="groupedWork"&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:16}}><strong>{tr("Work entry")} {i+1}</strong>{rows.length>1&&<button type="button" className="refresh-button" onClick={()=>setRows(r=>r.filter((_,j)=>j!==i))}>{tr("Remove")}</button>}</div>}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:20}}>{fields.filter(x=>visible(x,row)).map(x=>{let options=x.options||[];if(isInvoice&&x.key==="house")options=opts(villas.filter(v=>String(relationId(v.customer))===row.customer_ui));return <label key={x.key} style={{...label,...(["textarea","file"].includes(x.type)?{gridColumn:"1 / -1"}:{})}}>{tr(x.label)}{x.required?" *":""}{x.type==="select"?<select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}><option value="">{tr("Select")}</option>{options.map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</select>:x.type==="textarea"?<textarea style={{...control,minHeight:90}} required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>:x.type==="checkbox"?<input type="checkbox" checked={!!row[x.key]} onChange={e=>change(i,x.key,e.target.checked)}/>:x.type==="file"?<div style={{display:"grid",justifyItems:"center",gap:10,padding:28,border:"1px dashed #80aaa4",borderRadius:10,background:"#f0f8f7",color:"#24564e"}}><UploadCloud size={38}/>{tr("Choose receipt")}<input type="file" accept={page==="companyGas"?".pdf":".pdf,image/*"} style={control} onChange={e=>change(i,x.key,e.target.files[0]||null)}/></div>:<input style={control} lang="en-GB" type={x.type} required={x.required} min={x.type==="number"?0:undefined} step={x.type==="number"?"0.01":undefined} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>}</label>})}</div></section>)}{page==="groupedWork"&&<button type="button" className="refresh-button" disabled={rows.length>=50} onClick={()=>setRows(r=>[...r,blank()])}>+ {tr("Add row")}</button>}{(error)&&<p role="alert" style={{padding:16,background:"#fee2e2",color:"#991b1b",borderRadius:10}}>{error}</p>}<div style={{display:"flex",justifyContent:"flex-end",gap:12,marginTop:24,paddingTop:20,borderTop:"1px solid #dfe7ea"}}><button type="button" className="refresh-button" onClick={onClose}>{tr("Cancel")}</button><button type="submit" className="primary-button" disabled={busy} style={{background:"#24564e",color:"white",padding:"11px 22px",borderRadius:7}}><CheckCircle2 size={18}/> {tr(busy?"Saving...":"Save record")}</button></div></fieldset></form></div></section>;
 }
 
 function PaymentEntryForm({kind,data,ready,apiRequest,onRefresh,onClose}) {
@@ -1988,7 +2035,7 @@ function PaymentEntryForm({kind,data,ready,apiRequest,onRefresh,onClose}) {
     <label style={field}>{tr(supplier?"Supplier":"Customer")}<select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required value={party} onChange={e=>{setParty(e.target.value);setInvoice("");setAmount("");}}><option value="">{tr("Select")}</option>{[...parties].sort((a,b)=>a.name.localeCompare(b.name)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     {!supplier&&<div style={field}>{tr("Payment type")}<div style={{display:"flex",gap:10}}>{[["invoice","Invoice"],["services","Service"]].map(([value,label])=><button key={value} type="button" aria-pressed={mode===value} onClick={()=>{setMode(value);setInvoice("");setAmount("");}} style={{...control,flex:1,cursor:"pointer",background:mode===value?"#f0f5f3":"#fff",color:mode===value?"#24564e":"#344054",borderColor:mode===value?"#24564e":"#d0d5dd",fontWeight:600}}>{tr(label)}</button>)}</div></div>}
     {mode==="invoice"&&<label style={field}>{tr("Invoice")}<select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required disabled={!party} value={invoice} onChange={e=>{setInvoice(e.target.value);const i=options.find(i=>String(i.id)===e.target.value);setAmount(i?(i.remaining/100).toFixed(2):"");}}><option value="">{tr(!party||options.length?"Select invoice":"No outstanding invoices")}</option>{options.map(i=><option key={i.id} value={i.id}>{i.invoice_number} — {money(i.remaining/100)}</option>)}</select></label>}
-    <label style={field}>{tr("Payment date")}<input style={control} required type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
+    <label style={field}>{tr("Payment date")}<input style={control} required lang="en-GB" type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
     <label style={field}>{tr("Amount")} (€)<input style={{...control,fontSize:20,fontWeight:600}} required type="number" min="0.01" step="0.01" max={mode==="invoice"&&selected?selected.remaining/100:undefined} value={amount} onChange={e=>setAmount(e.target.value)}/></label>
     <label style={field}>{tr("Notes")}<textarea style={{...control,minHeight:90,resize:"vertical"}} value={notes} onChange={e=>setNotes(e.target.value)}/></label></section>
     <div style={{display:"flex",flexDirection:"column",gap:20,minWidth:0}}>{(mode!=="invoice"||selected)&&<section className="panel" style={{padding:24,borderRadius:12,border:"1px solid #dfe7ea",boxShadow:"0 2px 6px #10182808",background:"#fff",display:"grid",gap:18}}><h2 style={{margin:0,fontSize:17,fontWeight:650,color:"#101828",paddingBottom:14,borderBottom:"1px solid #eaecf0"}}>{tr(mode==="invoice"?"Invoice summary":"Service")}</h2>
@@ -2290,7 +2337,7 @@ function openWeeklyFieldProgram({ rows, isWater, generatedAt, printWindow }) {
     if (!value) return "Never checked";
     const parsed = new Date(value);
     return Number.isFinite(parsed.getTime())
-      ? parsed.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+      ? dateTimeLabel(parsed)
       : "Not available";
   };
   const groups = new Map();
@@ -2422,6 +2469,11 @@ function WeeklyOperationsPage({ kind, token, villas }) {
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   };
   const [checkedAt, setCheckedAt] = useState(nowValue);
+  const [photo,setPhoto]=useState(null);
+  const [photoPreview,setPhotoPreview]=useState('');
+  useEffect(()=>{if(!photo){setPhotoPreview('');return;}const url=URL.createObjectURL(photo);setPhotoPreview(url);return ()=>URL.revokeObjectURL(url);},[photo]);
+  useEffect(()=>{setPhoto(null)},[isWater,selectedHouse]);
+  const photoBody=values=>{const body=new FormData();Object.entries(values).forEach(([k,v])=>body.append(k,v));if(photo)body.append('photo',photo);return body;};
 
   async function request(path, options = {}) {
     const response = await fetch(path.startsWith(`${API_URL}/`) ? path : `${API_URL}${path}`, {
@@ -2557,7 +2609,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
   const localIso = parsedCheckDate && Number.isFinite(parsedCheckDate.getTime()) ? parsedCheckDate.toISOString() : null;
   const nextCheckDates = checked.map((item) => new Date(item[dueField]).getTime()).filter(Number.isFinite);
   const nextCheckText = nextCheckDates.length
-    ? `Next ${isWater ? "measurement" : "check"}: ${new Date(Math.min(...nextCheckDates)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
+    ? `Next ${isWater ? "measurement" : "check"}: ${dateTimeLabel(new Date(Math.min(...nextCheckDates)))}`
     : `No upcoming ${isWater ? "water measurements" : "house checks"} scheduled.`;
 
   async function printProgram() {
@@ -2590,7 +2642,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
     setSaving(true);
     try {
       if (!isWater) {
-        await request("/house-inspections/", { method: "POST", body: JSON.stringify({
+        await request("/house-inspections/", { method: "POST", body: photoBody({
           house: Number(selectedHouse), inspection_date: localIso,
           checked_by: form.checked_by, condition: form.condition, notes: form.notes,
         }) });
@@ -2598,18 +2650,19 @@ function WeeklyOperationsPage({ kind, token, villas }) {
         const municipal = form.method === "municipal" || form.method === "both";
         const tank = form.method === "tank" || form.method === "both";
         if (municipal) {
-          await request("/water-readings/", { method: "POST", body: JSON.stringify({
+          await request("/water-readings/", { method: "POST", body: photoBody({
             house: Number(selectedHouse), reading_date: localIso,
             meter_litres: form.meter_litres, checked_by: form.checked_by, notes: form.water_notes,
           }) });
         }
         if (tank) {
-          await request("/water-tank-readings/", { method: "POST", body: JSON.stringify({
+          await request("/water-tank-readings/", { method: "POST", body: photoBody({
             tank: Number(form.tank), reading_date: localIso,
             visual_level: form.visual_level, checked_by: form.checked_by, notes: form.water_notes,
           }) });
         }
       }
+      setPhoto(null);
       setCheckedAt(nowValue());
       setForm((prev) => ({ ...prev, notes: "", water_notes: "", meter_litres: "" }));
       await load();
@@ -2697,7 +2750,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
               </select>
             </label>
             <label style={operationLabelStyle}>Inspection date & time <span style={{ color: "#b55d53" }}>*</span>
-              <input required type="datetime-local" value={checkedAt} max={nowValue()} onChange={(e) => setCheckedAt(e.target.value)} style={operationInputStyle}/>
+              <input required lang="en-GB" type="datetime-local" value={checkedAt} max={nowValue()} onChange={(e) => setCheckedAt(e.target.value)} style={operationInputStyle}/>
             </label>
             <label style={operationLabelStyle}>{tr("Checked by")} <span style={{ color: "#b55d53" }}>*</span>
               <input required value={form.checked_by} onChange={(e) => setForm((p) => ({ ...p, checked_by: e.target.value }))} placeholder="Full name of inspector" style={operationInputStyle}/>
@@ -2760,6 +2813,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
             <textarea value={isWater ? form.water_notes : form.notes} onChange={(e) => setForm((p) => ({ ...p, [isWater ? "water_notes" : "notes"]: e.target.value }))} rows={4} placeholder={isWater ? "Water supply observations, leaks, pressure concerns, or follow-up actions..." : "Describe the condition of the villa, maintenance issues, or recommended follow-up actions..."} style={{ ...operationInputStyle, resize: "vertical", minHeight: 112 }}/>
           </label>
         </div>
+        <div className="rounded-xl border border-teal-200 bg-white p-5 grid gap-3"><h3>{uiLanguage==='el'?'Φωτογραφία (προαιρετική)':'Photo (optional)'}</h3><input key={photo?'selected':'empty'} type="file" accept="image/*" onChange={e=>setPhoto(e.target.files?.[0]||null)}/>{photoPreview&&<><img src={photoPreview} alt="Preview" className="max-h-64 rounded-lg object-contain"/><button type="button" className="refresh-button" onClick={()=>setPhoto(null)}>{uiLanguage==='el'?'Αφαίρεση φωτογραφίας':'Remove photo'}</button></>}</div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap", padding: "18px 20px", background: "#f5f6f0", border: "1px solid #e6e9df", borderRadius: 14 }}>
           <span className="muted" style={{ fontSize: 12 }}>Fields marked <strong style={{ color: "#b55d53" }}>*</strong> are required. Records are saved to your Django database.</span>
           <button type="submit" className="primary-button" disabled={saving} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9, minWidth: 175, padding: "12px 20px", borderRadius: 10 }}>
@@ -2784,11 +2838,11 @@ function WeeklyOperationsPage({ kind, token, villas }) {
       </div>
       {historyError && <div className="warning-banner" role="alert"><CircleAlert size={18}/>{historyError}</div>}
       {!historyError && (visibleHistory.length ? <div className="table-scroll"><table>
-        <thead><tr><th>{tr("Measurement date")}</th><th>{tr("Villa")}</th><th>{tr("Source")}</th><th>{tr("Reading / level")}</th><th>{tr("Checked by")}</th><th>{tr("Notes")}</th></tr></thead>
+        <thead><tr><th>{tr("Measurement date")}</th><th>{tr("Villa")}</th><th>{tr("Source")}</th><th>{tr("Reading / level")}</th><th>{tr("Checked by")}</th><th>{tr("Notes")}</th><th>{uiLanguage==='el'?'Φωτογραφία':'Photo'}</th></tr></thead>
         <tbody>{visibleHistory.map((item) => {
           const villaName = villas.find((villa) => String(villa.id) === String(item.house_id))?.name || (item.house_id ? `Villa #${item.house_id}` : "—");
           const dt = new Date(item.date);
-          const displayDate = Number.isFinite(dt.getTime()) ? dt.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : dateLabel(item.date);
+          const displayDate = Number.isFinite(dt.getTime()) ? dateTimeLabel(dt) : dateLabel(item.date);
           const source = item.source_type === "municipal" ? "Municipal meter" : `Tank · ${item.tank_name}`;
           const reading = item.source_type === "municipal"
             ? `${item.meter_litres ?? "—"} L`
@@ -2796,7 +2850,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
           return <tr key={`${item.source_type}-${item.id}`}>
             <td>{displayDate}</td><td><strong>{villaName}</strong></td><td>{source}</td><td>{reading}</td>
             <td>{item.checked_by || "—"}</td>
-            <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td>
+            <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td><td>{item.photo?<a href={item.photo} target="_blank" rel="noreferrer" className="text-teal-700 underline">{uiLanguage==='el'?'Προβολή':'View photo'}</a>:"—"}</td>
           </tr>;
         })}</tbody>
       </table></div> : <div className="empty-state">{loading ? "Loading measurement history..." : historySearch ? "No measurements match your search." : "No water measurements have been recorded yet."}</div>)}
@@ -2825,7 +2879,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
         <div className="table-scroll">
           <table>
             <thead><tr>
-              <th>{tr("Inspection date")}</th><th>{tr("Villa")}</th><th>{tr("Checked by")}</th><th>{tr("Condition")}</th><th>{tr("Notes")}</th>
+              <th>{tr("Inspection date")}</th><th>{tr("Villa")}</th><th>{tr("Checked by")}</th><th>{tr("Condition")}</th><th>{tr("Notes")}</th><th>{uiLanguage==='el'?'Φωτογραφία':'Photo'}</th>
             </tr></thead>
             <tbody>{visibleHistory.map((item) => {
               const villaName = item.house_name || villas.find((villa) => String(villa.id) === String(item.house))?.name || `Villa #${item.house}`;
@@ -2833,14 +2887,14 @@ function WeeklyOperationsPage({ kind, token, villas }) {
               const conditionColor = item.condition === "urgent" ? "#ad5751" : item.condition === "attention" ? "#a37a35" : "#527b5b";
               const inspectionDate = item.inspection_date ? new Date(item.inspection_date) : null;
               const displayDate = inspectionDate && !Number.isNaN(inspectionDate.getTime())
-                ? inspectionDate.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+                ? dateTimeLabel(inspectionDate)
                 : dateLabel(item.inspection_date);
               return <tr key={item.id}>
                 <td>{displayDate}</td>
                 <td><strong>{villaName}</strong></td>
                 <td>{item.checked_by || "—"}</td>
                 <td><span style={{ color: conditionColor, fontWeight: 600 }}>{conditionLabel}</span></td>
-                <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td>
+                <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td><td>{item.photo?<a href={item.photo} target="_blank" rel="noreferrer" className="text-teal-700 underline">{uiLanguage==='el'?'Προβολή':'View photo'}</a>:"—"}</td>
               </tr>;
             })}</tbody>
           </table>
@@ -2918,7 +2972,7 @@ function ImportantJobsPage({ token, customers }) {
     {error && <div className="error-banner" role="alert">{error}</div>}
     <div className="stats-grid"><StatCard label={tr("Pending jobs")} value={pending.length} detail={tr("All open duties")} icon={ClipboardList}/><StatCard label={tr("Critical / overdue")} value={pending.filter(j=>['critical','overdue'].includes(j.importance)).length} detail={tr("Immediate attention")} icon={CircleAlert}/><StatCard label="Email threshold reached" value={pending.filter(j=>j.email_required).length} detail="Within 1.5 × procedure days" icon={Bell}/><StatCard label={tr("Completed")} value={completed.length} detail={tr("Job history")} icon={ClipboardCheck}/></div>
     <section className="panel" style={{marginTop:20}}><div className="panel-heading"><div><p className="eyebrow">PRIORITY DISTRIBUTION</p><h2>Pending workload</h2></div></div>{pending.length ? <div style={{height:240}}><ResponsiveContainer width="100%" height="100%"><BarChart data={chart}><CartesianGrid vertical={false} strokeDasharray="3 3"/><XAxis dataKey="label" tick={{fontSize:11}}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="value" name="Jobs" radius={[8, 8, 2, 2]} maxBarSize={55}>{chart.map(l=><Cell key={l.key} fill={l.color}/>)}</Bar></BarChart></ResponsiveContainer></div> : <p className="muted">No pending jobs to chart.</p>}</section>
-    {editing && <form className="panel" style={{marginTop:20,borderRadius:16,overflow:"hidden",padding:24,background:"#f8fafb"}} onSubmit={e=>{e.preventDefault();mutate(editing.id?`${endpoint}${editing.id}/`:endpoint,{customer:editing.customer,description:editing.description,deadline:editing.deadline,procedure_days:Number(editing.procedure_days)},editing.id?'PATCH':'POST');}}><EntryHeader title={editing.id?"Edit job":"New job"} Icon={Bell}/><div style={{height:20}}/><div style={{display:'grid',gap:12,gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))'}}><label>{tr("Customer")}<select required className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" value={editing.customer} onChange={e=>setEditing({...editing,customer:e.target.value})}><option value="">{tr("Select customer")}</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name || c.full_name || `Customer #${c.id}`}</option>)}</select></label><label>{tr("Deadline")}<input required type="date" style={field} value={editing.deadline} onChange={e=>setEditing({...editing,deadline:e.target.value})}/></label><label>{tr("Procedure days")}<input required type="number" min="1" step="1" style={field} value={editing.procedure_days} onChange={e=>setEditing({...editing,procedure_days:e.target.value})}/></label></div><label style={{display:'block',marginTop:12}}>{tr("Description")}<textarea required rows={3} style={field} value={editing.description} onChange={e=>setEditing({...editing,description:e.target.value})}/></label><div style={{display:'flex',gap:8,marginTop:12}}><button className="primary-button" disabled={busy}>{tr("Save job")}</button><button type="button" className="refresh-button" disabled={busy} onClick={()=>setEditing(null)}>{tr("Cancel")}</button></div></form>}
+    {editing && <form className="panel" style={{marginTop:20,borderRadius:16,overflow:"hidden",padding:24,background:"#f8fafb"}} onSubmit={e=>{e.preventDefault();mutate(editing.id?`${endpoint}${editing.id}/`:endpoint,{customer:editing.customer,description:editing.description,deadline:editing.deadline,procedure_days:Number(editing.procedure_days)},editing.id?'PATCH':'POST');}}><EntryHeader title={editing.id?"Edit job":"New job"} Icon={Bell}/><div style={{height:20}}/><div style={{display:'grid',gap:12,gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))'}}><label>{tr("Customer")}<select required className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" value={editing.customer} onChange={e=>setEditing({...editing,customer:e.target.value})}><option value="">{tr("Select customer")}</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name || c.full_name || `Customer #${c.id}`}</option>)}</select></label><label>{tr("Deadline")}<input required lang="en-GB" type="date" style={field} value={editing.deadline} onChange={e=>setEditing({...editing,deadline:e.target.value})}/></label><label>{tr("Procedure days")}<input required type="number" min="1" step="1" style={field} value={editing.procedure_days} onChange={e=>setEditing({...editing,procedure_days:e.target.value})}/></label></div><label style={{display:'block',marginTop:12}}>{tr("Description")}<textarea required rows={3} style={field} value={editing.description} onChange={e=>setEditing({...editing,description:e.target.value})}/></label><div style={{display:'flex',gap:8,marginTop:12}}><button className="primary-button" disabled={busy}>{tr("Save job")}</button><button type="button" className="refresh-button" disabled={busy} onClick={()=>setEditing(null)}>{tr("Cancel")}</button></div></form>}
     <section className="panel" style={{marginTop:20}}><div className="panel-heading" style={{flexWrap:'wrap'}}><div><p className="eyebrow">{tr("JOB REGISTER")}</p><h2>{tab==='pending'?tr("Pending duties"):tr("Completed duties")}</h2></div><div style={{display:'flex',gap:8}}>{['pending','completed'].map(t=><button key={t} className={tab===t?'primary-button':'refresh-button'} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t==='pending'?`Pending (${pending.length})`:`Completed (${completed.length})`}</button>)}</div></div><div className="search-box" style={{maxWidth:360,marginBottom:16}}><Search size={17}/><input aria-label="Search jobs" placeholder={tr("Search customer or job...")} value={search} onChange={e=>setSearch(e.target.value)}/></div>
     {loading && <p className="muted">Loading reminders…</p>}{!loading && !error && !visible.length && <div className="empty-state">{tr("No matching jobs.")}</div>}
     <div style={{display:'grid',gap:14}}>{visible.map(j=>{const l=j.completed?{label:'Completed',color:'#64748b'}:levelFor(j); const remaining=Number(j.days_remaining); const duration=Number(j.procedure_days); const pct=Math.max(0,Math.min(100,remaining/(duration*1.5)*100)); return <article key={j.id} style={{border:'1px solid #e4e7df',borderLeft:`5px solid ${l.color}`,borderRadius:12,padding:18,background:'rgba(255,255,255,.65)'}}><div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><strong style={{fontSize:17,color:'#3f493f'}}>{j.customer_name}</strong><strong style={{color:l.color,fontSize:13}}>{tr(l.label.toUpperCase())}</strong></div><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:'10px 0 16px'}}>{j.description}</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:12}}>{[['Deadline',dateLabel(j.deadline)],['Procedure',`${duration} days`],['Recommended start',dateLabel(j.recommended_start_date)],['Latest start',dateLabel(j.latest_start_date)],...(j.completed?[['Completed',dateLabel(j.completed_at)]]:[['Time remaining',remaining<0?`${-remaining} days overdue`:`${remaining} days`],['Spare days',j.spare_days]])].map(([label,value])=><div key={label}><div className="muted" style={{fontSize:12}}>{tr(label)}</div><strong>{value}</strong></div>)}</div>{!j.completed && <div style={{marginTop:16}}><div className="muted" style={{fontSize:12,marginBottom:6}}>Time remaining relative to notification window ({duration*1.5} days)</div><div role="progressbar" aria-label="Remaining notification window" aria-valuenow={Math.round(pct)} style={{height:8,background:'#e6e9e2',borderRadius:8,overflow:'hidden'}}><div style={{width:`${pct}%`,height:'100%',background:l.color}}/></div><p className="muted" style={{fontSize:12}}>{j.last_notification_at?`Last email: ${dateLabel(j.last_notification_at)} (${j.last_notification_level})`:j.email_required?'Email threshold reached — awaiting scheduled check':'Email threshold not reached'}</p></div>}<div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}><button className="refresh-button" disabled={busy} onClick={()=>setEditing({...j})}>{tr("Edit")}</button><button className="primary-button" disabled={busy} onClick={()=>mutate(`${endpoint}${j.id}/${j.completed?'reopen':'complete'}/`)}><ClipboardCheck size={16}/>{j.completed?tr("Reopen job"):tr("Mark completed")}</button></div></article>})}</div></section>
@@ -3018,6 +3072,94 @@ function CompanyGasPage({ token, employees }) {
   </>;
 }
 
+function StorageManager({data, apiRequest, onRefresh}) {
+  const [db,setDb]=useState(null), [error,setError]=useState(''), [busy,setBusy]=useState(false);
+  const [tab,setTab]=useState('Storage Overview'), [cat,setCat]=useState(''), [search,setSearch]=useState('');
+  const [inventoryPage,setInventoryPage]=useState(1);
+  const [historyFilters,setHistoryFilters]=useState({give:{search:'',from:'',to:'',page:1},receive:{search:'',from:'',to:'',page:1},other:{search:'',from:'',to:'',page:1}});
+  const [name,setName]=useState(''), [unit,setUnit]=useState('piece'), [supplier,setSupplier]=useState('');
+  const [date,setDate]=useState(new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)), [employee,setEmployee]=useState(''), [house,setHouse]=useState(''), [notes,setNotes]=useState('');
+  const blank=()=>({category:'',product:'',quantity:'1',selling_price:'',price:'',units:'1',vat:'0',discount:'0'});
+  const [rows,setRows]=useState([blank()]);
+  const [prices,setPrices]=useState({});
+  const t=(en,el)=>uiLanguage==='el'?el:en;
+  const labels={'Add Product':'Νέο προϊόν','Receive Stock':'Παραλαβή','Give Stock':'Χορήγηση','History':'Ιστορικό','Storage Overview':'Επισκόπηση αποθήκης'};
+  const cats={paper:'Paper products',cleaning:'Cleaning products',disinfectant:'Disinfectants',laundry:'Laundry',hygiene:'Personal hygiene',bags:'Garbage bags',accessories:'Cleaning accessories',equipment:'Cleaning equipment',pool:'Pool chemicals',pool_equipment:'Pool equipment',garden:'Garden supplies',maintenance:'Maintenance',other:'Other'};
+  const units={piece:'Piece',roll:'Roll',pack:'Pack',box:'Box',bottle:'Bottle',kg:'kg',litre:'Litre',pair:'Pair',set:'Set'};
+  const load=async()=>{try{setDb(await apiRequest('/storage/'));setError('')}catch(e){setError(e.message)}};
+  useEffect(()=>{load()},[]);
+  const control='w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm text-slate-800 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20';
+  const btn='rounded-xl bg-teal-800 px-5 py-3 text-white font-semibold shadow-sm transition hover:bg-teal-900 disabled:opacity-50';
+  const select=(value,change,options,placeholder)=> <select className={control} value={value} onChange={e=>change(e.target.value)}><option value="">{placeholder}</option>{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>;
+  const field=(label,child)=><label className="grid min-w-0 gap-2 text-sm font-semibold text-slate-700">{label}{child}</label>;
+  const input=(value,change,type='text')=><input className={control} lang="en-GB" type={type} step={type==='number'?'any':undefined} value={value} onChange={e=>change(e.target.value)}/>;
+  const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const changeTab=v=>{setDate(today());setTab(v);setCat('');setSearch('');setInventoryPage(1);setRows([blank()]);setError('')};
+  const save=async payload=>{setBusy(true);setError('');try{await apiRequest('/storage/',{method:'POST',body:JSON.stringify(payload)});if(payload.action!=='selling_price')changeTab('Storage Overview');setName('');setNotes('');await load();await onRefresh();toast.success(t('Saved','Αποθηκεύτηκε'))}catch(e){setError(e.message)}finally{setBusy(false)}};
+  if(!db)return <div className="panel p-5">{error||t('Loading storage...','Φόρτωση αποθήκης...')} <button className={btn} onClick={load}>{t('Retry','Επανάληψη')}</button></div>;
+  const categories=db.categories.map(([v,l])=>[v,t(cats[v]||v,l)]), unitOptions=db.units.map(([v,l])=>[v,t(units[v]||v,l)]);
+  const product=id=>db.products.find(p=>String(p.id)===String(id));
+  const customerSale=house!==''&&house!=='company'&&data.villas.some(v=>String(v.id)===String(house)&&!v.is_company_property&&v.customer);
+  const effectivePrice=r=>r.selling_price!==''?Number(r.selling_price):customerSale&&date===today()&&product(r.product)?.purchase_unit_cost!=null?Math.round(Number(product(r.product).purchase_unit_cost)*10000)/10000:null;
+  const displayName=p=>p?.full_name||p?.name||[p?.first_name,p?.last_name].filter(Boolean).join(' ')||'—';
+  const lookup=(list,id)=>displayName(list.find(p=>String(p.id)===String(id)));
+  const active=db.products.filter(p=>p.active);
+  const tabIcons={'Add Product':CheckCircle2,'Receive Stock':Download,'Give Stock':Truck,History:FileText,'Storage Overview':ChartNoAxesCombined};
+  const normalize=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  const filtered=db.products.filter(p=>(!cat||p.category===cat)&&[p.name,p.category,cats[p.category],db.categories.find(c=>c[0]===p.category)?.[1]].some(v=>normalize(v).includes(normalize(search)))).sort((a,b)=>Number(b.stock)-Number(a.stock)||a.name.localeCompare(b.name));
+  const pages=Math.max(1,Math.ceil(filtered.length/20)), page=Math.min(inventoryPage,pages), start=(page-1)*20;
+  const inventoryRows=filtered.slice(start,start+20);
+  const update=(i,patch)=>setRows(old=>old.map((r,j)=>i===j?{...r,...patch}:r));
+  const history=[...db.receipts.map(r=>({...r,type:r.opening?'Opening stock':'Incoming',qty:Number(r.quantity)*Number(r.units)})),...db.movements.map(r=>({...r,type:r.kind,qty:r.quantity}))].filter(r=>(!cat||product(r.product)?.category===cat)&&(product(r.product)?.name||'').toLowerCase().includes(search.toLowerCase())).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  const customerName=r=>{const villa=data.villas.find(v=>String(v.id)===String(r.house));return villa?.customer_name||lookup(data.customers,villa?.customer);};
+  const destination=r=>r.house?lookup(data.villas,r.house):t('Company / Office','Εταιρεία / Γραφείο');
+  const changeHistory=(kind,patch)=>setHistoryFilters(old=>({...old,[kind]:{...old[kind],page:1,...patch}}));
+  const historyTable=(kind)=>{
+    const give=kind!=='receive', f=historyFilters[kind];
+    const records=(give?db.movements.filter(r=>kind==='give'?r.kind==='issue':r.kind!=='issue').map(r=>({...r,type:r.kind,qty:r.quantity})):db.receipts.map(r=>({...r,qty:Number(r.quantity)*Number(r.units)})))
+      .filter(r=>(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to)&&[product(r.product)?.name,r.date,...(give?[customerName(r),destination(r),lookup(data.employees,r.employee)]:[lookup(data.suppliers,r.supplier)])].some(v=>normalize(v).includes(normalize(f.search))))
+      .sort((a,b)=>String(b.date).localeCompare(String(a.date))||Number(b.id)-Number(a.id));
+    const count=Math.max(1,Math.ceil(records.length/15)), current=Math.min(f.page,count), offset=(current-1)*15;
+    const headers=give?[t('Date','Ημερομηνία'),t('Product','Προϊόν'),t('Type','Τύπος'),t('Quantity','Ποσότητα'),t('Customer','Πελάτης'),t('Villa','Κατοικία'),t('Employee','Εργαζόμενος'),t('Purchase cost / unit','Κόστος αγοράς / μονάδα'),t('Selling price / unit','Τιμή πώλησης / μονάδα')]:[t('Date','Ημερομηνία'),t('Product','Προϊόν'),t('Supplier','Προμηθευτής'),t('Quantity received','Ποσότητα παραλαβής'),t('Net cost / unit','Καθαρό κόστος / μονάδα'),t('Net total','Καθαρή αξία')];
+    return <section className="rounded-xl border border-teal-100 bg-white p-4 grid gap-4">
+      <h2 className="text-xl font-bold text-teal-900">{kind==='other'?t('Other stock movements','Λοιπές κινήσεις αποθήκης'):give?t('Give Stock History','Ιστορικό χορηγήσεων'):t('Receive Stock History','Ιστορικό παραλαβών')}</h2>
+      <div className="grid gap-3 md:grid-cols-[2fr_1fr_1fr_auto] items-end">
+        {field(t('Search','Αναζήτηση'),<input type="search" className={control} value={f.search} placeholder={give?t('Customer, villa, employee, product or date','Πελάτης, κατοικία, εργαζόμενος, προϊόν ή ημερομηνία'):t('Product, supplier or date','Προϊόν, προμηθευτής ή ημερομηνία')} onChange={e=>changeHistory(kind,{search:e.target.value})}/>)}
+        {field(t('From date','Από ημερομηνία'),input(f.from,v=>changeHistory(kind,{from:v}),'date'))}
+        {field(t('To date','Έως ημερομηνία'),input(f.to,v=>changeHistory(kind,{to:v}),'date'))}
+        <button type="button" className="refresh-button" onClick={()=>changeHistory(kind,{search:'',from:'',to:''})}>{t('Clear filters','Καθαρισμός φίλτρων')}</button>
+      </div>
+      <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{headers.map(x=><th key={x} className="p-3">{x}</th>)}</tr></thead><tbody>
+      {!records.length&&<tr><td colSpan={headers.length} className="p-6 text-center text-slate-500">{t('No matching records','Δεν βρέθηκαν εγγραφές')}</td></tr>}
+      {records.slice(offset,offset+15).map(r=><tr key={r.id} className="border-t border-slate-200"><td className="p-3 whitespace-nowrap">{dateLabel(r.date)}</td><td className="p-3">{product(r.product)?.name||'—'}</td>{give?<><td className="p-3">{({issue:t('Give stock','Χορήγηση'),return:t('Return','Επιστροφή'),add:t('Adjustment +','Διόρθωση +'),remove:t('Adjustment −','Διόρθωση −')})[r.type]||r.type}</td><td className="p-3">{Number(r.qty)}</td><td className="p-3">{customerName(r)}</td><td className="p-3">{destination(r)}</td><td className="p-3">{lookup(data.employees,r.employee)}</td><td className="p-3">{r.purchase_unit_cost==null?'—':`€${Number(r.purchase_unit_cost).toFixed(4)}`}</td><td className="p-3">{r.type==='issue'?<div className="flex gap-2 min-w-[180px]"><input aria-label={t('Selling price','Τιμή πώλησης')} className={control} type="number" min="0" step="0.0001" value={prices[r.id]??r.selling_price??''} onChange={e=>setPrices(old=>({...old,[r.id]:e.target.value}))}/><button type="button" className={btn} onClick={()=>save({action:'selling_price',id:r.id,selling_price:prices[r.id]??r.selling_price??null})}>{t('Save','Αποθήκευση')}</button></div>:'—'}</td></>:<><td className="p-3">{r.opening?t('Opening stock','Αρχικό απόθεμα'):lookup(data.suppliers,r.supplier)}</td><td className="p-3">{r.qty}</td><td className="p-3">{r.qty>0?`€${(Number(r.total)/r.qty).toFixed(4)}`:'—'}</td><td className="p-3">€{Number(r.total).toFixed(2)}</td></>}</tr>)}
+      </tbody></table></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3"><span className="text-sm text-slate-600">{t('Showing','Εμφάνιση')} {records.length?offset+1:0}–{Math.min(offset+15,records.length)} {t('of','από')} {records.length}</span><div className="flex flex-wrap items-center gap-2"><button type="button" className="refresh-button" disabled={current===1} onClick={()=>changeHistory(kind,{page:current-1})}>{t('Previous','Προηγούμενη')}</button><span className="text-sm">{t('Page','Σελίδα')} {current} / {count}</span><button type="button" className="refresh-button" disabled={current===count} onClick={()=>changeHistory(kind,{page:current+1})}>{t('Next','Επόμενη')}</button></div></div>
+    </section>;
+  };
+  const sales = db.movements.filter(m=>m.kind==='issue' && m.sale_total!=null && data.villas.some(v=>String(v.id)===String(m.house)&&!v.is_company_property&&v.customer));
+  const knownSales = sales.filter(m=>m.purchase_total!=null);
+  const saleValue = sales.reduce((a,m)=>a+Number(m.sale_total),0);
+  const purchaseValue = knownSales.reduce((a,m)=>a+Number(m.purchase_total),0);
+  const profitValue = knownSales.reduce((a,m)=>a+Number(m.sale_total)-Number(m.purchase_total),0);
+  const entry = ['Add Product','Receive Stock','Give Stock'].includes(tab);
+  const EntryIcon = tabIcons[tab];
+  const deliveryTotal = rows.reduce((sum,r)=>sum+Number(r.quantity||0)*Number(r.price||0),0);
+  return <div className="grid gap-5"><div className="rounded-2xl bg-linear-to-r from-teal-950 to-teal-700 p-7 text-white shadow-lg"><div className="flex items-center gap-4"><div className="rounded-xl bg-white/15 p-3"><ClipboardList size={32}/></div><div><h1 className="text-3xl font-bold" style={{color:"#fff"}}>{t('Storage Manager','Διαχείριση αποθήκης')}</h1><p className="mt-1 text-teal-100">{t('Manage supplies, deliveries and villa consumption in one place.','Διαχείριση υλικών, παραλαβών και κατανάλωσης κατοικιών.')}</p></div></div></div>
+  {tab==='Storage Overview'&&<div className="grid grid-cols-2 md:grid-cols-4 gap-3">{[[t('Products','Προϊόντα'),active.length],[t('In stock','Σε απόθεμα'),active.filter(p=>Number(p.stock)>0).length],[t('Out of stock','Χωρίς απόθεμα'),active.filter(p=>Number(p.stock)<=0).length],[t('Stock movements','Κινήσεις'),db.movements.length]].map(([label,value])=><div key={label} className="panel p-4"><div className="text-sm text-slate-500">{label}</div><div className="text-3xl font-bold text-teal-800 mt-2">{value}</div></div>)}</div>}
+  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">{Object.keys(labels).map(v=>{const Icon=tabIcons[v];return <button key={v} disabled={busy} onClick={()=>changeTab(v)} className={'rounded-xl border p-4 flex flex-col items-center gap-2 font-semibold transition '+(tab===v?'bg-teal-800 text-white border-teal-800 shadow-md':'bg-white text-teal-900 border-teal-200 hover:bg-teal-50')}><Icon size={24}/>{t(v,labels[v])}</button>})}</div>{error&&<div role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{error}</div>}
+  <div className={entry?"mx-auto w-full lg:w-[86%] max-w-none overflow-hidden rounded-2xl border border-teal-100 bg-white shadow-lg":"panel p-5 grid gap-4"}>{entry?<div className="bg-linear-to-r from-teal-950 to-teal-700 p-5 sm:p-6 flex items-center gap-4"><div className="rounded-xl bg-white/15 p-3 text-white"><EntryIcon size={28}/></div><div className="flex-1"><div className="text-xs tracking-widest text-amber-200">PAROS KATOIKIA / STORAGE</div><h2 className="mt-1 text-2xl font-bold" style={{color:'#fff'}}>{t(tab,labels[tab])}</h2></div><button type="button" disabled={busy} onClick={()=>changeTab('Storage Overview')} className="rounded-lg border border-white/30 px-3 py-2 text-white">×</button></div>:<h2 className="text-xl font-bold text-teal-900">{t(tab,labels[tab])}</h2>}<fieldset disabled={busy} className={entry?"grid gap-4 min-w-0 border-0 p-5 sm:p-7":"grid gap-4 min-w-0 border-0 p-0"}>
+  {['Storage Overview'].includes(tab)&&<><div className="grid grid-cols-2 md:grid-cols-4 gap-2">{[['',t('All categories','Όλες οι κατηγορίες')],...categories].map(([v,l])=><button key={v} className={cat===v?btn:'rounded-lg border border-teal-200 p-3 bg-white text-teal-900'} onClick={()=>{setCat(v);setInventoryPage(1)}}>{l} ({db.products.filter(p=>!v||p.category===v).length})</button>)}</div>{field(t('Search products','Αναζήτηση προϊόντων'),<div className="relative"><Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"/><input type="search" className={control+' pl-10'} placeholder={t('Search product or category...','Αναζήτηση προϊόντος ή κατηγορίας...')} value={search} onChange={e=>{setSearch(e.target.value);setInventoryPage(1)}}/></div>)}</>}
+  {tab==='Storage Overview'&&<><div className="text-sm font-semibold text-teal-900">{t('Material sales — all time','Πωλήσεις υλικών — συνολικά')}</div><div className="grid sm:grid-cols-3 gap-3">{[[t('Selling value','Αξία πώλησης'),saleValue],[t('Purchase value','Αξία αγοράς'),purchaseValue],[t('Material profit','Κέρδος υλικών'),profitValue]].map(([label,value])=><div key={label} className="rounded-xl border border-teal-100 bg-teal-50 p-4"><div className="text-sm text-teal-900">{label}</div><div className="text-2xl font-bold text-teal-950">€{value.toFixed(2)}</div></div>)}</div>{sales.length!==knownSales.length&&<p className="text-amber-800 text-sm">{t('Some historical sales have no recorded purchase cost; excluded from purchase value and profit.','Ορισμένες παλαιές πωλήσεις δεν έχουν κόστος αγοράς και εξαιρούνται από την αξία αγοράς και το κέρδος.')}</p>}</>}
+  {tab==='Storage Overview'&&<div className="overflow-x-auto"><table className="w-full text-left"><thead><tr>{[t('Product','Προϊόν'),t('Category','Κατηγορία'),t('Available','Διαθέσιμα'),t('Unit','Μονάδα')].map(x=><th key={x} className="p-3">{x}</th>)}</tr></thead><tbody>{!inventoryRows.length&&<tr><td colSpan={4} className="p-6 text-center">{t('No matching products','Δεν βρέθηκαν προϊόντα')}</td></tr>}{inventoryRows.map(p=><tr key={p.id} className="border-t border-slate-200"><td className="p-3">{p.name}</td><td>{categories.find(c=>c[0]===p.category)?.[1]}</td><td><span className={"rounded-full px-3 py-1 font-semibold "+(Number(p.stock)>0?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800")}>{Number(p.stock)}</span></td><td>{unitOptions.find(c=>c[0]===p.unit)?.[1]}</td></tr>)}</tbody></table><div className="flex flex-wrap justify-between items-center gap-3 border-t border-slate-200 pt-4"><span className="text-sm text-slate-600">{t('Showing','Εμφάνιση')} {filtered.length?start+1:0}–{Math.min(start+20,filtered.length)} {t('of','από')} {filtered.length} {t('products','προϊόντα')}</span><div className="flex flex-wrap gap-2"><button type="button" className="refresh-button" disabled={page===1} onClick={()=>setInventoryPage(page-1)}>{t('Previous','Προηγούμενη')}</button>{Array.from({length:pages},(_,i)=>i+1).map(n=><button type="button" key={n} aria-current={n===page?'page':undefined} className={'rounded-lg px-3 py-2 '+(n===page?'bg-teal-800 text-white':'border border-teal-200 text-teal-900')} onClick={()=>setInventoryPage(n)}>{n}</button>)}<button type="button" className="refresh-button" disabled={page===pages} onClick={()=>setInventoryPage(page+1)}>{t('Next','Επόμενη')}</button></div></div></div>}
+  {tab==='Add Product'&&<form className="grid gap-3" onSubmit={e=>{e.preventDefault();save({action:'product',name,category:cat,unit})}}>{field(t('Product name','Όνομα προϊόντος'),input(name,setName))}{field(t('Category','Κατηγορία'),select(cat,setCat,categories,'—'))}{field(t('Unit','Μονάδα'),select(unit,setUnit,unitOptions,'—'))}<button disabled={busy||!name.trim()||!cat||!unit} className={btn}>{t('Save product','Αποθήκευση')}</button></form>}
+  {tab==='Receive Stock'&&<><div className="text-xs font-bold tracking-widest text-teal-800">{t('01 — DELIVERY INFORMATION','01 — ΣΤΟΙΧΕΙΑ ΠΑΡΑΛΑΒΗΣ')}</div><div className="grid gap-4 sm:grid-cols-2">{field(t('Supplier','Προμηθευτής'),select(supplier,setSupplier,data.suppliers.map(p=>[p.id,p.name]),'—'))}{field(t('Date','Ημερομηνία'),input(date,setDate,'date'))}</div></>}
+  {tab==='Give Stock'&&<><div className="text-xs font-bold tracking-widest text-teal-800">{t('01 — DESTINATION','01 — ΠΡΟΟΡΙΣΜΟΣ')}</div><div className="grid gap-4 sm:grid-cols-2">{field(t('Employee','Εργαζόμενος'),select(employee,setEmployee,data.employees.map(p=>[p.id,displayName(p)]),'—'))}{field(t('Destination','Προορισμός'),select(house,setHouse,[['company',t('Company / Office','Εταιρεία / Γραφείο')],...data.villas.map(p=>[p.id,p.name])],'—'))}{field(t('Date','Ημερομηνία'),<input className={control} lang="en-GB" type="date" max={today()} value={date} onChange={e=>setDate(e.target.value)}/>)}{field(t('Notes','Σημειώσεις'),input(notes,setNotes))}</div></>}
+  {['Receive Stock','Give Stock'].includes(tab)&&<><div className="border-t border-slate-200 pt-4 text-xs font-bold tracking-widest text-teal-800">{t('02 — PRODUCTS','02 — ΠΡΟΪΟΝΤΑ')}</div>{rows.map((r,i)=><div key={i} className="grid gap-4 rounded-xl border border-teal-100 bg-slate-50/60 p-4"><div className="text-xs font-semibold tracking-wider text-slate-500">{t('PRODUCT','ΠΡΟΪΟΝ')} {String(i+1).padStart(2,'0')}</div><div className="grid sm:grid-cols-2 gap-4">{field(t('Category','Κατηγορία'),select(r.category,v=>update(i,{category:v,product:''}),categories,'—'))}{field(t('Product','Προϊόν'),select(r.product,v=>update(i,{product:v,units:String(product(v)?.package_size||1)}),db.products.filter(p=>p.active&&p.category===r.category).map(p=>[p.id,p.name]),'—'))}{field(t('Quantity','Ποσότητα'),input(r.quantity,v=>update(i,{quantity:v}),'number'))}{r.product&&<div className="rounded-lg bg-teal-50 p-3 text-sm text-teal-900">{t('Available stock','Διαθέσιμο απόθεμα')}: {Number(product(r.product)?.stock)} {unitOptions.find(c=>c[0]===product(r.product)?.unit)?.[1]}{tab==='Receive Stock'&&<div>{t('Units entering storage','Μονάδες παραλαβής')}: {Number(r.quantity)*Number(r.units)}</div>}</div>}{tab==='Give Stock'&&<>{field(t('Selling price per unit (blank = purchase cost)','Τιμή πώλησης ανά μονάδα (κενό = κόστος αγοράς)'),input(r.selling_price,v=>update(i,{selling_price:v}),'number'))}{date===today()&&product(r.product)?.purchase_unit_cost!=null&&<div className="text-sm text-teal-900">{t('Purchase cost per unit','Κόστος αγοράς ανά μονάδα')}: €{Number(product(r.product).purchase_unit_cost).toFixed(4)}{effectivePrice(r)!=null&&<div>{t('Material profit','Κέρδος υλικών')}: €{(Number(r.quantity)*(effectivePrice(r)-Number(product(r.product).purchase_unit_cost))).toFixed(2)}</div>}</div>}{date!==today()&&<div className="text-sm text-slate-600">{t('Historical purchase cost calculated when saved.','Το ιστορικό κόστος αγοράς υπολογίζεται κατά την αποθήκευση.')}</div>}{effectivePrice(r)!=null&&<div>{r.selling_price===''&&<span>{t('Automatic price','Αυτόματη τιμή')}: €{effectivePrice(r).toFixed(4)} · </span>}{t('Total sale','Σύνολο πώλησης')}: €{(Number(r.quantity)*effectivePrice(r)).toFixed(2)}</div>}</>}{tab==='Receive Stock'&&<>{field(t('Final purchase price per package (VAT included)','Τελική τιμή αγοράς ανά συσκευασία (με ΦΠΑ)'),input(r.price,v=>update(i,{price:v}),'number'))}{field(t('Units per package','Τεμάχια ανά συσκευασία'),input(r.units,v=>update(i,{units:v}),'number'))}</>}</div>{rows.length>1&&<button type="button" onClick={()=>setRows(old=>old.filter((_,j)=>j!==i))}>{t('Remove row','Αφαίρεση')}</button>}</div>)}{tab==='Receive Stock'?<><button className="rounded-xl border border-dashed border-teal-400 p-3 font-semibold text-teal-800 hover:bg-teal-50" onClick={()=>setRows(old=>[...old,blank()])}>+ {t('Add another product','Προσθήκη προϊόντος')}</button><div className="rounded-xl bg-teal-50 text-teal-950 p-5 flex items-center justify-between gap-3"><div><div className="text-sm opacity-80">{t('Final delivery value (VAT included)','Τελική αξία παραλαβής (με ΦΠΑ)')}</div><div className="text-2xl font-bold tabular-nums">€{deliveryTotal.toFixed(2)}</div></div><ClipboardList size={28}/></div><button className={btn} disabled={busy||!supplier||!date||rows.some(r=>!r.product||Number(r.quantity)<=0||r.price==='' ||Number(r.units)<=0||Number(r.price)<0)} onClick={()=>save({action:'receive',supplier,date,rows:rows.map(r=>({...r,price:r.price||'0'}))})}>{busy?t('Saving...','Αποθήκευση...'):t('Save entire delivery','Αποθήκευση παραλαβής')}</button></>:<><button type="button" className="rounded-xl border border-dashed border-teal-400 p-3 font-semibold text-teal-800 hover:bg-teal-50" onClick={()=>setRows(old=>[...old,blank()])}>+ {t('Add another product','Προσθήκη προϊόντος')}</button><div className="rounded-xl bg-teal-50 text-teal-950 p-5"><div className="text-sm">{t('Estimated sales total','Εκτιμώμενο σύνολο πωλήσεων')}</div><div className="text-2xl font-bold">€{(rows.reduce((sum,r)=>sum+Math.round(Number(r.quantity||0)*(effectivePrice(r)??0)*100),0)/100).toFixed(2)}</div>{customerSale&&rows.some(r=>r.selling_price==='')&&<p className="text-sm">{t('Blank prices use purchase cost on the distribution date. Historical automatic prices are included after saving. If no cost is recorded, enter a price.','Οι κενές τιμές χρησιμοποιούν το κόστος αγοράς κατά την ημερομηνία χορήγησης. Οι ιστορικές αυτόματες τιμές προστίθενται μετά την αποθήκευση. Αν δεν υπάρχει κόστος, εισαγάγετε τιμή.')}</p>}</div><button className={btn} disabled={busy||!date||date>today()||!employee||!house||rows.some(r=>!r.product||!Number.isFinite(Number(r.quantity))||Number(r.quantity)<=0||(r.selling_price!==''&&(!Number.isFinite(Number(r.selling_price))||Number(r.selling_price)<0))||rows.filter(x=>x.product===r.product).reduce((sum,x)=>sum+Math.round(Number(x.quantity)*1000),0)>Math.round(Number(product(r.product)?.stock||0)*1000))} onClick={()=>save({action:'movement',date,employee,house:house==='company'?null:house,notes,rows:rows.map(r=>({product:r.product,quantity:r.quantity,selling_price:r.selling_price===''?null:r.selling_price}))})}>{busy?t('Saving...','Αποθήκευση...'):t('Save all stock distributions','Αποθήκευση όλων των χορηγήσεων')}</button></>}</>}
+  {tab==='History'&&<>{historyTable('give')}{historyTable('receive')}{db.movements.some(r=>r.kind!=='issue')&&historyTable('other')}</>}
+  {tab==='Storage Overview'&&<><h2 className="font-bold">{t('Net issued quantities by villa and product','Καθαρή χορήγηση ανά κατοικία και προϊόν')}</h2>{Object.entries(history.filter(r=>['issue','return'].includes(r.type)).reduce((acc,r)=>{const k=(r.house?lookup(data.villas,r.house):t('Company','Εταιρεία'))+' — '+product(r.product)?.name;acc[k]=(acc[k]||0)+(r.type==='issue'?1:-1)*Number(r.qty);return acc},{})).map(([k,v])=><div key={k} className="flex justify-between border-b p-2"><span>{k}</span><strong>{v}</strong></div>)}</>}
+  {entry&&<button type="button" disabled={busy} onClick={()=>changeTab('Storage Overview')} className="text-sm font-medium text-slate-600 hover:text-teal-800 py-2">{t('Cancel and return to overview','Ακύρωση και επιστροφή στην επισκόπηση')}</button>}</fieldset></div></div>;
+}
+
 export default function App() {
   const [language, setLanguage] = useState(() => localStorage.getItem("pk_language") === "el" ? "el" : "en");
   uiLanguage = language;
@@ -3027,6 +3169,7 @@ export default function App() {
   );
 
   const [activePage, setActivePage] = useState("overview");
+  const [storageVisit, setStorageVisit] = useState(0);
   const [entryPage,setEntryPage]=useState(null);
   const [data, setData] = useState(emptyData);
   const [loading, setLoading] = useState(false);
@@ -3224,7 +3367,7 @@ export default function App() {
     });
 
     const unauthorized = failures.some((item) =>
-      !(["companyGas", "ika"].includes(item.key) && /403/.test(item.message)) &&
+      !(["companyGas", "ika", "ikaGifts"].includes(item.key) && /403/.test(item.message)) &&
       /401|403|token|authentication|credentials/i.test(item.message)
     );
 
@@ -3235,6 +3378,7 @@ export default function App() {
       return;
     }
 
+    try { nextData.materialMovements = (await apiRequest("/storage/")).movements || []; } catch(e) { failures.push({key:"storage",message:e.message}); }
     setData(nextData);
     setEndpointErrors(failures);
     setLoading(false);
@@ -3259,6 +3403,10 @@ export default function App() {
     const programRevenue = overviewData.programs.reduce((sum, item) =>
       sum + accruedProgramRevenue(item, villaMap.get(String(relationId(item.house))), today, overviewStart), 0);
 
+    const materialRevenue = (overviewData.materialMovements || []).reduce((sum, m) => {
+      const villa = villaMap.get(String(relationId(m.house)));
+      return sum + (villa && !villa.is_company_property && villa.customer && m.kind === "issue" && m.sale_total != null && m.date >= overviewStart && m.date <= today ? number(m.sale_total) : 0);
+    }, 0);
     const employeeCosts = overviewData.workEntries.reduce(
       (sum, item) => sum + number(item.employee_cost),
       0
@@ -3273,57 +3421,29 @@ export default function App() {
       (sum, item) => sum + number(item.price_total),
       0
     );
-    const ikaCosts = overviewData.ika.reduce((sum, item) => sum + accruedProgramRevenue({price: item.monthly_cost, start_date: item.start_date, end_date: item.end_date}, {}, today, overviewStart), 0);
+    const ikaCosts = [...overviewData.ika, ...overviewData.ikaGifts].filter(item => item.period >= overviewStart && item.period <= today).reduce((sum, item) => sum + number(item.amount), 0);
     const otherCosts = overviewData.departmentCosts.reduce((sum, item) => sum + number(item.amount), 0);
     const companyCosts = employeeCosts + invoiceCosts + fuelCosts + ikaCosts + otherCosts;
 
     return {
       workRevenue,
       programRevenue,
-      revenue: workRevenue + programRevenue,
+      revenue: workRevenue + programRevenue + materialRevenue,
       employeeCosts,
       fuelCosts,
       ikaCosts,
-      grossProfit: workRevenue + programRevenue - companyCosts,
+      grossProfit: workRevenue + programRevenue + materialRevenue - companyCosts,
       costs: companyCosts,
-      margin: workRevenue + programRevenue - companyCosts,
+      margin: workRevenue + programRevenue + materialRevenue - companyCosts,
     };
   }, [overviewData, overviewStart]);
 
-  const departmentChartData = useMemo(
-    () =>
-      buildDepartmentChart(
-        overviewData.workEntries,
-        overviewData.services,
-        overviewData.departments
-      ),
-    [overviewData.workEntries, overviewData.services, overviewData.departments]
-  );
-
-  // Villa financial chart data.
-  const villaPerformanceData = useMemo(
-    () =>
-      buildVillaChart(
-        data.villas,
-        data.workEntries,
-        data.programs,
-        data.invoices
-      ),
-    [data.villas, data.workEntries, data.programs, data.invoices]
-  );
-
-  // Hide internal company properties from customer villa charts only.
-  const villaChartData = useMemo(() => {
-    const internalIds = new Set(data.villas.filter((villa) => villa.is_company_property === true).map((villa) => String(villa.id)));
-    return villaPerformanceData.filter((villa) => !internalIds.has(String(villa.id)));
-  }, [villaPerformanceData, data.villas]);
-
-  const overviewVillaChartData = useMemo(() => buildVillaChart(overviewData.villas.filter(v => !v.is_company_property), overviewData.workEntries, overviewData.programs, overviewData.invoices, overviewStart), [overviewData, overviewStart]);
-
-  const departmentPerformanceData = useMemo(
-    () => buildDepartmentPerformance(data.departments, data.services, data.workEntries),
-    [data.departments, data.services, data.workEntries]
-  );
+  // Use the backend monthly summaries as the single source of recorded operating profit.
+  const villaPerformanceData = useMemo(() => endpointErrors.some(e=>e.key==="villaSummaries") ? [] : summaryVillas(data), [data, endpointErrors]);
+  const villaChartData = useMemo(() => villaPerformanceData.filter(v => !data.villas.find(h => String(h.id) === String(v.id))?.is_company_property), [villaPerformanceData, data.villas]);
+  const overviewVillaChartData = useMemo(() => endpointErrors.some(e=>e.key==="villaSummaries") ? [] : summaryVillas(data, overviewStart).filter(v => !data.villas.find(h => String(h.id) === String(v.id))?.is_company_property), [data, overviewStart, endpointErrors]);
+  const departmentPerformanceData = useMemo(() => endpointErrors.some(e=>e.key==="departmentSummaries") ? [] : summaryDepartments(data), [data, endpointErrors]);
+  const departmentChartData = useMemo(() => endpointErrors.some(e=>e.key==="departmentSummaries") ? [] : summaryDepartments(data, overviewStart).map(d => ({...d, grossMargin: d.grossProfit})), [data, overviewStart, endpointErrors]);
 
   const filteredVillaTable = useMemo(() => {
     const term = villaTableSearch.trim().toLowerCase();
@@ -3408,8 +3528,8 @@ export default function App() {
   );
 
   const employeePerformanceData = useMemo(
-    () => buildEmployeePerformance(data.employees, data.workEntries, data.departments, data.ika, data.programs, data.services, data.villas),
-    [data.employees, data.workEntries, data.departments, data.ika, data.programs, data.services, data.villas]
+    () => buildEmployeePerformance(data.employees, data.workEntries, data.departments, [...data.ika, ...data.ikaGifts], data.programs, data.services, data.villas, data.companyGas),
+    [data.employees, data.workEntries, data.departments, data.ika, data.ikaGifts, data.programs, data.services, data.villas, data.companyGas]
   );
 
   const filteredWork = useMemo(() => {
@@ -3619,7 +3739,7 @@ export default function App() {
     );
   }
 
-  const currentPage = activePage === "companyGas" ? { title: "Company Gas" } : activePage === "houseChecks"
+  const currentPage = activePage === "storage" ? { title: "Storage Manager" } : activePage === "companyGas" ? { title: "Company Gas" } : activePage === "houseChecks"
     ? { title: "House Checks" }
     : activePage === "waterMeasurements"
       ? { title: "Water Measurements" }
@@ -3665,6 +3785,7 @@ export default function App() {
               title={tr(label)} aria-label={tr(label)} aria-current={activePage === id ? "page" : undefined} className={`nav-item ${activePage === id ? "active" : ""}`}
               onClick={() => {
                 setEntryPage(null); setActivePage(id);
+                if (id === "storage") setStorageVisit(v => v + 1);
                 setSidebarOpen(false);
               }}
             >
@@ -3715,11 +3836,7 @@ export default function App() {
             </button>
 
             <div className="date-label">
-              {new Date().toLocaleDateString("en-GB", {
-                day: "2-digit",
-                month: "short",
-                year: "numeric"
-              })}
+              {dateLabel(new Date())}
             </div>
           </div>
         </header>
@@ -3755,7 +3872,9 @@ export default function App() {
             </div>
           )}
 
-          {entryPage ? <RecordEntry key={entryPage} page={entryPage} data={data} apiRequest={apiRequest} onClose={()=>setEntryPage(null)} onSaved={loadDashboard}/> : activePage === "companyGas" ? (
+          {entryPage ? <RecordEntry key={entryPage} page={entryPage} data={data} apiRequest={apiRequest} onClose={()=>setEntryPage(null)} onSaved={loadDashboard}/> : activePage === "storage" ? (
+            <StorageManager key={storageVisit} data={data} apiRequest={apiRequest} onRefresh={loadDashboard}/>
+          ) : activePage === "companyGas" ? (
             <CompanyGasPage token={token} employees={data.employees} />
           ) : activePage === "importantJobs" ? (
             <ImportantJobsPage token={token} customers={data.customers} />
@@ -3856,16 +3975,16 @@ export default function App() {
                 <StatCard
                   label="Recorded Costs"
                   value={money(totals.costs)}
-                  detail={endpointErrors.some(item => ["companyGas", "ika"].includes(item.key))
-                    ? "Fuel or IKA costs unavailable — total incomplete"
-                    : "Employee work costs + company invoices + fuel + IKA + department costs"}
+                  detail={endpointErrors.some(item => ["companyGas", "ika", "ikaGifts"].includes(item.key))
+                    ? "Fuel or IKA/gift costs unavailable — total incomplete"
+                    : "Employee work costs + company invoices + fuel + IKA + gifts + department costs"}
                   icon={FileText}
                 />
 
                 <StatCard
-                  label="Calculated Margin"
+                  label={tr("Net profit")}
                   value={money(totals.margin)}
-                  detail="Revenue minus recorded costs"
+                  detail={endpointErrors.some(item => item.key === "storage") ? tr("Storage data unavailable — total incomplete") : tr("Revenue minus recorded costs")}
                   icon={BriefcaseBusiness}
                 />
               </div>
@@ -3884,10 +4003,10 @@ export default function App() {
 
                       <h2>
                         {chartView === "monthly"
-                          ? "Total revenue & gross profit"
+                          ? tr("Total revenue & net profit")
                           : chartView === "department"
                             ? "Revenue & gross margin by department"
-                            : "Income, expenses & net profit by villa"}
+                            : "Income, expenses & recorded profit by villa"}
                       </h2>
                     </div>
 
@@ -3976,7 +4095,7 @@ export default function App() {
                         <PieChart>
                           <Pie cornerRadius={5}
                             data={[
-                              { name: "Gross profit", value: Math.max(0, totals.grossProfit) },
+                              { name: tr("Net profit"), value: Math.max(0, totals.grossProfit) },
                               { name: "Company costs", value: Math.max(0, totals.costs) },
                             ]}
                             dataKey="value"
@@ -4065,7 +4184,7 @@ export default function App() {
 
                             <Bar
                               dataKey="grossMargin"
-                              name={tr("Gross margin")}
+                              name={tr("Net operating profit")}
                               fill="#238878"
                               radius={[8, 8, 2, 2]}
                               maxBarSize={36}
@@ -4134,7 +4253,7 @@ export default function App() {
 
                           <Bar
                             dataKey="netResult"
-                            name={tr("Gross margin")}
+                            name={tr("Net operating profit")}
                             fill="#426b91"
                             radius={[8, 8, 2, 2]}
                             maxBarSize={36}
@@ -4226,18 +4345,18 @@ export default function App() {
                   <p className="eyebrow">{tr("PROPERTY PERFORMANCE")}</p>
                   <h1>{tr("Villas")}</h1>
                   <p className="muted">
-                    Compare villa revenue and gross profit, with the highest-revenue properties first.
+                    Compare villa revenue and recorded profit, with the highest-revenue properties first.
                   </p>
                 </div>
 
-                <AddRecord page={activePage}/>{activePage==="departments"&&<AddRecord page="departmentCosts"/>}{activePage==="employees"&&<AddRecord page="ika"/>}
+                <AddRecord page={activePage}/>{activePage==="departments"&&<AddRecord page="departmentCosts"/>}{activePage==="employees"&&<><AddRecord page="ika"/><AddRecord page="ikaGifts"/></>}
               </div>
 
               <section className="panel table-panel">
                 <div className="panel-heading">
                   <div>
                     <p className="eyebrow">{tr("VILLA FINANCIAL SUMMARY")}</p>
-                    <h2>{tr("Villa revenue & gross profit")}</h2>
+                    <h2>{tr("Villa revenue & recorded profit")}</h2>
                   </div>
                   <span className="record-count">
                     {filteredVillaTable.length} villas
@@ -4272,7 +4391,7 @@ export default function App() {
                           <th>{tr("Villa name")}</th>
                           <th>{tr("Area")}</th>
                           <th>{tr("Revenue")}</th>
-                          <th>{tr("Gross profit")}</th>
+                          <th>{tr("Net operating profit")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -4380,6 +4499,7 @@ export default function App() {
                             revenue={villa.income}
                             expenses={villa.outcome}
                             grossProfit={villa.netResult}
+                            profitLabel="Net operating profit"
                           />
                         </div>
                         <div
@@ -4394,7 +4514,7 @@ export default function App() {
                           }}
                         >
                           <span>Expenses: {money(villa.outcome)}</span>
-                          <strong>Gross profit: {money(villa.netResult)}</strong>
+                          <strong>{tr("Net operating profit")}: {money(villa.netResult)}</strong>
                         </div>
                       </div>
                     ))}
@@ -4416,18 +4536,18 @@ export default function App() {
                   <p className="eyebrow">{tr("DEPARTMENT PERFORMANCE")}</p>
                   <h1>{tr("Departments")}</h1>
                   <p className="muted">
-                    Compare department revenue and gross profit, with the highest-revenue departments first.
+                    Compare department revenue and net operating profit, with the highest-revenue departments first.
                   </p>
                 </div>
 
-                <AddRecord page={activePage}/>{activePage==="departments"&&<AddRecord page="departmentCosts"/>}{activePage==="employees"&&<AddRecord page="ika"/>}
+                <AddRecord page={activePage}/>{activePage==="departments"&&<AddRecord page="departmentCosts"/>}{activePage==="employees"&&<><AddRecord page="ika"/><AddRecord page="ikaGifts"/></>}
               </div>
 
               <section className="panel table-panel">
                 <div className="panel-heading">
                   <div>
                     <p className="eyebrow">{tr("DEPARTMENT FINANCIAL SUMMARY")}</p>
-                    <h2>{tr("Department revenue & gross profit")}</h2>
+                    <h2>{tr("Department revenue & net operating profit")}</h2>
                   </div>
                   <span className="record-count">
                     {filteredDepartmentTable.length} departments
@@ -4461,7 +4581,7 @@ export default function App() {
                         <tr>
                           <th>{tr("Department")}</th>
                           <th>{tr("Revenue")}</th>
-                          <th>{tr("Gross profit")}</th>
+                          <th>{tr("Net operating profit")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -4568,6 +4688,7 @@ export default function App() {
                             revenue={department.revenue}
                             expenses={department.expenses}
                             grossProfit={department.grossProfit}
+                            profitLabel="Net operating profit"
                           />
                         </div>
                         <div
@@ -4582,7 +4703,7 @@ export default function App() {
                           }}
                         >
                           <span>Expenses: {money(department.expenses)}</span>
-                          <strong>Gross profit: {money(department.grossProfit)}</strong>
+                          <strong>{tr("Net operating profit")}: {money(department.grossProfit)}</strong>
                         </div>
                       </div>
                     ))}
@@ -4622,35 +4743,26 @@ export default function App() {
             <PerformancePage
               eyebrow={tr("EMPLOYEE PERFORMANCE")}
               title="Employees"
-              subtitle={endpointErrors.some((error) => ["ika", "programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? tr("Employee financial data incomplete") : "Review each employee's salary arrangement, customer revenue generated and gross earnings."}
+              subtitle={endpointErrors.some((error) => ["ika", "ikaGifts", "companyGas", "programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? tr("Employee financial data incomplete") : "Review each employee's salary arrangement, customer revenue generated and net profit after recorded employee costs."}
               tableEyebrow={tr("EMPLOYEE EARNINGS SUMMARY")}
-              tableTitle={tr("Salary, revenue earned & gross earned")}
+              tableTitle={tr("Salary, revenue earned & net profit")}
               items={employeePerformanceData.map((item) => ({ ...item, name: item.name }))}
               tableColumns={[
                 { label: "Employee", key: "name" },
                 { label: "Department", key: "department" },
                 { label: "Salary type", key: "salaryType" },
                 { label: "Salary", key: "salaryDisplay" },
-                { label: "IKA / month", render: (item) => {
-                  if (endpointErrors.some((error) => error.key === "ika")) return "—";
-                  const today = getTodayLocalDate();
-                  const monthlyCost = data.ika.filter((record) =>
-                    String(relationId(record.employee)) === String(item.id) &&
-                    record.start_date && record.start_date <= today &&
-                    (!record.end_date || record.end_date >= today)
-                  ).reduce((sum, record) => sum + number(record.monthly_cost), 0);
-                  return money(monthlyCost);
-                } },
+                ...[["IKA / month", "ika"], ["IKA Gift / month", "ikaGifts"]].map(([label, key]) => ({label, render: item => endpointErrors.some(error => error.key === key) ? "—" : money(data[key].filter(record => String(relationId(record.employee)) === String(item.id) && record.period?.slice(0,7) === getTodayLocalDate().slice(0,7)).reduce((sum, record) => sum + number(record.amount), 0))})),
                 { label: "Direct work revenue", render: (item) => money(item.revenue - item.subscriptionRevenue) },
                 { label: "Subscription revenue", render: (item) => endpointErrors.some(error => ["programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? "—" : money(item.subscriptionRevenue) },
                 { label: "Revenue earned", render: (item) => endpointErrors.some(error => ["programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? "—" : money(item.revenue) },
-                { label: "Gross earned", render: (item) => endpointErrors.some((error) => ["ika", "programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? "—" : money(item.grossProfit) },
+                { label: "Net profit", render: (item) => endpointErrors.some((error) => ["ika", "ikaGifts", "companyGas", "programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? "—" : money(item.grossProfit) },
               ]}
               searchPlaceholder={tr("Search employees, departments or salary type...")}
               chartSearchPlaceholder={tr("Search employee charts...")}
               revenueLabel={tr("Revenue earned")}
-              expenseLabel={tr("Salary cost + IKA")}
-              grossLabel={tr("Gross earned")}
+              expenseLabel={tr("Salary cost + IKA + gifts + fuel")}
+              grossLabel={tr("Net profit")}
               onRefresh={loadDashboard}
             />
           ) : currentPage ? (
@@ -4662,7 +4774,7 @@ export default function App() {
                   <p className="muted">{tr(currentPage.subtitle)}</p>
                 </div>
 
-                <AddRecord page={activePage}/>{activePage==="departments"&&<AddRecord page="departmentCosts"/>}{activePage==="employees"&&<AddRecord page="ika"/>}
+                <AddRecord page={activePage}/>{activePage==="departments"&&<AddRecord page="departmentCosts"/>}{activePage==="employees"&&<><AddRecord page="ika"/><AddRecord page="ikaGifts"/></>}
               </div>
 
               {activePage === "workEntries" ? (

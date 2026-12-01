@@ -217,6 +217,7 @@ class DepartmentCostSerializer(serializers.ModelSerializer):
 
 
 class VillaFinancialSummarySerializer(serializers.ModelSerializer):
+    net_operating_profit = serializers.DecimalField(source="gross_margin", max_digits=14, decimal_places=2, read_only=True)
     house_name = serializers.CharField(
         source="house",
         read_only=True,
@@ -232,6 +233,7 @@ class VillaFinancialSummarySerializer(serializers.ModelSerializer):
 
 
 class DepartmentFinancialSummarySerializer(serializers.ModelSerializer):
+    net_operating_profit = serializers.DecimalField(source="gross_margin", max_digits=14, decimal_places=2, read_only=True)
     department_name = serializers.CharField(
         source="department",
         read_only=True,
@@ -450,28 +452,35 @@ class CompanyGasSerializer(serializers.ModelSerializer):
         ]
 
 
-from .models import IKA
+from .models import IKA, IkaGift
+from datetime import date
+from django.utils import timezone
 
-class IKASerializer(serializers.ModelSerializer):
-    accrued_cost = serializers.SerializerMethodField()
+class MonthlyExpenseSerializer(serializers.ModelSerializer):
+    month = serializers.IntegerField(min_value=1, max_value=12, write_only=True)
+    period = serializers.DateField(read_only=True)
+    employee_name = serializers.StringRelatedField(source="employee", read_only=True)
+
+    def validate(self, attrs):
+        month = attrs.pop("month", None)
+        if month is not None:
+            year = self.instance.period.year if self.instance else timezone.localdate().year
+            attrs["period"] = date(year, month, 1)
+        candidate = copy(self.instance) if self.instance else self.Meta.model()
+        for key, value in attrs.items():
+            setattr(candidate, key, value)
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages)
+        return attrs
+
+class IKASerializer(MonthlyExpenseSerializer):
     class Meta:
         model = IKA
-        fields = ("id", "employee", "package_name", "monthly_cost", "start_date", "end_date", "accrued_cost")
+        fields = ("id", "employee", "employee_name", "month", "period", "amount", "notes")
 
-    def get_accrued_cost(self, obj):
-        from .services import ika_accrued_cost
-        return str(ika_accrued_cost(obj))
+class IkaGiftSerializer(MonthlyExpenseSerializer):
+    class Meta(IKASerializer.Meta):
+        model = IkaGift
 
-from .models import IKAPackage
-
-class IKACreateSerializer(serializers.ModelSerializer):
-    package = serializers.PrimaryKeyRelatedField(queryset=IKAPackage.objects.filter(is_active=True))
-
-    class Meta:
-        model = IKA
-        fields = ("id", "employee", "package", "start_date", "notes", "package_name", "monthly_cost")
-        read_only_fields = ("package_name", "monthly_cost")
-
-    def create(self, validated_data):
-        package = validated_data["package"]
-        return IKA.objects.create(**validated_data, package_name=package.name, monthly_cost=package.monthly_cost)

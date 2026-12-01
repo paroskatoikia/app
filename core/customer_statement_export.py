@@ -32,6 +32,8 @@ from .models import (
     HouseInspection, HouseWaterReading, HouseWaterTankReading,
 )
 
+from .material_billing import material_groups, material_total
+
 D = lambda value: Decimal(str(value or '0'))
 EURO = lambda value: f"{D(value):,.2f} EUR"
 NAVY = colors.HexColor('#203D36')
@@ -43,6 +45,23 @@ MUTED = colors.HexColor('#61756C')
 # Default Greek standard VAT. Override in Django settings for special cases.
 VAT_RATE = D(getattr(settings, 'CUSTOMER_STATEMENT_VAT_RATE', '0.24'))
 PRICES_INCLUDE_VAT = getattr(settings, 'CUSTOMER_STATEMENT_PRICES_INCLUDE_VAT', False)
+
+
+def _display_date(value):
+    """Format report dates without changing chronological keys or source data."""
+    if isinstance(value, datetime):
+        return value.strftime('%d/%m/%Y %H:%M')
+    if isinstance(value, date):
+        return value.strftime('%d/%m/%Y')
+    if isinstance(value, str):
+        try:
+            if re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+                return date.fromisoformat(value).strftime('%d/%m/%Y')
+            if re.fullmatch(r'\d{4}-\d{2}', value):
+                return datetime.strptime(value, '%Y-%m').strftime('%m/%Y')
+        except ValueError:
+            pass
+    return value
 
 def _money(value):
     return D(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
@@ -67,6 +86,25 @@ def _work_rows(w):
                      w.additional_charges_notes or 'Materials / purchases',
                      EURO(w.additional_charges)))
     return rows
+
+
+def _activity_groups(works, activities):
+    """Display daily villa supplies once, below the last work entry that day."""
+    groups = [_work_rows(w) for w in works]
+    groups.sort(key=lambda g: (g[0][0], g[0][1], g[0][2]))
+    work_groups = {}
+    for group in groups:
+        work_groups[(group[0][0], group[0][1])] = group
+    groups.extend([row] for row in activities if row[4] != 'Materials')
+    for row in activities:
+        if row[4] != 'Materials':
+            continue
+        parent = work_groups.get((row[0], row[1]))
+        if parent is None:
+            groups.append([row])
+        else:
+            parent.append(('', '', row[2], '', '', row[5]))
+    return sorted(groups, key=lambda g: (g[0][0], g[0][1], g[0][2]))
 
 
 def _safe(value):
@@ -225,10 +263,11 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
     story = [Paragraph('YOUR PROPERTY, IN PERSPECTIVE', muted),
              Paragraph('Customer statement', title),
              Paragraph(escape(customer.name), ParagraphStyle('customer', parent=h2, fontSize=16, spaceBefore=0)),
-             Paragraph(f'Prepared {today:%d %B %Y}  |  All amounts in EUR  |  Through {today:%d %B %Y}', muted)]
+             Paragraph(f'Prepared {today:%d/%m/%Y}  |  All amounts in EUR  |  Through {today:%d/%m/%Y}', muted)]
 
     work_total = sum((D(w.customer_charge) for w in works), Decimal('0'))
-    additional_total = sum((D(w.additional_charges) for w in works), Decimal('0'))
+    material_items = material_groups([v.pk for v in villas], cutoff=today)
+    additional_total = sum((D(w.additional_charges) for w in works), Decimal('0')) + sum((value for _, value in material_items), D(0))
     invoice_total = sum((D(i.amount) for i in invoices), Decimal('0'))
     program_total = sum((D(p.price) * _month_count(p, today) for p in programs), Decimal('0'))
     invoice_ids = {i.pk for i in invoices}
@@ -255,6 +294,9 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
     for w in works:
         dept_totals[w.service.department.name if w.service.department_id else 'Unassigned'] += D(w.customer_charge) + D(w.additional_charges)
         villa_totals[w.house.name] += D(w.customer_charge) + D(w.additional_charges)
+    for (_, _, name, category), value in material_items:
+        dept_totals['Materials'] += value
+        villa_totals[name] += value
     for inv in invoices:
         dept_totals[inv.department.name if inv.department_id else 'Unassigned'] += D(inv.amount)
         villa_totals[inv.house.name] += D(inv.amount)
@@ -273,7 +315,7 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
     def tabular(headers, rows, widths):
         table_data = [[Paragraph(str(h), ParagraphStyle('head', parent=small, fontName=bold, textColor=colors.white)) for h in headers]]
         for row in rows:
-            table_data.append([Paragraph(escape(str(cell)).replace('\n', '<br/>'), small) for cell in row])
+            table_data.append([Paragraph(escape(str(_display_date(cell) if headers[index] in ('Date', 'Period / Date', 'From', 'To') else cell)).replace('\n', '<br/>'), small) for index, cell in enumerate(row)])
         if len(table_data) == 1:
             table_data.append([Paragraph('No records', small)] + [''] * (len(headers) - 1))
         tab = Table(table_data, colWidths=widths, repeatRows=1, hAlign='LEFT')
@@ -289,7 +331,10 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
 
     story.append(Paragraph('DETAILED WORK STATEMENT', h2))
     story.append(Paragraph('Work rows use historical customer-charge snapshots; additional purchases appear immediately below their work entry.', muted))
-    work_rows = [row for w in works for row in _work_rows(w)]
+    from .models import StorageProduct
+    labels = dict(StorageProduct.Category.choices)
+    groups = _activity_groups(works, [(day.isoformat(), name, labels.get(category, category), "", "Materials", EURO(value)) for (day, _, name, category), value in material_items])
+    work_rows = [row for group in sorted(groups, key=lambda g: (g[0][0], g[0][1], g[0][2])) for row in group]
     story.append(tabular(['Date', 'Villa', 'Service', 'Hours', 'Work performed', 'Charge'],
                          work_rows, [64, 75, 88, 43, 120, 91]))
 
@@ -326,7 +371,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     """Monthly customer statement. Backward compatible with older overview exports."""
     regular, bold = _font_names()
     period_start = period_start or today.replace(day=1)
-    period_label = period_start.strftime('%B %Y')
+    period_label = period_start.strftime('%m/%Y')
     buffer = BytesIO()
     doc = BaseDocTemplate(buffer, pagesize=A4, leftMargin=48, rightMargin=48,
                           topMargin=60, bottomMargin=54,
@@ -360,11 +405,11 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         Paragraph('Customer statement', title),
         Paragraph(escape(customer.name), ParagraphStyle('customer', parent=h2,
                                                          fontSize=16, spaceBefore=0)),
-        Paragraph(f'Billing period: {period_label} | Prepared {timezone.localdate():%d %B %Y}', muted),
+        Paragraph(f'Billing period: {period_label} | Prepared {timezone.localdate():%d/%m/%Y}', muted),
     ]
 
     work_total = sum((D(w.customer_charge) for w in works), Decimal('0'))
-    additional_total = sum((D(w.additional_charges) for w in works), Decimal('0'))
+    additional_total = sum((D(w.additional_charges) for w in works), Decimal('0')) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in (check_activities or []) if r[4] == 'Materials'), D(0))
     invoice_total = sum((D(i.amount) for i in invoices), Decimal('0'))
     program_items = [(p, D(p.price)) for p in programs
                      if p.start_date and p.start_date <= today
@@ -383,7 +428,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
                                     textColor=colors.white)
         table_data = [[Paragraph(escape(str(h)), head_style) for h in headers]]
         for row in rows:
-            table_data.append([Paragraph(escape(str(cell)).replace('\n', '<br/>'), small) for cell in row])
+            table_data.append([Paragraph(escape(str(_display_date(cell) if headers[index] in ('Date', 'Period / Date', 'From', 'To') else cell)).replace('\n', '<br/>'), small) for index, cell in enumerate(row)])
         if len(table_data) == 1:
             table_data.append([Paragraph('No records', small)] + [''] * (len(headers) - 1))
         tab = Table(table_data, colWidths=widths, repeatRows=1, hAlign='LEFT')
@@ -420,6 +465,9 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         villa_totals = defaultdict(lambda: Decimal('0'))
         for w in works:
             villa_totals[w.house.name] += D(w.customer_charge) + D(w.additional_charges)
+        for r in (check_activities or []):
+            if r[4] == 'Materials':
+                villa_totals[r[1]] += D(r[-1].replace(' EUR', '').replace(',', ''))
         for i in invoices:
             villa_totals[i.house.name] += D(i.amount)
         for p, value in program_items:
@@ -442,8 +490,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
                'Recurring monthly fee', EURO(value))
         rows.append(row if show_villa else (row[0], *row[2:]))
     program_row_count = len(rows)
-    activity_groups = [_work_rows(w) for w in works]
-    activity_groups.extend([row] for row in (check_activities or []))
+    activity_groups = _activity_groups(works, check_activities or [])
     # Sort parent entries, then append their purchase rows without re-sorting.
     for group in sorted(activity_groups, key=lambda g: (g[0][0], g[0][1], g[0][2])):
         for row in group:
@@ -614,18 +661,26 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     opening_balance = (
         _vat_parts(historical_taxable_charges)[2]
         + sum((D(v) for v in old_additional), Decimal('0'))
+        + material_total(villa_ids, cutoff=start - timedelta(days=1))
         - old_service
     )
 
     invoice_opening = historical_invoice_total - old_invoice
     service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)))[2] + sum((D(w.additional_charges) for w in works), D(0))
+    service_charges += material_total(villa_ids, start, cutoff)
     invoice_charges = sum((D(i.amount) for i in invoices), D(0))
     service_closing = opening_balance + service_charges - service_paid
     invoice_closing = invoice_opening + invoice_charges - invoice_paid
     raw_rows = [('Services', opening_balance, service_charges, service_paid, service_closing), ('Invoices', invoice_opening, invoice_charges, invoice_paid, invoice_closing)]
     split = {'rows': [(r[0], *(EURO(v) for v in r[1:])) for r in raw_rows], 'raw_rows': raw_rows, 'unmatched': old_unmatched + unmatched, 'outstanding': max(D(0),service_closing)+max(D(0),invoice_closing)}
     payments = [p for p in payments if not p.invoice_id and not (p.reference or '').strip()]
-    check_activities = _customer_check_activity(villa_ids, start, cutoff)
+    material_rows = [(day.isoformat(), name, category, '', '', EURO(amount))
+                     for (day, house_id, name, category), amount in material_groups(villa_ids, start, cutoff)]
+    from .models import StorageProduct
+    labels = dict(StorageProduct.Category.choices)
+    english = dict(paper='Paper products', cleaning='Cleaning products', disinfectant='Disinfectants', laundry='Laundry products', hygiene='Personal hygiene', bags='Garbage bags', accessories='Cleaning accessories', equipment='Cleaning equipment', pool='Pool chemicals', pool_equipment='Pool equipment', garden='Garden supplies', maintenance='Maintenance materials', other='Other materials')
+    material_rows = [(r[0], r[1], english.get(r[2], labels.get(r[2], r[2])), '', 'Materials', r[5]) for r in material_rows]
+    check_activities = _customer_check_activity(villa_ids, start, cutoff) + material_rows
     if output_format == 'excel':
         sheets = _statement_sheets(customer, start, opening_balance, works, invoices,
                                    active_programs, payments, check_activities, villas=villas, split=split)
@@ -673,13 +728,13 @@ def export_customer_statement(customer, month=None, output_format="zip"):
 
 def _statement_sheets(customer, start, opening, works, invoices, programs, payments, checks, villas=None, split=None):
     work = sum((D(w.customer_charge) for w in works), D(0))
-    extra = sum((D(w.additional_charges) for w in works), D(0))
+    extra = sum((D(w.additional_charges) for w in works), D(0)) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in checks if r[4] == 'Materials'), D(0))
     fees = sum((D(p.price) for p in programs), D(0))
     paid = sum((D(p.amount) for p in payments), D(0))
     net, vat, gross = _vat_parts(work + fees)
     def amount(v): return float(_money(v))
-    rows = [[start.strftime('%B %Y'), p.house.name, 'MONTHLY FEE: ' + p.get_program_type_display(), 'Monthly', 'Recurring monthly fee', amount(p.price)] for p in sorted(programs, key=lambda p: (p.house.name, str(p.program_type)))]
-    groups = [_work_rows(w) for w in works] + [[r] for r in checks]
+    rows = [[start.strftime('%m/%Y'), p.house.name, 'MONTHLY FEE: ' + p.get_program_type_display(), 'Monthly', 'Recurring monthly fee', amount(p.price)] for p in sorted(programs, key=lambda p: (p.house.name, str(p.program_type)))]
+    groups = _activity_groups(works, checks)
     for group in sorted(groups, key=lambda g: (g[0][0], g[0][1], g[0][2])):
         for r in group:
             rows.append([*r[:-1], float(r[-1].replace(' EUR', '').replace(',', ''))])
@@ -691,11 +746,11 @@ def _statement_sheets(customer, start, opening, works, invoices, programs, payme
         headers.pop(1)
         rows = [[r[0], *r[2:]] for r in rows]
     result = [{'name': 'Monthly work statement', 'headers': headers, 'rows': rows,
-             'customer': customer.name, 'month': start.strftime('%B %Y'),
+             'customer': customer.name, 'month': start.strftime('%m/%Y'),
              'program_count': len(programs)}]
     if split:
-        result.append({'name':'Invoice reimbursements','headers':['Invoice number','Date','Villa','Amount (EUR)','Details'], 'rows': [[i.invoice_number,i.invoice_date.isoformat(),i.house.name,amount(i.amount),str(i.description or '')] for i in invoices], 'customer':customer.name,'month':start.strftime('%B %Y'),'program_count':0})
-        result.append({'name':'Account balances','headers':['Account','Opening','Charges','Payments','Closing'], 'rows': [[r[0],*(amount(v) for v in r[1:])] for r in split['raw_rows']]+[['Unmatched payments','','','',amount(split['unmatched'])],['Total outstanding','','','',amount(split['outstanding'])]],'customer':customer.name,'month':start.strftime('%B %Y'),'program_count':0})
+        result.append({'name':'Invoice reimbursements','headers':['Invoice number','Date','Villa','Amount (EUR)','Details'], 'rows': [[i.invoice_number,i.invoice_date.isoformat(),i.house.name,amount(i.amount),str(i.description or '')] for i in invoices], 'customer':customer.name,'month':start.strftime('%m/%Y'),'program_count':0})
+        result.append({'name':'Account balances','headers':['Account','Opening','Charges','Payments','Closing'], 'rows': [[r[0],*(amount(v) for v in r[1:])] for r in split['raw_rows']]+[['Unmatched payments','','','',amount(split['unmatched'])],['Total outstanding','','','',amount(split['outstanding'])]],'customer':customer.name,'month':start.strftime('%m/%Y'),'program_count':0})
     return result
 
 
@@ -714,10 +769,16 @@ def _statement_xlsx(sheets):
         ws.row_dimensions[1].height = 25
         ws.append(sheet['headers'])
         for row in sheet['rows']:
+            row = list(row)
+            for index, header in enumerate(sheet['headers']):
+                if header in ('Date', 'Period / Date') and isinstance(row[index], str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', row[index]):
+                    row[index] = date.fromisoformat(row[index])
             ws.append(row)
             for cell in ws[ws.max_row]:
                 if isinstance(cell.value, str):
                     cell.data_type = 's'  # Never interpret customer text as a formula.
+                elif isinstance(cell.value, date):
+                    cell.number_format = 'dd/mm/yyyy'
                 elif isinstance(cell.value, (int, float)):
                     cell.number_format = '#,##0.00;[Red]-#,##0.00'
                 cell.alignment = Alignment(vertical='top', wrap_text=True)
@@ -751,4 +812,3 @@ def _statement_xlsx(sheets):
     output = BytesIO()
     wb.save(output)
     return output.getvalue()
-

@@ -100,6 +100,34 @@ class HouseInfo(models.Model):
     alarm_company = models.CharField(max_length=200, blank=True)
     alarm_phone = models.CharField(max_length=50, blank=True)
 
+    # Water supply information
+    water_meter_number = models.CharField(
+        "Αριθμός Ρολογιού",
+        max_length=100,
+        blank=True,
+        db_index=True,
+    )
+
+    water_supply_number = models.CharField(
+        "Αριθμός Παροχής",
+        max_length=100,
+        blank=True,
+    )
+
+    # Electricity supply information
+    electricity_meter_number = models.CharField(
+        "Αριθμός Ρολογιού",
+        max_length=100,
+        blank=True,
+        db_index=True,
+    )
+
+    electricity_supply_number = models.CharField(
+        "Αριθμός Παροχής",
+        max_length=100,
+        blank=True,
+    )
+
     # Access and emergency information
     access_instructions = models.TextField(blank=True)
     emergency_notes = models.TextField(blank=True)
@@ -173,6 +201,7 @@ class HouseWaterReading(models.Model):
     )
     checked_by = models.CharField(max_length=150, blank=True)
     notes = models.TextField(blank=True)
+    photo = models.ImageField(upload_to="checks/%Y/%m/", blank=True, max_length=500)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -271,6 +300,7 @@ class HouseWaterTankReading(models.Model):
     visual_level = models.CharField(max_length=20, choices=LEVEL_CHOICES)
     checked_by = models.CharField(max_length=150, blank=True)
     notes = models.TextField(blank=True)
+    photo = models.ImageField(upload_to="checks/%Y/%m/", blank=True, max_length=500)
 
     @property
     def estimated_litres(self):
@@ -722,52 +752,48 @@ class Employee(models.Model):
         return hours * hourly_cost
 
 
-class IKAPackage(models.Model):
-    name = models.CharField(max_length=150, unique=True)
-    monthly_cost = models.DecimalField(max_digits=12, decimal_places=2, validators=MONEY_VALIDATORS)
-    is_active = models.BooleanField(default=True)
-
-    def __str__(self):
-        return f"{self.name} — €{self.monthly_cost}/month"
+from django.utils import timezone
+from calendar import month_name
 
 
-class IKA(models.Model):
-    package = models.ForeignKey(IKAPackage, on_delete=models.PROTECT, null=True, blank=True)
-    package_name = models.CharField(max_length=150, blank=True, default="")
-    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="ika_records")
-    insurance_hours = models.PositiveSmallIntegerField(choices=[(4, "4 hours"), (8, "8 hours")], default=4)
-    monthly_cost = models.DecimalField(max_digits=12, decimal_places=2, validators=MONEY_VALIDATORS, help_text="Employer contribution only; exclude amounts already counted in wages.")
-    start_date = models.DateField(help_text="First day of the first insured month.")
-    end_date = models.DateField(null=True, blank=True, help_text="Last day of the final insured month; blank means ongoing.")
+class MonthlyEmployeeExpense(models.Model):
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="%(class)s_records")
+    period = models.DateField(null=True, blank=True, editable=False, db_index=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"), validators=MONEY_VALIDATORS)
     notes = models.TextField(blank=True)
 
     class Meta:
-        ordering = ["-start_date", "employee"]
-        verbose_name = "IKA"
-        verbose_name_plural = "IKA"
+        abstract = True
+        ordering = ["-period", "employee"]
+        constraints = [models.UniqueConstraint(fields=["employee", "period"], name="%(class)s_employee_period_unique")]
 
     def clean(self):
-        from calendar import monthrange
         super().clean()
-        if not self.start_date:
-            return
-        if self.start_date.day != 1:
-            raise ValidationError({"start_date": "Use the first day of the month."})
-        if self.end_date and (self.end_date < self.start_date or self.end_date.day != monthrange(self.end_date.year, self.end_date.month)[1]):
-            raise ValidationError({"end_date": "Use the last day of a month on or after the start date."})
-        if self.employee_id:
-            qs = IKA.objects.filter(employee_id=self.employee_id).exclude(pk=self.pk).filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=self.start_date))
-            if self.end_date:
-                qs = qs.filter(start_date__lte=self.end_date)
-            if qs.exists():
-                raise ValidationError("IKA periods cannot overlap for the same employee.")
+        if self.period is None or self.period.day != 1:
+            raise ValidationError("Select a valid contribution month.")
+        if self.period > timezone.localdate().replace(day=1):
+            raise ValidationError("Future months are not allowed.")
+        if self.employee_id and type(self).objects.filter(employee_id=self.employee_id, period=self.period).exclude(pk=self.pk).exists():
+            raise ValidationError("An entry already exists for this employee and month.")
 
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.employee} - IKA - {self.start_date}"
+        return f"{self.employee} - {self.period:%B %Y}" if self.period else f"{self.employee} - legacy"
+
+
+class IKA(MonthlyEmployeeExpense):
+    class Meta(MonthlyEmployeeExpense.Meta):
+        verbose_name = "IKA"
+        verbose_name_plural = "IKA"
+
+
+class IkaGift(MonthlyEmployeeExpense):
+    class Meta(MonthlyEmployeeExpense.Meta):
+        verbose_name = "IKA Gift"
+        verbose_name_plural = "IKA Gifts"
 
 
 class Company_Gas(models.Model):
@@ -1206,6 +1232,10 @@ class VillaFinancialSummary(models.Model):
         default=Decimal("0.00"),
     )
 
+    material_revenue = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00"),
+    )
+
     # Costs
     employee_cost = models.DecimalField(
         max_digits=14,
@@ -1222,6 +1252,9 @@ class VillaFinancialSummary(models.Model):
     ika_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
     gas_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
     company_invoice_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+
+    material_purchase_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+    other_department_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
 
     # Final totals
     total_revenue = models.DecimalField(
@@ -1258,17 +1291,18 @@ class VillaFinancialSummary(models.Model):
         verbose_name_plural = "Villa Financial Summaries"
 
     def calculate_totals(self):
-        # Revenue includes work and program revenue only.
+        # Revenue includes work, programs and customer material sales.
         self.total_revenue = (
-            self.work_revenue + self.program_revenue
+            self.work_revenue + self.program_revenue + self.material_revenue
         )
 
         # Costs exclude customer-reimbursed invoices.
         self.total_cost = (
             self.employee_cost + self.ika_cost + self.gas_cost + self.company_invoice_cost
+            + self.material_purchase_cost + self.other_department_cost
         )
 
-        # Gross margin is revenue minus all costs.
+        # Operating profit after attributed costs; retain legacy field name.
         self.gross_margin = (
             self.total_revenue - self.total_cost
         )
@@ -1325,6 +1359,8 @@ class DepartmentFinancialSummary(models.Model):
         default=Decimal("0.00"),
     )
 
+    program_revenue = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+
     # Costs
     employee_cost = models.DecimalField(
         max_digits=14,
@@ -1341,6 +1377,8 @@ class DepartmentFinancialSummary(models.Model):
     ika_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
     gas_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
     company_invoice_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+
+    other_department_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
 
     # Final totals
     total_revenue = models.DecimalField(
@@ -1392,13 +1430,14 @@ class DepartmentFinancialSummary(models.Model):
         verbose_name_plural = "Department Financial Summaries"
 
     def calculate_totals(self):
-        # Department revenue comes only from completed work.
-        self.total_revenue = self.work_revenue
+        # Revenue includes work and attributed monthly programs.
+        self.total_revenue = self.work_revenue + self.program_revenue
 
-        # Only company invoices reduce margin.
-        self.total_cost = self.employee_cost + self.ika_cost + self.gas_cost + self.company_invoice_cost
+        # Exclude customer invoice reimbursements from operating costs.
+        self.total_cost = (self.employee_cost + self.ika_cost + self.gas_cost
+                           + self.company_invoice_cost + self.other_department_cost)
 
-        # Department gross margin includes company expenses.
+        # Operating profit after attributed costs; retain legacy field name.
         self.gross_margin = self.total_revenue - self.total_cost
 
     def save(self, *args, **kwargs):
@@ -1565,6 +1604,7 @@ class HouseInspection(models.Model):
     )
 
     notes = models.TextField(blank=True)
+    photo = models.ImageField(upload_to="checks/%Y/%m/", blank=True, max_length=500)
 
     created_at = models.DateTimeField(
         auto_now_add=True
@@ -1798,3 +1838,164 @@ class GroupedWorkEntry(WorkEntry):
         ordering = ["work_date", "house__name", "pk"]
         verbose_name = "Grouped work entry"
         verbose_name_plural = "Grouped work entries"
+
+
+class StorageProduct(models.Model):
+    class Category(models.TextChoices):
+        PAPER = 'paper', 'Χαρτικά'
+        CLEANING = 'cleaning', 'Καθαριστικά γενικής χρήσης'
+        DISINFECTANT = 'disinfectant', 'Απολυμαντικά'
+        LAUNDRY = 'laundry', 'Απορρυπαντικά πλυντηρίου'
+        HYGIENE = 'hygiene', 'Είδη προσωπικής υγιεινής'
+        BAGS = 'bags', 'Σακούλες απορριμμάτων'
+        ACCESSORIES = 'accessories', 'Αναλώσιμα καθαρισμού'
+        EQUIPMENT = 'equipment', 'Εξοπλισμός καθαρισμού'
+        POOL = 'pool', 'Χημικά πισίνας'
+        POOL_EQUIPMENT = 'pool_equipment', 'Εξοπλισμός πισίνας'
+        GARDEN = 'garden', 'Είδη κήπου'
+        MAINTENANCE = 'maintenance', 'Υλικά συντήρησης'
+        OTHER = 'other', 'Λοιπά'
+
+    class Unit(models.TextChoices):
+        PIECE = 'piece', 'Τεμάχιο'
+        ROLL = 'roll', 'Ρολό'
+        PACK = 'pack', 'Συσκευασία'
+        BOX = 'box', 'Κιβώτιο'
+        BOTTLE = 'bottle', 'Φιάλη'
+        KG = 'kg', 'Κιλό'
+        LITRE = 'litre', 'Λίτρο'
+        PAIR = 'pair', 'Ζεύγος'
+        SET = 'set', 'Σετ'
+
+    name = models.CharField(max_length=200, unique=True)
+    category = models.CharField(max_length=30, choices=Category.choices)
+    unit = models.CharField(max_length=12, choices=Unit.choices)
+    brand = models.CharField(max_length=100, blank=True)
+    supplier = models.ForeignKey(Supplier, null=True, blank=True, on_delete=models.PROTECT)
+    supplier_code = models.CharField(max_length=100, blank=True, db_index=True)
+    package_size = models.DecimalField(max_digits=12, decimal_places=3, default=1, validators=[MinValueValidator(Decimal('0.001'))])
+    minimum_stock = models.DecimalField(max_digits=12, decimal_places=3, default=0, validators=MONEY_VALIDATORS)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['category', 'name']
+        constraints = [models.CheckConstraint(condition=models.Q(package_size__gt=0, minimum_stock__gte=0), name='storage_product_valid_quantities')]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def current_stock(self):
+        if not self.pk:
+            return Decimal("0")
+        received = sum((r.quantity * r.units_per_package for r in self.storagereceipt_set.all()), Decimal('0'))
+        return received + sum((m.signed_quantity for m in self.storagemovement_set.all()), Decimal('0'))
+
+
+from django.utils.timezone import localdate
+
+
+class StorageReceipt(models.Model):
+    product = models.ForeignKey(StorageProduct, on_delete=models.PROTECT)
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, null=True, blank=True)
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, null=True, blank=True)
+    opening_stock = models.BooleanField(default=False)
+    delivery_date = models.DateField(default=localdate)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal('0.001'))])
+    units_per_package = models.DecimalField(max_digits=12, decimal_places=3, default=1, validators=[MinValueValidator(Decimal('0.001'))])
+    net_unit_price = models.DecimalField(max_digits=14, decimal_places=4, validators=MONEY_VALIDATORS)
+    vat = models.PositiveSmallIntegerField(choices=[(0,'0%'),(6,'6%'),(13,'13%'),(24,'24%')], default=24)
+    discount = models.DecimalField(max_digits=12, decimal_places=2, default=0, validators=MONEY_VALIDATORS, help_text='Total net discount in euros for this line')
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-delivery_date', '-pk']
+        constraints = [models.CheckConstraint(condition=models.Q(quantity__gt=0, units_per_package__gt=0, net_unit_price__gte=0, discount__gte=0), name='storage_receipt_valid_values'), models.UniqueConstraint(fields=['invoice','product'], condition=models.Q(invoice__isnull=False), name='storage_invoice_product_once')]
+
+    @property
+    def net_total(self):
+        return (self.quantity * self.net_unit_price - self.discount).quantize(Decimal('0.01'))
+
+    def clean(self):
+        super().clean()
+        if self.opening_stock:
+            if self.invoice_id or self.supplier_id:
+                raise ValidationError('Opening stock must not reference an invoice or supplier.')
+        elif not self.supplier_id:
+            raise ValidationError('Select the supplier for purchased stock.')
+        if self.invoice_id and self.invoice.supplier_id != self.supplier_id:
+            raise ValidationError({'invoice':'Invoice belongs to a different supplier.'})
+        if self.quantity is not None and self.net_unit_price is not None and self.discount is not None and self.discount > self.quantity * self.net_unit_price:
+            raise ValidationError({'discount':'Discount exceeds line value.'})
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError('Posted receipts are immutable. Use a stock correction.')
+        with transaction.atomic():
+            StorageProduct.objects.select_for_update().get(pk=self.product_id)
+            self.full_clean()
+            return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.product} +{self.quantity * self.units_per_package}'
+
+
+class StorageMovement(models.Model):
+    class Kind(models.TextChoices):
+        ISSUE = 'issue', 'Outgoing'
+        RETURN = 'return', 'Return'
+        ADD = 'add', 'Positive correction'
+        REMOVE = 'remove', 'Negative correction'
+
+    product = models.ForeignKey(StorageProduct, on_delete=models.PROTECT)
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, null=True, blank=True)
+    house = models.ForeignKey(House, on_delete=models.PROTECT, null=True, blank=True, verbose_name='Villa (blank for company)')
+    movement_type = models.CharField(max_length=10, choices=Kind.choices)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal('0.001'))])
+    purchase_unit_cost = models.DecimalField(max_digits=18, decimal_places=8, null=True, blank=True, editable=False)
+    selling_price = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True, validators=MONEY_VALIDATORS)
+    movement_date = models.DateField(null=True, blank=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-movement_date', '-created_at', '-pk']
+        constraints = [models.CheckConstraint(condition=models.Q(quantity__gt=0), name='storage_movement_positive_quantity')]
+
+    @property
+    def signed_quantity(self):
+        return -self.quantity if self.movement_type in (self.Kind.ISSUE, self.Kind.REMOVE) else self.quantity
+
+    def clean(self):
+        super().clean()
+        if self.movement_date and self.movement_date > localdate():
+            raise ValidationError({"movement_date": "Movement date cannot be in the future."})
+        if self.movement_type in (self.Kind.ISSUE, self.Kind.RETURN) and not self.employee_id:
+            raise ValidationError({'employee':'Select an employee.'})
+        if self.movement_type in (self.Kind.ADD, self.Kind.REMOVE) and not self.notes.strip():
+            raise ValidationError({'notes':'Explain the correction.'})
+        if self.product_id and self.quantity is not None and not self.pk and self.product.current_stock + self.signed_quantity < 0:
+            raise ValidationError({'quantity':'Insufficient stock.'})
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError('Posted movements are immutable. Use a stock correction.')
+        with transaction.atomic():
+            self.product = StorageProduct.objects.select_for_update().get(pk=self.product_id)
+            if self.movement_date is None:
+                self.movement_date = localdate()
+            if self.movement_type == self.Kind.ISSUE:
+                from .material_billing import average_purchase_cost
+                self.purchase_unit_cost = average_purchase_cost(self.product_id, self.movement_date)
+                # Internal consumption is not a customer sale.
+                if (self.selling_price is None and self.house_id
+                        and self.house.customer_id and not self.house.is_company_property):
+                    if self.purchase_unit_cost is None:
+                        raise ValidationError({'selling_price': 'No purchase cost recorded for this date. Enter a selling price.'})
+                    from decimal import ROUND_HALF_UP
+                    self.selling_price = self.purchase_unit_cost.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+            self.full_clean()
+            return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.product} {self.signed_quantity:+}'

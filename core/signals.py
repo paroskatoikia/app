@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date
 from django.db import transaction
+from django.utils import timezone
 
 from django.db.models.signals import pre_save, post_save, post_delete
 from django.dispatch import receiver
@@ -16,11 +17,13 @@ from .models import (
     WorkEntry,
     Invoice,
     VillaProgram,
+    StorageMovement, DepartmentCost,
     VillaFinancialSummary, DepartmentFinancialSummary,
 )
 
 from .services import (
     monthly_employee_expenses, get_month_dates,
+    PROGRAM_DEPARTMENTS, rebuild_department_financial_summaries,
     refresh_villa_month,
     refresh_villa_year,
     rebuild_villa_financial_summaries,
@@ -99,25 +102,31 @@ def refresh_work_entry_related_periods(work_entry):
 # VILLA PROGRAMS
 # --------------------------------------------------
 
+def _refresh_program_summaries(house_ids):
+    for house in House.objects.filter(pk__in=house_ids):
+        rebuild_villa_financial_summaries(house)
+    for department in Department.objects.all():
+        if department.name.strip().lower() in PROGRAM_DEPARTMENTS:
+            rebuild_department_financial_summaries(department)
+
+
+@receiver(pre_save, sender=VillaProgram)
+def remember_old_program_house(sender, instance, **kwargs):
+    if not kwargs.get("raw", False):
+        instance._old_program_house = sender.objects.filter(pk=instance.pk).values_list("house_id", flat=True).first() if instance.pk else None
+
+
 @receiver(post_save, sender=VillaProgram)
 def update_villa_program_finances(sender, instance, **kwargs):
-    if kwargs.get("raw", False):
-        return
-    rebuild_villa_financial_summaries(instance.house)
+    if not kwargs.get("raw", False):
+        _refresh_program_summaries({instance.house_id, getattr(instance, "_old_program_house", None)} - {None})
 
 
 @receiver(post_delete, sender=VillaProgram)
 def delete_villa_program_finances(sender, instance, **kwargs):
-    if kwargs.get("raw", False):
-        return
-    # During a cascade, wait until the parent deletion has committed.
-    house_id = instance.house_id
-    using = kwargs.get("using", "default")
-    def refresh_surviving_house():
-        house = House.objects.using(using).filter(pk=house_id).first()
-        if house is not None:
-            rebuild_villa_financial_summaries(house)
-    transaction.on_commit(refresh_surviving_house, using=using)
+    if not kwargs.get("raw", False):
+        house_id = instance.house_id
+        transaction.on_commit(lambda: _refresh_program_summaries({house_id}), using=kwargs.get("using", "default"))
 
 
 # --------------------------------------------------
@@ -408,6 +417,7 @@ def _refresh_month(period):
     invoices = Invoice.objects.filter(invoice_date__range=(start, end))
     pairs = set(work.values_list("house_id", "service__department_id"))
     pairs.update(invoices.values_list("house_id", "department_id"))
+    pairs.update(DepartmentCost.objects.filter(cost_date__range=(start, end)).values_list("house_id", "department_id"))
     pairs.update(allocations)
     pairs.update(DepartmentFinancialSummary.objects.filter(period_type="monthly", period_start=start).values_list("house_id", "department_id"))
     house_ids = {h for h, d in pairs if h is not None}
@@ -471,36 +481,91 @@ def delete_company_gas_finances(sender, instance, **kwargs):
     refresh_company_gas_period(instance.date)
 
 
-from .models import IKA
-from django.utils import timezone
+from .models import IKA, IkaGift
 
 @receiver(pre_save, sender=IKA)
+@receiver(pre_save, sender=IkaGift)
 def remember_old_ika_period(sender, instance, **kwargs):
-    if kwargs.get("raw", False):
-        return
-    instance._old_ika_period = (
-        sender.objects.filter(pk=instance.pk).values("start_date", "end_date").first()
-        if instance.pk else None
-    )
-
+    if not kwargs.get("raw", False):
+        instance._old_ika_period = sender.objects.filter(pk=instance.pk).values_list("period", flat=True).first() if instance.pk else None
 
 @receiver(post_save, sender=IKA)
+@receiver(post_save, sender=IkaGift)
 @receiver(post_delete, sender=IKA)
+@receiver(post_delete, sender=IkaGift)
 def refresh_ika_finances(sender, instance, **kwargs):
     if kwargs.get("raw", False):
         return
-    today = timezone.localdate()
-    periods = [(instance.start_date, instance.end_date)]
-    old = getattr(instance, "_old_ika_period", None)
-    if old:
-        periods.append((old["start_date"], old["end_date"]))
-    months = set()
-    for start, end in periods:
-        end = min(end or today, today)
-        current = start.replace(day=1)
-        while current <= end:
-            months.add(current)
-            current = date(current.year + (current.month == 12), current.month % 12 + 1, 1)
     with batch_financial_refresh():
-        for period in sorted(months):
+        for period in {instance.period, getattr(instance, "_old_ika_period", None)} - {None}:
             refresh_company_gas_period(period)
+
+
+
+# STORAGE MATERIAL REVENUE
+
+def _material_period(values):
+    if not values or not values["house_id"] or values["movement_type"] != "issue" or values["selling_price"] is None:
+        return None
+    day = values["movement_date"] or timezone.localtime(values["created_at"]).date()
+    return values["house_id"], day.replace(day=1)
+
+
+def _material_values(instance):
+    return {field: getattr(instance, field) for field in (
+        "house_id", "movement_type", "selling_price", "movement_date", "created_at"
+    )}
+
+
+def refresh_material_periods(periods):
+    with transaction.atomic():
+        for house_id, period in sorted(set(periods) - {None}):
+            house = House.objects.filter(pk=house_id).first()
+            if house is not None:
+                refresh_villa_month(house, period.year, period.month)
+                refresh_villa_year(house, period.year, rebuild=False)
+
+
+@receiver(pre_save, sender=StorageMovement)
+def remember_old_material_period(sender, instance, **kwargs):
+    if kwargs.get("raw", False):
+        return
+    old = sender.objects.filter(pk=instance.pk).values(
+        "house_id", "movement_type", "selling_price", "movement_date", "created_at"
+    ).first() if instance.pk else None
+    instance._old_material_period = _material_period(old)
+
+
+@receiver(post_save, sender=StorageMovement)
+def update_material_finances(sender, instance, **kwargs):
+    if not kwargs.get("raw", False):
+        refresh_material_periods({getattr(instance, "_old_material_period", None), _material_period(_material_values(instance))})
+
+
+@receiver(post_delete, sender=StorageMovement)
+def delete_material_finances(sender, instance, **kwargs):
+    if not kwargs.get("raw", False):
+        refresh_material_periods({_material_period(_material_values(instance))})
+
+# OTHER DEPARTMENT EXPENSES
+@receiver(pre_save, sender=DepartmentCost)
+def remember_old_department_cost(sender, instance, **kwargs):
+    if not kwargs.get("raw", False):
+        instance._old_cost_values = sender.objects.filter(pk=instance.pk).values("house_id", "department_id", "cost_date").first() if instance.pk else None
+
+
+@receiver(post_save, sender=DepartmentCost)
+def update_department_cost_finances(sender, instance, **kwargs):
+    if kwargs.get("raw", False):
+        return
+    old = getattr(instance, "_old_cost_values", None)
+    if old:
+        refresh_period(old["house_id"], old["department_id"], old["cost_date"])
+    refresh_period(instance.house_id, instance.department_id, instance.cost_date)
+
+
+@receiver(post_delete, sender=DepartmentCost)
+def delete_department_cost_finances(sender, instance, **kwargs):
+    if not kwargs.get("raw", False):
+        house_id, department_id, day = instance.house_id, instance.department_id, instance.cost_date
+        transaction.on_commit(lambda: refresh_period(house_id, department_id, day), using=kwargs.get("using", "default"))

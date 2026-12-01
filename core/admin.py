@@ -192,6 +192,7 @@ class CustomerAdmin(admin.ModelAdmin):
         Charges:
         - WorkEntry.customer_charge
         - WorkEntry.additional_charges
+        - Customer material sales
         - VillaProgram monthly price
         - Villa-assigned supplier invoices
 
@@ -224,7 +225,8 @@ class CustomerAdmin(admin.ModelAdmin):
         )
 
         work_total = money(work_result["total"])
-        additional_total = money(work_result["additional"])
+        from .material_billing import material_total
+        additional_total = money(work_result["additional"]) + material_total(house_ids, cutoff=today)
 
         # ------------------------------------------
         # REIMBURSABLE INVOICES
@@ -419,7 +421,7 @@ class CustomerAdmin(admin.ModelAdmin):
             "<h3>Charges</h3>"
 
             "<p>Work charges: <strong>€{}</strong></p>"
-            "<p>Additional charges: <strong>€{}</strong></p>"
+            "<p>Additional charges (including materials): <strong>€{}</strong></p>"
 
             "<p>BP / Gardening / Pool: "
             "<strong>€{}</strong></p>"
@@ -495,17 +497,25 @@ class VillaFinancialSummaryInline(nested_admin.NestedTabularInline):
         "period_start",
         "work_revenue",
         "program_revenue",
+        "material_revenue",
         "total_revenue",
         "employee_cost",
         "invoice_expenses",
         "company_invoice_cost",
         "ika_cost",
         "gas_cost",
+        "material_purchase_cost",
+        "other_department_cost",
         "total_cost",
-        "gross_margin",
+        "net_operating_profit",
     )
 
     readonly_fields = fields
+
+    @admin.display(description="Net Operating Profit")
+    def net_operating_profit(self, obj):
+        return obj.gross_margin
+
 
 
 # ==================================================
@@ -524,16 +534,24 @@ class DepartmentFinancialSummaryInline(admin.TabularInline):
         "period_type",
         "period_start",
         "work_revenue",
+        "program_revenue",
+        "total_revenue",
         "employee_cost",
         "invoice_expenses",
         "company_invoice_cost",
         "ika_cost",
         "gas_cost",
+        "other_department_cost",
         "total_cost",
-        "gross_margin",
+        "net_operating_profit",
     )
 
     readonly_fields = fields
+
+    @admin.display(description="Net Operating Profit")
+    def net_operating_profit(self, obj):
+        return obj.gross_margin
+
 
 
 # ==================================================
@@ -564,6 +582,8 @@ class HouseInfoInline(nested_admin.NestedStackedInline):
     fieldsets = (
         ("Wi-Fi", {"fields": ("wifi_name", "wifi_password")}),
         ("Alarm", {"fields": ("alarm_code", "alarm_company", "alarm_phone")}),
+        ("Water Supply — Παροχή Νερού", {"fields": ("water_meter_number", "water_supply_number")}),
+        ("Electricity Supply — Παροχή Ρεύματος", {"fields": ("electricity_meter_number", "electricity_supply_number")}),
     )
 
 
@@ -743,94 +763,46 @@ class CompanyGasInline(admin.TabularInline):
     extra = 0
 
 
-from .models import IKAPackage
-from django.db import transaction
-from datetime import timedelta
-
-@admin.register(IKAPackage)
-class IKAPackageAdmin(admin.ModelAdmin):
-    list_display = ("name", "monthly_cost", "is_active")
-    list_filter = ("is_active",)
-    search_fields = ("name",)
+from .models import IkaGift
+from django.db import models, transaction
+from calendar import month_name
+from datetime import date
 
 
-class IKAAssignmentForm(forms.ModelForm):
-    is_active = forms.BooleanField(required=False, initial=True, help_text="Uncheck to stop charges after this month.")
-    class Meta:
-        model = IKA
-        fields = ("employee", "package", "start_date", "notes")
-        labels = {"start_date": "Starting month (first day)"}
+class MonthlyExpenseForm(forms.ModelForm):
+    month = forms.TypedChoiceField(choices=[(i, month_name[i]) for i in range(1, 13)], coerce=int)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["package"].required = True
-        self.fields["package"].queryset = IKAPackage.objects.filter(is_active=True) | IKAPackage.objects.filter(pk=self.instance.package_id)
-        if self.instance.pk:
-            self.fields["employee"].disabled = True
-            self.fields["start_date"].disabled = True
-            self.fields["is_active"].initial = self.instance.end_date is None
-        else:
-            self.fields["start_date"].initial = timezone.localdate().replace(day=1)
+        self.fields["month"].initial = self.instance.period.month if self.instance.period else timezone.localdate().month
 
     def clean(self):
         data = super().clean()
-        if not self.instance.pk and not data.get("is_active"):
-            self.add_error("is_active", "New assignments must be active.")
-        if not self.instance.pk and data.get("employee") and data.get("start_date"):
-            if IKA.objects.filter(employee=data["employee"]).filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=data["start_date"])).exists():
-                self.add_error("start_date", "An existing assignment overlaps this month.")
+        if data.get("month"):
+            year = self.instance.period.year if self.instance.period else timezone.localdate().year
+            self.instance.period = date(year, data["month"], 1)
         return data
 
 
-from django.db import models
+class MonthlyExpenseAdmin(admin.ModelAdmin):
+    form = MonthlyExpenseForm
+    fields = ("employee", "month", "amount", "notes")
+    list_display = ("employee", "period", "amount")
+    list_filter = ("period", "employee")
+    search_fields = ("employee__first_name", "employee__last_name", "notes")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(period__isnull=False)
+
 
 @admin.register(IKA)
-class IKAAdmin(admin.ModelAdmin):
-    form = IKAAssignmentForm
-    list_display = ("employee", "package_name", "monthly_cost", "start_date", "end_date", "active_status")
-    list_filter = ("employee", "package", "start_date")
-    search_fields = ("employee__first_name", "employee__last_name", "package_name", "notes")
-    readonly_fields = ("monthly_cost", "end_date")
-    fields = ("employee", "package", "start_date", "is_active", "monthly_cost", "end_date", "notes")
+class IKAAdmin(MonthlyExpenseAdmin):
+    pass
 
-    @admin.display(boolean=True, description="Is active")
-    def active_status(self, obj):
-        return obj.end_date is None
 
-    def has_change_permission(self, request, obj=None):
-        return super().has_change_permission(request, obj) and (obj is None or obj.end_date is None)
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-    @transaction.atomic
-    def save_model(self, request, obj, form, change):
-        today = timezone.localdate()
-        next_month = get_next_month(today.replace(day=1))
-        package = obj.package
-        if not change:
-            obj.monthly_cost = package.monthly_cost
-            obj.package_name = package.name
-            obj.save()
-            return
-        old = IKA.objects.select_for_update().get(pk=obj.pk)
-        active = form.cleaned_data["is_active"]
-        changed = old.package_id != package.pk or old.monthly_cost != package.monthly_cost or old.package_name != package.name
-        if not active:
-            if old.start_date >= next_month:
-                old.delete()
-                return
-            old.end_date = next_month - timedelta(days=1)
-            old.notes = obj.notes
-            old.save()
-        elif changed and old.start_date < next_month:
-            old.end_date = next_month - timedelta(days=1)
-            old.save()
-            IKA.objects.create(employee=old.employee, package=package, package_name=package.name, monthly_cost=package.monthly_cost, start_date=next_month, notes=obj.notes)
-        else:
-            obj.monthly_cost = package.monthly_cost
-            obj.package_name = package.name
-            obj.save()
+@admin.register(IkaGift)
+class IkaGiftAdmin(MonthlyExpenseAdmin):
+    pass
 
 
 @admin.register(Company_Gas)
@@ -922,7 +894,7 @@ class WorkEntryAdmin(admin.ModelAdmin):
         "total_customer_charge_display",
         "employee_cost",
         "total_company_cost_display",
-        "gross_margin",
+        "gross_profit_display",
     )
 
     list_filter = (
@@ -990,12 +962,17 @@ class WorkEntryAdmin(admin.ModelAdmin):
             return "Calculated after saving"
         return f"€{obj.total_customer_charge:,.2f}"
 
+    @admin.display(description="Gross Profit")
+    def gross_profit_display(self, obj):
+        return obj.gross_margin
+
     @admin.display(description="Total company cost")
     def total_company_cost_display(self, obj):
         return obj.total_company_cost
 
 
 # ==================================================
+
 # INVOICE ADMIN
 # ==================================================
 
@@ -1129,13 +1106,19 @@ class HouseTechnicianInline(admin.TabularInline):
 @admin.register(HouseInfo)
 class HouseInfoAdmin(admin.ModelAdmin):
     list_display = ("house", "wifi_name", "alarm_company", "alarm_phone")
-    search_fields = ("house__name", "house__customer__name", "wifi_name", "alarm_company")
+    search_fields = (
+        "house__name", "house__customer__name", "wifi_name", "alarm_company",
+        "water_meter_number", "water_supply_number",
+        "electricity_meter_number", "electricity_supply_number",
+    )
     autocomplete_fields = ("house",)
     inlines = [HouseTechnicianInline]
     fieldsets = (
         ("Villa", {"fields": ("house",)}),
         ("Wi-Fi (authorized staff only)", {"fields": ("wifi_name", "wifi_password")}),
         ("Alarm (authorized staff only)", {"fields": ("alarm_code", "alarm_company", "alarm_phone")}),
+        ("Water Supply — Παροχή Νερού", {"fields": ("water_meter_number", "water_supply_number")}),
+        ("Electricity Supply — Παροχή Ρεύματος", {"fields": ("electricity_meter_number", "electricity_supply_number")}),
     )
 
 
@@ -1757,3 +1740,49 @@ class GroupedWorkEntryAdmin(WorkEntryAdmin):
         WorkEntry.objects.filter(
             pk__in=queryset.values_list("pk", flat=True)
         ).delete()
+
+
+from .models import StorageProduct, StorageReceipt, StorageMovement
+
+
+@admin.register(StorageProduct)
+class StorageProductAdmin(admin.ModelAdmin):
+    list_display = ('name', 'category', 'unit', 'current_stock', 'minimum_stock', 'active')
+    list_filter = ('category', 'unit', 'active')
+    search_fields = ('name', 'supplier_code', 'brand')
+    readonly_fields = ('current_stock',)
+    fields = ('name', 'category', 'unit', 'current_stock', 'active')
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and (obj.storagereceipt_set.exists() or obj.storagemovement_set.exists()):
+            return ('current_stock', 'unit')
+        return self.readonly_fields
+
+
+class PostedStorageAdmin(admin.ModelAdmin):
+    def has_change_permission(self, request, obj=None):
+        return obj is None and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(StorageReceipt)
+class StorageReceiptAdmin(PostedStorageAdmin):
+    list_display = ('delivery_date', 'product', 'supplier', 'invoice', 'quantity', 'units_per_package', 'net_total')
+    list_filter = ('product__category', 'delivery_date', 'supplier', 'opening_stock')
+    search_fields = ('product__name', 'product__supplier_code', 'invoice__invoice_number')
+    autocomplete_fields = ('product',)
+
+
+@admin.register(StorageMovement)
+class StorageMovementAdmin(PostedStorageAdmin):
+    list_display = ('distribution_date', 'product', 'movement_type', 'quantity', 'employee', 'house')
+    list_filter = ('product__category', 'movement_type', 'movement_date', 'house', 'employee')
+    search_fields = ('product__name', 'product__supplier_code', 'notes')
+    autocomplete_fields = ('product',)
+
+
+    @admin.display(description="Distribution date", ordering="movement_date")
+    def distribution_date(self, obj):
+        return obj.movement_date or timezone.localtime(obj.created_at).date()

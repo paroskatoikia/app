@@ -674,32 +674,15 @@ class CompanyGasViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         return queryset
 
 
-from .models import IKA
-from .serializers import IKASerializer
-from rest_framework.permissions import IsAdminUser
+from .models import IKA, IkaGift
+from .serializers import IKASerializer, IkaGiftSerializer
 
-class IKAViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+class IKAViewSet(BaseModelViewSet):
     permission_classes = [IsAdminUser]
-    queryset = IKA.objects.all()
+    queryset = IKA.objects.filter(period__isnull=False).select_related("employee")
     serializer_class = IKASerializer
+    filterset_fields = ["employee", "period"]
 
-
-    @action(detail=False, methods=["get"])
-    def packages(self, request):
-        from .models import IKAPackage
-        return Response(list(IKAPackage.objects.filter(is_active=True).order_by("name").values("id", "name", "monthly_cost")))
-
-    def get_serializer_class(self):
-        if self.action == "create":
-            from .serializers import IKACreateSerializer
-            return IKACreateSerializer
-        return IKASerializer
-
-    def perform_create(self, serializer):
-        try:
-            with transaction.atomic():
-                employee = serializer.validated_data["employee"]
-                Employee.objects.select_for_update().get(pk=employee.pk)
-                serializer.save()
-        except ModelValidationError as exc:
-            raise APIValidationError(getattr(exc, "message_dict", exc.messages))
+class IkaGiftViewSet(IKAViewSet):
+    queryset = IkaGift.objects.filter(period__isnull=False).select_related("employee")
+    serializer_class = IkaGiftSerializer

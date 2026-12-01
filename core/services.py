@@ -4,11 +4,12 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.db.models import Sum, Min, Q
 from django.utils import timezone
+from .material_billing import material_total, customer_movements
 
 from .models import (
     House,
     Ownership,
-    IKA,
+    IKA, IkaGift,
     Company_Gas,
     DepartmentCost,
     Department,
@@ -133,10 +134,12 @@ def monthly_employee_expenses(year, month):
     start, end = get_month_dates(year, month)
     if start > timezone.localdate():
         return {}
+    end = min(end, timezone.localdate())
     costs = {}
-    for row in IKA.objects.filter(start_date__lte=end).filter(Q(end_date__isnull=True) | Q(end_date__gte=start)).select_related("employee"):
-        key = (row.employee_id, row.employee.department_id)
-        costs.setdefault(key, [ZERO, ZERO])[0] += row.monthly_cost
+    for model in (IKA, IkaGift):
+        for row in model.objects.filter(period=start).select_related("employee"):
+            key = (row.employee_id, row.employee.department_id)
+            costs.setdefault(key, [ZERO, ZERO])[0] += row.amount
     for row in Company_Gas.objects.filter(date__range=(start, end)).select_related("employee"):
         key = (row.employee_id, row.employee.department_id)
         costs.setdefault(key, [ZERO, ZERO])[1] += row.price_total
@@ -177,6 +180,7 @@ def get_company_monthly_costs(year, month):
     Do not add these totals again to allocated villa/department costs.
     """
     start, end = get_month_dates(year, month)
+    end = min(end, timezone.localdate())
     ika, gas = allocated_employee_expenses(year, month)
     wages = money(WorkEntry.objects.filter(work_date__range=(start, end)).aggregate(v=Sum("employee_cost"))["v"])
     invoices = money(company_invoice_queryset(Invoice.objects.filter(invoice_date__range=(start, end))).aggregate(v=Sum("amount"))["v"])
@@ -184,11 +188,37 @@ def get_company_monthly_costs(year, month):
     return {"employee_cost": wages, "ika_cost": ika, "gas_cost": gas, "company_invoice_cost": invoices, "other_department_cost": other, "total_cost": money(wages + ika + gas + invoices + other)}
 
 
+PROGRAM_DEPARTMENTS = {
+    "basic property management": "bp",
+    "garden maintenance (monthly)": "gardening",
+    "pool maintenance (monthly)": "pool",
+}
+
+
+def department_program_revenue(department, start, end, house=None):
+    kind = PROGRAM_DEPARTMENTS.get(department.name.strip().lower())
+    if not kind or end < start:
+        return ZERO
+    # Do not duplicate program revenue if department names differ only by case.
+    matching = [d.pk for d in Department.objects.all()
+                if d.name.strip().lower() == department.name.strip().lower()]
+    if department.pk != min(matching):
+        return ZERO
+    programs = VillaProgram.objects.filter(program_type=kind,
+        house__is_company_property=False, house__customer__isnull=False).select_related("house")
+    if house is not None:
+        programs = programs.filter(house=house)
+    return money(sum((p.price for p in programs
+        if (p.start_date or timezone.localdate(p.house.created_at)) <= end
+        and (p.end_date is None or p.end_date >= start)), ZERO))
+
+
 def refresh_villa_month(house, year, month, *, allocations=None):
     period_start, period_end = get_month_dates(
         year,
         month,
     )
+    period_end = min(period_end, timezone.localdate())
 
     work = WorkEntry.objects.filter(
         ownership=Ownership.CUSTOMER,
@@ -219,14 +249,21 @@ def refresh_villa_month(house, year, month, *, allocations=None):
         period_start,
     )
 
-    # Total revenue includes work AND all programs.
+    material_revenue = material_total([house.pk], period_start, min(period_end, timezone.localdate()))
+
+    material_purchase_cost = sum((money(m.quantity * m.purchase_unit_cost)
+        for m in customer_movements([house.pk], period_start, min(period_end, timezone.localdate()))
+        if m.purchase_unit_cost is not None), ZERO)
+    other_department_cost = money(DepartmentCost.objects.filter(house=house,
+        cost_date__range=(period_start, min(period_end, timezone.localdate()))).aggregate(v=Sum("amount"))["v"])
+    # Villa attribution only: company totals retain the original purchase invoices.
     total_revenue = money(
-        work_revenue + program_revenue
+        work_revenue + program_revenue + material_revenue
     )
 
     # Total cost includes wages, allocated IKA/fuel and company invoice costs.
     total_cost = money(
-        employee_cost + ika_cost + gas_cost + company_invoice_cost
+        employee_cost + ika_cost + gas_cost + company_invoice_cost + material_purchase_cost + other_department_cost
     )
 
     # Gross margin is revenue minus all costs.
@@ -241,6 +278,9 @@ def refresh_villa_month(house, year, month, *, allocations=None):
         defaults={
             "work_revenue": work_revenue,
             "program_revenue": program_revenue,
+            "material_revenue": material_revenue,
+            "material_purchase_cost": material_purchase_cost,
+            "other_department_cost": other_department_cost,
             "total_revenue": total_revenue,
             "employee_cost": employee_cost,
             "invoice_expenses": invoice_expenses,
@@ -283,6 +323,9 @@ def refresh_villa_year(house, year, *, rebuild=True):
         [
             "work_revenue",
             "program_revenue",
+            "material_revenue",
+            "material_purchase_cost",
+            "other_department_cost",
             "employee_cost",
             "invoice_expenses",
             "ika_cost",
@@ -291,14 +334,14 @@ def refresh_villa_year(house, year, *, rebuild=True):
         ],
     )
 
-    # Yearly revenue includes work AND program revenue.
+    # Yearly revenue includes work, programs and material sales.
     total_revenue = money(
-        totals["work_revenue"] + totals["program_revenue"]
+        totals["work_revenue"] + totals["program_revenue"] + totals["material_revenue"]
     )
 
     # Yearly cost includes wages, allocated IKA/fuel and company invoice costs.
     total_cost = money(
-        totals["employee_cost"] + totals["ika_cost"] + totals["gas_cost"] + totals["company_invoice_cost"]
+        totals["employee_cost"] + totals["ika_cost"] + totals["gas_cost"] + totals["company_invoice_cost"] + totals["material_purchase_cost"] + totals["other_department_cost"]
     )
 
     # Gross margin is revenue minus all costs.
@@ -346,6 +389,15 @@ def rebuild_villa_financial_summaries(house):
         if program_first_month < first_month:
             first_month = program_first_month
 
+    # Include historical stock distributions, including legacy movement dates.
+    for movement in customer_movements([house.pk]):
+        movement_day = movement.movement_date or timezone.localtime(movement.created_at).date()
+        first_month = min(first_month, movement_day.replace(day=1))
+
+    for model, field in ((WorkEntry, "work_date"), (Invoice, "invoice_date"), (DepartmentCost, "cost_date")):
+        earliest = model.objects.filter(house=house).aggregate(v=Min(field))["v"]
+        if earliest:
+            first_month = min(first_month, earliest.replace(day=1))
     current_month = first_month
     years = set()
 
@@ -383,6 +435,7 @@ def refresh_department_month(
         year,
         month,
     )
+    period_end = min(period_end, timezone.localdate())
 
     work_queryset = WorkEntry.objects.filter(
         service__department=department,
@@ -418,10 +471,15 @@ def refresh_department_month(
 
     # Customer invoices are reimbursements; only company invoices
     # contribute to operating costs.
-    total_revenue = work_revenue
+    program_revenue = department_program_revenue(department, period_start, min(period_end, timezone.localdate()), house)
+    other_qs = DepartmentCost.objects.filter(department=department, cost_date__range=(period_start, min(period_end, timezone.localdate())))
+    if house is not None:
+        other_qs = other_qs.filter(house=house)
+    other_department_cost = money(other_qs.aggregate(v=Sum("amount"))["v"])
+    total_revenue = work_revenue + program_revenue
     ika_cost, gas_cost = allocated_employee_expenses(year, month, house=house, department=department, allocations=allocations)
     company_invoice_cost = money(company_invoice_queryset(invoice_queryset).aggregate(v=Sum("amount"))["v"])
-    total_cost = employee_cost + ika_cost + gas_cost + company_invoice_cost
+    total_cost = employee_cost + ika_cost + gas_cost + company_invoice_cost + other_department_cost
     gross_margin = money(total_revenue - total_cost)
 
     summary, created = DepartmentFinancialSummary.objects.update_or_create(
@@ -431,6 +489,8 @@ def refresh_department_month(
         period_start=period_start,
         defaults={
             "work_revenue": work_revenue,
+            "program_revenue": program_revenue,
+            "other_department_cost": other_department_cost,
             "employee_cost": employee_cost,
             "invoice_expenses": invoice_expenses,
             "ika_cost": ika_cost,
@@ -470,6 +530,8 @@ def refresh_department_year(
         monthly_records,
         [
             "work_revenue",
+            "program_revenue",
+            "other_department_cost",
             "employee_cost",
             "invoice_expenses",
             "ika_cost",
@@ -479,8 +541,8 @@ def refresh_department_year(
     )
 
     # Only company invoice costs reduce operating margin.
-    total_revenue = totals["work_revenue"]
-    total_cost = totals["employee_cost"] + totals["ika_cost"] + totals["gas_cost"] + totals["company_invoice_cost"]
+    total_revenue = totals["work_revenue"] + totals["program_revenue"]
+    total_cost = totals["employee_cost"] + totals["ika_cost"] + totals["gas_cost"] + totals["company_invoice_cost"] + totals["other_department_cost"]
     gross_margin = money(total_revenue - total_cost)
 
     summary, created = DepartmentFinancialSummary.objects.update_or_create(
@@ -536,11 +598,20 @@ def rebuild_department_financial_summaries(department):
         if value is not None
     ]
 
-    for model, field in [(IKA, "start_date"), (Company_Gas, "date")]:
+    for model, field in [(IKA, "period"), (IkaGift, "period"), (Company_Gas, "date")]:
         first = model.objects.filter(employee__department=department).aggregate(v=Min(field))["v"]
         if first:
             possible_starts.append(first)
 
+    other_start = DepartmentCost.objects.filter(department=department).aggregate(v=Min("cost_date"))["v"]
+    if other_start:
+        possible_starts.append(other_start)
+    kind = PROGRAM_DEPARTMENTS.get(department.name.strip().lower())
+    program_houses = set()
+    if kind:
+        for p in VillaProgram.objects.filter(program_type=kind, house__is_company_property=False, house__customer__isnull=False).select_related("house"):
+            possible_starts.append(p.start_date or timezone.localdate(p.house.created_at))
+            program_houses.add(p.house_id)
     if not possible_starts:
         return
 
@@ -572,6 +643,8 @@ def rebuild_department_financial_summaries(department):
     house_ids = set(work_house_ids) - {None}
     house_ids.update(invoice_house_ids)
     house_ids.update(old_summary_house_ids)
+    house_ids.update(program_houses)
+    house_ids.update(DepartmentCost.objects.filter(department=department, house__isnull=False).values_list("house_id", flat=True))
 
     houses = House.objects.filter(
         id__in=house_ids,
@@ -688,7 +761,4 @@ def compare_house_water_costs(house):
 
 
 def ika_accrued_cost(record, today=None):
-    today = today or timezone.localdate()
-    end = min(today, record.end_date or today)
-    months = max(0, (end.year-record.start_date.year)*12 + end.month-record.start_date.month + 1)
-    return money(record.monthly_cost * months)
+    return money(record.amount) if record.period and record.period <= (today or timezone.localdate()) else ZERO
