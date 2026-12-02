@@ -122,3 +122,23 @@
   .welcome-row > .refresh-button { width: 100%; }
   .page-content .panel-heading { margin-bottom: 14px; }
 }
+
+.mobile-table-switch { display:none; }
+@media screen and (max-width:760px) {
+  .mobile-table-switch { display:flex; gap:6px; padding:10px 12px; background:#e5f1ee; }
+  .mobile-table-switch button { flex:1; min-width:0; min-height:44px; border:1px solid #18564f; border-radius:8px; color:#18564f; background:white; font-size:14px; padding:6px; }
+  .mobile-table-switch button[aria-pressed=true] { background:#18564f; color:white; }
+  .mobile-tables-compact .page-content table { table-layout:fixed; width:100%; min-width:0!important; }
+  .mobile-tables-compact .page-content table :is(th,td) { min-width:0!important; padding:6px 4px; font-size:12px; white-space:normal!important; overflow-wrap:anywhere; }
+  .mobile-tables-compact .page-content table button { font-size:12px!important; padding:4px; max-width:100%; }
+  .mobile-tables-cards .page-content table { display:block; width:100%; min-width:0!important; }
+  .mobile-tables-cards .page-content thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .mobile-tables-cards .page-content tbody { display:block; }
+  .mobile-tables-cards .page-content tbody tr { display:block; margin:0 0 12px; border:1px solid #cddfdb; border-radius:12px; padding:10px; background:white; }
+  .mobile-tables-cards .page-content tbody td { display:block; width:100%; min-width:0!important; max-width:100%!important; white-space:normal!important; overflow-wrap:anywhere; padding:9px 3px; text-align:left; font-size:15px; }
+  .mobile-tables-cards .page-content td[data-mobile-label]:not([data-mobile-label=""])::before { content:attr(data-mobile-label); display:block; font-size:13px; font-weight:700; color:#39766e; margin-bottom:4px; }
+  .mobile-tables-cards .page-content td button { max-width:100%; }
+  .mobile-tables-cards .page-content td > div { min-width:0!important; max-width:100%; flex-wrap:wrap; }
+  .mobile-tables-cards .page-content td input { min-width:0!important; max-width:100%; }
+  .mobile-tables-cards .page-content .table-scroll { border:0; background:transparent; }
+}

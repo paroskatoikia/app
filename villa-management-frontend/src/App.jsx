@@ -37,6 +37,55 @@ const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api").re
 
 let uiLanguage = typeof localStorage !== "undefined" && localStorage.getItem("pk_language") === "el" ? "el" : "en";
 const greek = {
+"Compact table": "Συμπαγής πίνακας",
+"Vertical cards": "Κάθετες κάρτες",
+"Table display": "Προβολή πίνακα",
+"ACTION REQUIRED": "ΑΠΑΙΤΕΙΤΑΙ ΕΝΕΡΓΕΙΑ",
+"UP TO DATE": "ΕΝΗΜΕΡΩΜΕΝΑ",
+"Houses to be checked": "Κατοικίες προς έλεγχο",
+"Already checked houses": "Ελεγμένες κατοικίες",
+"Search villa, customer or area...": "Αναζήτηση κατοικίας...",
+"Overdue": "Εκπρόθεσμο",
+"Never checked": "Χωρίς έλεγχο",
+"Checked": "Ελεγμένο",
+"Record check": "Καταχώριση ελέγχου",
+"No houses match your search.": "Δεν βρέθηκαν κατοικίες.",
+"Inspection date & time": "Ημερομηνία και ώρα ελέγχου",
+"Full name of inspector": "Ονοματεπώνυμο ελεγκτή",
+"Property condition": "Κατάσταση κατοικίας",
+"Good condition": "Καλή κατάσταση",
+"Needs attention": "Χρειάζεται προσοχή",
+"Urgent issue": "Επείγον πρόβλημα",
+"Measurement type": "Τύπος μέτρησης",
+"Municipal meter": "Δημοτικός μετρητής",
+"Water tank": "Δεξαμενή νερού",
+"Both sources": "Και οι δύο πηγές",
+"Municipal meter reading (litres)": "Ένδειξη δημοτικού μετρητή (λίτρα)",
+"Visual tank level": "Οπτική στάθμη δεξαμενής",
+"Full (100%)": "Πλήρης (100%)",
+"Three quarters (75%)": "Τρία τέταρτα (75%)",
+"Half (50%)": "Μισή (50%)",
+"Quarter (25%)": "Ένα τέταρτο (25%)",
+"Nearly empty": "Σχεδόν άδεια",
+"Empty (0%)": "Άδεια (0%)",
+"Unable to determine": "Αδυναμία εκτίμησης",
+"Water measurement notes": "Σημειώσεις μέτρησης νερού",
+"Inspection notes": "Σημειώσεις ελέγχου",
+"(optional)": "(προαιρετικό)",
+"Saving record...": "Αποθήκευση καταχώρισης...",
+"Save measurement": "Αποθήκευση μέτρησης",
+"Save house check": "Αποθήκευση ελέγχου",
+"MEASUREMENT HISTORY": "ΙΣΤΟΡΙΚΟ ΜΕΤΡΗΣΕΩΝ",
+"Last Water Measurements": "Τελευταίες μετρήσεις νερού",
+"INSPECTION HISTORY": "ΙΣΤΟΡΙΚΟ ΕΛΕΓΧΩΝ",
+"Last House Checks": "Τελευταίοι έλεγχοι κατοικιών",
+"Enter the cumulative meter value, not consumption since last visit.": "Εισαγάγετε τη συνολική ένδειξη του μετρητή, όχι την κατανάλωση από την τελευταία επίσκεψη.",
+"No tank is configured for this villa. Add one in Django Admin.": "Δεν έχει οριστεί δεξαμενή για αυτή την κατοικία.",
+"Attachments will be saved with both readings.": "Τα αρχεία θα αποθηκευτούν και στις δύο μετρήσεις.",
+"10 MiB / photo · 50 MiB / video": "10 MiB / φωτογραφία · 50 MiB / βίντεο",
+"Mandatory at least once every 7 days.": "Υποχρεωτικά τουλάχιστον κάθε 7 ημέρες.",
+"A municipal meter reading or tank level is sufficient; both can be recorded.": "Αρκεί η ένδειξη μετρητή ή η στάθμη δεξαμενής. Μπορούν να καταχωριστούν και τα δύο.",
+"Record the villa condition independently from water measurements.": "Καταχωρίστε την κατάσταση κατοικίας ανεξάρτητα από τις μετρήσεις νερού.",
   "Storage data unavailable — total incomplete":"Μη διαθέσιμα στοιχεία αποθήκης — ελλιπές σύνολο",
   "Storage Manager":"Διαχείριση αποθήκης",
   "Add IKA Gift":"Προσθήκη δώρου ΙΚΑ", "IKA Gift / month":"Δώρο ΙΚΑ / μήνα", "Salary cost + IKA + gifts":"Μισθολογικό κόστος + ΙΚΑ + δώρα",
@@ -2734,33 +2783,33 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
     const shown = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
     return <section className="panel table-panel" style={{ marginTop: 22 }}>
       <div className="panel-heading"><div>
-        <p className="eyebrow">{isMissing ? "ACTION REQUIRED" : "UP TO DATE"}</p>
-        <h2>{isMissing ? "Houses to be checked" : "Already checked houses"}</h2>
+        <p className="eyebrow">{isMissing ? tr("ACTION REQUIRED") : tr("UP TO DATE")}</p>
+        <h2>{isMissing ? tr("Houses to be checked") : tr("Already checked houses")}</h2>
       </div><span className="record-count">{rows.length} villas</span></div>
       <div className="search-box" style={{ maxWidth: 360, marginBottom: 16 }}>
         <Search size={17}/><input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }}
-          placeholder="Search villa, customer or area..." aria-label={`Search ${isMissing ? "unchecked" : "checked"} houses`}/>
+          placeholder={tr("Search villa, customer or area...")} aria-label={`Search ${isMissing ? "unchecked" : "checked"} houses`}/>
       </div>
       {shown.length ? <div className="table-scroll"><table><thead><tr>
-        <th>{tr("Villa")}</th><th>{tr("Customer")}</th><th>{tr("Area")}</th><th>{tr("Last check")}</th><th>{tr("Next due")}</th><th>{tr("Status")}</th><th>{tr("Action")}</th>
+        <th>{tr("Villa")}</th><th>{tr("Last check")}</th><th>{tr("Status")}</th><th>{tr("Action")}</th>
       </tr></thead><tbody>{shown.map((item) => <tr key={item.house_id}>
-        <td><strong>{item.house_name}</strong></td><td>{item.customer_name || "—"}</td><td>{item.area || "—"}</td>
-        <td>{dateLabel(item[dateField])}</td><td>{dateLabel(item[dueField])}</td>
+        <td><strong>{item.house_name}</strong></td>
+        <td>{dateLabel(item[dateField])}</td>
         <td><span style={{ color: isMissing ? "#b4534b" : "#527b5b", fontWeight: 600 }}>
-          {isMissing ? (item[dateField] ? "Overdue" : "Never checked") : "Checked"}
+          {isMissing ? (item[dateField] ? tr("Overdue") : tr("Never checked")) : tr("Checked")}
         </span></td>
         <td><button type="button" className="refresh-button" onClick={() => {
           setSelectedHouse(String(item.house_id)); setCheckedAt(nowValue());
           document.getElementById("weekly-record-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }}>Record check</button></td>
-      </tr>)}</tbody></table></div> : <div className="empty-state">{isMissing ? (!query.trim() ? nextCheckText : "No houses match your search.") : "No houses match your search."}</div>}
+        }}>{tr("Record check")}</button></td>
+      </tr>)}</tbody></table></div> : <div className="empty-state">{isMissing ? (!query.trim() ? nextCheckText : tr("No houses match your search.")) : tr("No houses match your search.")}</div>}
       <PaginationControls page={safePage} totalPages={totalPages} totalItems={rows.length} onPageChange={setPage}/>
     </section>;
   }
 
   return <>
     <div className="welcome-row"><div><p className="eyebrow">{tr("PROPERTY OPERATIONS")}</p><h1>{tr(title)}</h1>
-      <p className="muted">Mandatory at least once every 7 days. {isWater ? "A municipal meter reading or tank level is sufficient; both can be recorded." : "Record the villa condition independently from water measurements."}</p>
+      <p className="muted">{tr("Mandatory at least once every 7 days.")} {isWater ? tr("A municipal meter reading or tank level is sufficient; both can be recorded.") : tr("Record the villa condition independently from water measurements.")}</p>
     </div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button type="button" className="refresh-button" onClick={()=>document.getElementById("weekly-record-form")?.scrollIntoView({behavior:"smooth"})}>{"+ " + tr(isWater ? "Add Measurement" : "Add House Check")}</button><button type="button" className="refresh-button" onClick={printProgram}><Download size={16}/> {isWater ? tr("Water Measurement Program") : tr("House Checking Program")}</button></div></div>
     <div className="stats-grid">
       <StatCard label={tr("Total villas")} value={records.length} detail={tr("Managed properties")} icon={Building2}/>
@@ -2798,11 +2847,11 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
                 <option value="">{tr("Select a villa")}</option>{villas.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
               </select>
             </label>
-            <label style={operationLabelStyle}>Inspection date & time <span style={{ color: "#b55d53" }}>*</span>
+            <label style={operationLabelStyle}>{tr("Inspection date & time")} <span style={{ color: "#b55d53" }}>*</span>
               <input required lang="en-GB" type="datetime-local" value={checkedAt} max={nowValue()} onChange={(e) => setCheckedAt(e.target.value)} style={operationInputStyle}/>
             </label>
             <label style={operationLabelStyle}>{tr("Checked by")} <span style={{ color: "#b55d53" }}>*</span>
-              <input required readOnly={Boolean(technicianUsername)} value={form.checked_by} onChange={(e) => setForm((p) => ({ ...p, checked_by: e.target.value }))} placeholder="Full name of inspector" style={operationInputStyle}/>
+              <input required readOnly={Boolean(technicianUsername)} value={form.checked_by} onChange={(e) => setForm((p) => ({ ...p, checked_by: e.target.value }))} placeholder={tr("Full name of inspector")} style={operationInputStyle}/>
             </label>
             {!isWater ? <label style={operationLabelStyle}>{tr("Property condition")} *
               <select className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm" value={form.condition} onChange={e=>setForm(p=>({...p,condition:e.target.value}))} required>
@@ -2814,25 +2863,25 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
                   <option value="municipal">{tr("Municipal meter")}</option><option value="tank">{tr("Water tank")}</option><option value="both">{tr("Both sources")}</option>
                 </select>
               </label>
-              {(form.method === "municipal" || form.method === "both") && <label style={operationLabelStyle}>Municipal meter reading (litres) <span style={{ color: "#b55d53" }}>*</span>
+              {(form.method === "municipal" || form.method === "both") && <label style={operationLabelStyle}>{tr("Municipal meter reading (litres)")} <span style={{ color: "#b55d53" }}>*</span>
                 <input type="number" required min="0" step="0.01" value={form.meter_litres} onChange={(e) => setForm((p) => ({ ...p, meter_litres: e.target.value }))} placeholder="e.g. 12500" style={operationInputStyle}/>
-                <span style={operationHelpStyle}>Enter the cumulative meter value, not consumption since last visit.</span>
+                <span style={operationHelpStyle}>{tr("Enter the cumulative meter value, not consumption since last visit.")}</span>
               </label>}
               {(form.method === "tank" || form.method === "both") && <>
-                <label style={operationLabelStyle}>Water tank <span style={{ color: "#b55d53" }}>*</span>
+                <label style={operationLabelStyle}>{tr("Water tank")} <span style={{ color: "#b55d53" }}>*</span>
                   <select className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60" required value={form.tank} onChange={(e) => setForm((p) => ({ ...p, tank: e.target.value }))}>
                     <option value="">{tr("Select a water tank")}</option>{houseTanks.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
-                  {!houseTanks.length && <span style={{ ...operationHelpStyle, color: "#ad5751" }}>No tank is configured for this villa. Add one in Django Admin.</span>}
+                  {!houseTanks.length && <span style={{ ...operationHelpStyle, color: "#ad5751" }}>{tr("No tank is configured for this villa. Add one in Django Admin.")}</span>}
                 </label>
-                <label style={operationLabelStyle}>Visual tank level <span style={{ color: "#b55d53" }}>*</span>
+                <label style={operationLabelStyle}>{tr("Visual tank level")} <span style={{ color: "#b55d53" }}>*</span>
                   <select className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60" value={form.visual_level} onChange={(e) => setForm((p) => ({ ...p, visual_level: e.target.value }))}>
-                    <option value="full">Full (100%)</option><option value="three_quarters">Three quarters (75%)</option><option value="half">Half (50%)</option><option value="quarter">Quarter (25%)</option><option value="nearly_empty">Nearly empty</option><option value="empty">Empty (0%)</option><option value="unknown">Unable to determine</option>
+                    <option value="full">{tr("Full (100%)")}</option><option value="three_quarters">{tr("Three quarters (75%)")}</option><option value="half">{tr("Half (50%)")}</option><option value="quarter">{tr("Quarter (25%)")}</option><option value="nearly_empty">{tr("Nearly empty")}</option><option value="empty">{tr("Empty (0%)")}</option><option value="unknown">{tr("Unable to determine")}</option>
                   </select>
                 </label>
               </>}
           </>}
-          <label style={{...operationLabelStyle,gridColumn:"1 / -1"}}>{isWater ? "Water measurement notes" : "Inspection notes"} <span style={{ color: "#8b938c", fontWeight: 400 }}>(optional)</span>
+          <label style={{...operationLabelStyle,gridColumn:"1 / -1"}}>{isWater ? tr("Water measurement notes") : tr("Inspection notes")} <span style={{ color: "#8b938c", fontWeight: 400 }}>{tr("(optional)")}</span>
             <textarea value={isWater ? form.water_notes : form.notes} onChange={(e) => setForm((p) => ({ ...p, [isWater ? "water_notes" : "notes"]: e.target.value }))} rows={4} placeholder={isWater ? "Water supply observations, leaks, pressure concerns, or follow-up actions..." : "Describe the condition of the villa, maintenance issues, or recommended follow-up actions..."} style={{ ...operationInputStyle, resize: "vertical", minHeight: 90 }}/>
           </label>
           <div style={{gridColumn:"1 / -1",display:"grid",gap:10}}>
@@ -2842,8 +2891,8 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
               <label>{uiLanguage === "el" ? "Επιλογή αρχείων" : "Choose files"}<input style={operationInputStyle} type="file" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.mp4,.mov,.webm" disabled={saving} onChange={addAttachments}/></label>
               <label>{uiLanguage === "el" ? "Λήψη φωτογραφίας" : "Take photo"}<input style={operationInputStyle} type="file" accept="image/*" capture="environment" disabled={saving} onChange={addAttachments}/></label>
               <label>{uiLanguage === "el" ? "Λήψη βίντεο" : "Record video"}<input style={operationInputStyle} type="file" accept="video/*" capture="environment" disabled={saving} onChange={addAttachments}/></label>
-              <small>10 MiB / photo · 50 MiB / video</small>
-              {isWater && form.method === "both" && <small>Attachments will be saved with both readings.</small>}
+              <small>{tr("10 MiB / photo · 50 MiB / video")}</small>
+              {isWater && form.method === "both" && <small>{tr("Attachments will be saved with both readings.")}</small>}
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}>
               {attachments.map((file,index) => <VisitFilePreview key={`${file.name}-${file.lastModified}-${index}`} file={file} disabled={saving} onRemove={() => setAttachments(previous => previous.filter((_,i) => i !== index))}/>)}
@@ -2853,7 +2902,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 8, paddingTop: 20, borderTop: "1px solid #dfe7ea" }}>
           <button type="submit" className="primary-button" disabled={saving} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9, background: "#24564e", color: "white", padding: "11px 22px", borderRadius: 7 }}>
-            {saving ? <RefreshCw size={17}/> : <CheckCircle2 size={18}/>} {saving ? "Saving record..." : isWater ? "Save measurement" : "Save house check"}
+            {saving ? <RefreshCw size={17}/> : <CheckCircle2 size={18}/>} {saving ? tr("Saving record...") : isWater ? tr("Save measurement") : tr("Save house check")}
           </button>
         </div>
       </form>
@@ -2861,8 +2910,8 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
     {isWater && <section className="panel table-panel" style={{ marginTop: 24 }}>
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">MEASUREMENT HISTORY</p>
-          <h2>Last Water Measurements</h2>
+          <p className="eyebrow">{tr("MEASUREMENT HISTORY")}</p>
+          <h2>{tr("Last Water Measurements")}</h2>
           <p className="muted" style={{ marginTop: 6, fontSize: 13 }}>Municipal meter and tank checks · newest first · 15 per page</p>
         </div>
         <span className="record-count">{historyMatches.length} measurements</span>
@@ -2879,10 +2928,10 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
           const villaName = villas.find((villa) => String(villa.id) === String(item.house_id))?.name || (item.house_id ? `Villa #${item.house_id}` : "—");
           const dt = new Date(item.date);
           const displayDate = Number.isFinite(dt.getTime()) ? dateTimeLabel(dt) : dateLabel(item.date);
-          const source = item.source_type === "municipal" ? "Municipal meter" : `Tank · ${item.tank_name}`;
+          const source = item.source_type === "municipal" ? tr("Municipal meter") : `Tank · ${item.tank_name}`;
           const reading = item.source_type === "municipal"
             ? `${item.meter_litres ?? "—"} L`
-            : ({ full: "Full (100%)", three_quarters: "Three quarters (75%)", half: "Half (50%)", quarter: "Quarter (25%)", nearly_empty: "Nearly empty", empty: "Empty (0%)", unknown: "Unknown" }[item.visual_level] || item.visual_level || "—");
+            : ({ full: tr("Full (100%)"), three_quarters: tr("Three quarters (75%)"), half: tr("Half (50%)"), quarter: tr("Quarter (25%)"), nearly_empty: tr("Nearly empty"), empty: tr("Empty (0%)"), unknown: "Unknown" }[item.visual_level] || item.visual_level || "—");
           return <tr key={`${item.source_type}-${item.id}`}>
             <td>{displayDate}</td><td><strong>{villaName}</strong></td><td>{source}</td><td>{reading}</td>
             <td>{item.checked_by || "—"}</td>
@@ -2895,8 +2944,8 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
     {!isWater && <section className="panel table-panel" style={{ marginTop: 24 }}>
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">INSPECTION HISTORY</p>
-          <h2>Last House Checks</h2>
+          <p className="eyebrow">{tr("INSPECTION HISTORY")}</p>
+          <h2>{tr("Last House Checks")}</h2>
           <p className="muted" style={{ marginTop: 6, fontSize: 13 }}>All recorded inspections, newest first · 15 per page</p>
         </div>
         <span className="record-count">{historyMatches.length} checks</span>
@@ -2919,7 +2968,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
             </tr></thead>
             <tbody>{visibleHistory.map((item) => {
               const villaName = item.house_name || villas.find((villa) => String(villa.id) === String(item.house))?.name || `Villa #${item.house}`;
-              const conditionLabel = item.condition_display || ({ good: "Good", attention: "Needs attention", urgent: "Urgent issue" }[item.condition] || item.condition || "—");
+              const conditionLabel = item.condition_display || ({ good: "Good", attention: tr("Needs attention"), urgent: tr("Urgent issue") }[item.condition] || item.condition || "—");
               const conditionColor = item.condition === "urgent" ? "#ad5751" : item.condition === "attention" ? "#a37a35" : "#527b5b";
               const inspectionDate = item.inspection_date ? new Date(item.inspection_date) : null;
               const displayDate = inspectionDate && !Number.isNaN(inspectionDate.getTime())
@@ -3198,6 +3247,30 @@ function StorageManager({data, apiRequest, onRefresh}) {
 
 export default function App() {
   const [language, setLanguage] = useState(() => localStorage.getItem("pk_language") === "el" ? "el" : "en");
+  const [mobileTableMode, setMobileTableMode] = useState(() => localStorage.getItem("pk_mobile_tables") === "compact" ? "compact" : "cards");
+  useEffect(() => { localStorage.setItem("pk_mobile_tables", mobileTableMode); }, [mobileTableMode]);
+  useEffect(() => {
+    const root = document.querySelector(".app-shell");
+    if (!root) return;
+    const labelTables = () => {
+      root.querySelectorAll("table").forEach(table => {
+        const headers = Array.from(table.tHead?.rows[table.tHead.rows.length - 1]?.cells || []).map(cell => cell.textContent.trim());
+        if (!headers.length) return;
+        Array.from(table.tBodies).forEach(body => Array.from(body.rows).forEach(row => {
+          let index = 0;
+          Array.from(row.cells).forEach(cell => {
+            const label = cell.colSpan === 1 ? headers[index] || "" : "";
+            if (cell.dataset.mobileLabel !== label) cell.dataset.mobileLabel = label;
+            index += cell.colSpan;
+          });
+        }));
+      });
+    };
+    labelTables();
+    const observer = new MutationObserver(labelTables);
+    observer.observe(root, {childList:true, subtree:true, characterData:true});
+    return () => observer.disconnect();
+  });
   uiLanguage = language;
   useEffect(() => { document.documentElement.lang = language; localStorage.setItem("pk_language", language); }, [language]);
   const [token, setToken] = useState(
@@ -3813,7 +3886,7 @@ export default function App() {
       : pageInfo[activePage];
 
   return (
-    <div className={`app-shell ${sidebarCompact ? "compact" : ""}`} >
+    <div className={`app-shell mobile-tables-${mobileTableMode} ${sidebarCompact ? "compact" : ""}`} >
       <Toaster position="bottom-right" richColors closeButton />
       {sidebarOpen && (
         <button
@@ -3876,6 +3949,10 @@ export default function App() {
       </aside>
 
       <main className="main-area">
+        <div className="mobile-table-switch" role="group" aria-label={tr("Table display")}>
+          <button type="button" aria-pressed={mobileTableMode === "compact"} onClick={() => setMobileTableMode("compact")}>{tr("Compact table")}</button>
+          <button type="button" aria-pressed={mobileTableMode === "cards"} onClick={() => setMobileTableMode("cards")}>{tr("Vertical cards")}</button>
+        </div>
         <header className="topbar">
           <button
             className="mobile-menu"
