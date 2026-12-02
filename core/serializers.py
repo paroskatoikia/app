@@ -370,11 +370,13 @@ class HouseInspectionSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    customer_name = serializers.CharField(source="house.customer.name", read_only=True, default="")
+
     class Meta:
         model = HouseInspection
-        fields = ("id", "house", "house_name", "inspection_date", "condition", "condition_display", "checked_by", "notes", "photo", "created_at", "attachments", "attachment_files")
+        fields = ("id", "house", "house_name", "inspection_date", "condition", "condition_display", "checked_by", "notes", "photo", "created_at", "attachments", "attachment_files", "reviewed_at", "reviewed_by", "customer_name")
         read_only_fields = [
-            "created_at",
+            "created_at", "reviewed_at", "reviewed_by",
         ]
 
     def get_fields(self):
@@ -382,6 +384,7 @@ class HouseInspectionSerializer(serializers.ModelSerializer):
         from .permissions import is_technician
         request = self.context.get("request")
         if request is not None and is_technician(request.user):
+            fields.pop("customer_name", None)
             fields["house"].queryset = House.objects.filter(
                 is_company_property=False, customer__isnull=False
             )
@@ -563,4 +566,5 @@ class IKASerializer(MonthlyExpenseSerializer):
 class IkaGiftSerializer(MonthlyExpenseSerializer):
     class Meta(IKASerializer.Meta):
         model = IkaGift
+
 

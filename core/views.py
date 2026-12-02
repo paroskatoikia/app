@@ -389,7 +389,34 @@ class HouseInspectionViewSet(BaseModelViewSet):
         else:
             super().perform_create(serializer)
 
-    queryset = HouseInspection.objects.select_related("house").prefetch_related("attachments").all()
+    @action(detail=True, methods=["post"], permission_classes=[BusinessAccess], url_path="review")
+    def review(self, request, pk=None):
+        from rest_framework.exceptions import PermissionDenied
+        if is_technician(request.user):
+            raise PermissionDenied("Only managers can review inspections.")
+        with transaction.atomic():
+            inspection = HouseInspection.objects.select_for_update().get(pk=self.get_object().pk)
+            if inspection.condition not in ("attention", "urgent"):
+                raise APIValidationError("Only problematic inspections can be reviewed.")
+            if inspection.reviewed_at is None:
+                inspection.reviewed_at = timezone.now()
+                inspection.reviewed_by = request.user.get_username()[:150]
+                inspection.save(update_fields=["reviewed_at", "reviewed_by"])
+        return Response(self.get_serializer(inspection).data)
+
+    @action(detail=True, methods=["post"], permission_classes=[BusinessAccess], url_path="undo-review")
+    def undo_review(self, request, pk=None):
+        from rest_framework.exceptions import PermissionDenied
+        if is_technician(request.user):
+            raise PermissionDenied("Only managers can undo reviews.")
+        with transaction.atomic():
+            inspection = HouseInspection.objects.select_for_update().get(pk=self.get_object().pk)
+            inspection.reviewed_at = None
+            inspection.reviewed_by = ""
+            inspection.save(update_fields=["reviewed_at", "reviewed_by"])
+        return Response(self.get_serializer(inspection).data)
+
+    queryset = HouseInspection.objects.select_related("house", "house__customer").prefetch_related("attachments").all()
     serializer_class = HouseInspectionSerializer
 
     filterset_fields = ["house", "condition"]
@@ -709,4 +736,5 @@ class IKAViewSet(BaseModelViewSet):
 class IkaGiftViewSet(IKAViewSet):
     queryset = IkaGift.objects.filter(period__isnull=False).select_related("employee")
     serializer_class = IkaGiftSerializer
+
 

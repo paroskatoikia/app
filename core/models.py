@@ -1610,6 +1610,9 @@ class HouseInspection(models.Model):
         auto_now_add=True
     )
 
+    reviewed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    reviewed_by = models.CharField(max_length=150, blank=True, default="", editable=False)
+
     class Meta:
         ordering = ["-inspection_date", "-id"]
         verbose_name = "House Inspection"
@@ -2031,3 +2034,4 @@ class VisitAttachment(models.Model):
 
     def __str__(self):
         return os.path.basename(self.file.name)
+
