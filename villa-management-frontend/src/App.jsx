@@ -37,6 +37,220 @@ const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api").re
 
 let uiLanguage = typeof localStorage !== "undefined" && localStorage.getItem("pk_language") === "el" ? "el" : "en";
 const greek = {
+  "Petrol (Unleaded)": "Αμόλυβδη βενζίνη", "LPG": "Υγραέριο", "Other": "Άλλο", "Unknown": "Άγνωστο",
+
+  "Costs": "Κόστη",
+  "Remove": "Αφαίρεση",
+  "files": "αρχεία",
+  "No records match your search.": "Δεν βρέθηκαν καταχωρίσεις.",
+  "INDIVIDUAL PERFORMANCE CHARTS": "ΓΡΑΦΗΜΑΤΑ ΑΠΟΔΟΣΗΣ",
+  "performance by revenue": "απόδοση βάσει εσόδων",
+  "Ordered from highest revenue to lowest revenue.": "Ταξινόμηση από τα υψηλότερα στα χαμηλότερα έσοδα.",
+  "No charts match your search.": "Δεν βρέθηκαν γραφήματα.",
+  "VILLA MANAGEMENT": "ΔΙΑΧΕΙΡΙΣΗ ΚΑΤΟΙΚΙΩΝ",
+  "Sign in to manage your properties and operations.": "Συνδεθείτε για τη διαχείριση κατοικιών και εργασιών.",
+  "Signing in...": "Σύνδεση...",
+  "Use your Django account credentials.": "Χρησιμοποιήστε τα στοιχεία του λογαριασμού Django.",
+  "COST DISTRIBUTION": "ΚΑΤΑΝΟΜΗ ΚΟΣΤΟΥΣ",
+  "Each box shows the middle 50% of individual recorded amounts. Line = median; whiskers = minimum and maximum.": "Κάθε πλαίσιο δείχνει το μεσαίο 50% των ποσών. Γραμμή = διάμεσος, άκρα = ελάχιστο και μέγιστο.",
+  "No departmental costs available.": "Δεν υπάρχουν διαθέσιμα κόστη τμημάτων.",
+  "Total recorded amounts grouped by department.": "Σύνολο καταγεγραμμένων ποσών ανά τμήμα.",
+  "No departmental amounts available.": "Δεν υπάρχουν διαθέσιμα ποσά τμημάτων.",
+  "ACCOUNT BALANCES": "ΥΠΟΛΟΙΠΑ ΛΟΓΑΡΙΑΣΜΩΝ",
+  "Totals by supplier": "Σύνολα ανά προμηθευτή",
+  "Statement billing month": "Μήνας κατάστασης χρεώσεων",
+  "Select the month before exporting a customer statement.": "Επιλέξτε μήνα πριν την εξαγωγή κατάστασης πελάτη.",
+  "No matching accounts.": "Δεν βρέθηκαν λογαριασμοί.",
+  "Supplier payments remain account-level.": "Οι πληρωμές προμηθευτών παραμένουν σε επίπεδο λογαριασμού.",
+  "Service payments and invoice reimbursements are separate. Unmatched references do not settle either balance.": "Οι πληρωμές υπηρεσιών και οι εξοφλήσεις τιμολογίων είναι χωριστές. Οι μη αντιστοιχισμένες αναφορές δεν εξοφλούν κανένα υπόλοιπο.",
+  "Negative balances are credits.": "Τα αρνητικά υπόλοιπα είναι πιστωτικά.",
+  "Net account credit:": "Καθαρό πιστωτικό υπόλοιπο:",
+  ". Credits are not included in the unpaid chart.": ". Τα πιστωτικά δεν περιλαμβάνονται στο γράφημα οφειλών.",
+  "Supplier invoice costs by department": "Κόστη τιμολογίων προμηθευτών ανά τμήμα",
+  "payment performance": "απόδοση πληρωμών",
+  "Individual account charges, payments and outstanding balances.": "Χρεώσεις, πληρωμές και οφειλές ανά λογαριασμό.",
+  "Customer charges by department": "Χρεώσεις πελατών ανά τμήμα",
+  "Back": "Πίσω",
+  "Work entry": "Καταχώριση εργασίας",
+  "Select": "Επιλογή",
+  "Add row": "Προσθήκη γραμμής",
+  "Payment date": "Ημερομηνία πληρωμής",
+  "Account charts include all payments; the customer invoice register separately shows explicitly referenced payments. Customer invoices attached to villas are treated as reimbursable; programs without start dates are excluded from historical totals.": "Τα γραφήματα λογαριασμών περιλαμβάνουν όλες τις πληρωμές. Το μητρώο τιμολογίων δείχνει χωριστά τις αντιστοιχισμένες πληρωμές. Τα τιμολόγια πελατών για κατοικίες θεωρούνται προς αποζημίωση. Προγράμματα χωρίς ημερομηνία έναρξης εξαιρούνται από τα ιστορικά σύνολα.",
+  "Switch to": "Αλλαγή σε",
+  "chart": "γράφημα",
+  "Linked payments settle invoices; general payments remain at supplier account level.": "Οι συνδεδεμένες πληρωμές εξοφλούν τιμολόγια. Οι γενικές πληρωμές παραμένουν στον λογαριασμό προμηθευτή.",
+  "The chart shows account-level payments and outstanding amounts, not invoice settlement status.": "Το γράφημα δείχνει πληρωμές και οφειλές λογαριασμών, όχι την εξόφληση τιμολογίων.",
+  "Invoice costs by department": "Κόστη τιμολογίων ανά τμήμα",
+  "INVOICE RECORDS": "ΚΑΤΑΧΩΡΙΣΕΙΣ ΤΙΜΟΛΟΓΙΩΝ",
+  "Payment status is based on linked invoice payments.": "Η κατάσταση πληρωμής βασίζεται στις συνδεδεμένες πληρωμές τιμολογίων.",
+  "Search invoices, customers, suppliers, villas...": "Αναζήτηση τιμολογίων, πελατών, προμηθευτών, κατοικιών...",
+  "All customers": "Όλοι οι πελάτες",
+  "INDIVIDUAL SUPPLIER CHARTS": "ΓΡΑΦΗΜΑΤΑ ΑΝΑ ΠΡΟΜΗΘΕΥΤΗ",
+  "Invoice and payment performance by supplier": "Τιμολόγια και πληρωμές ανά προμηθευτή",
+  "Each chart shows supplier-account payments and outstanding balances.": "Κάθε γράφημα δείχνει πληρωμές και οφειλές προμηθευτή.",
+  "Invoiced:": "Τιμολογημένα:",
+  "Paid:": "Εξοφλημένα:",
+  "No matching supplier charts.": "Δεν βρέθηκαν γραφήματα προμηθευτών.",
+  "Select a villa and valid date.": "Επιλέξτε κατοικία και έγκυρη ημερομηνία.",
+  "Check date cannot be in the future.": "Η ημερομηνία ελέγχου δεν μπορεί να είναι μελλοντική.",
+  "villas": "κατοικίες",
+  "Dismiss success message": "Κλείσιμο μηνύματος επιτυχίας",
+  "Water supply observations, leaks, pressure concerns, or follow-up actions...": "Παρατηρήσεις παροχής νερού, διαρροές, πίεση ή επόμενες ενέργειες...",
+  "Describe the condition of the villa, maintenance issues, or recommended follow-up actions...": "Περιγράψτε την κατάσταση της κατοικίας, θέματα συντήρησης ή προτεινόμενες ενέργειες...",
+  "Municipal meter and tank checks · newest first · 15 per page": "Έλεγχοι μετρητή και δεξαμενής · νεότεροι πρώτα · 15 ανά σελίδα",
+  "measurements": "μετρήσεις",
+  "Search villa, source, inspector, reading or notes...": "Αναζήτηση κατοικίας, πηγής, ελεγκτή, ένδειξης ή σημειώσεων...",
+  "Search water measurement history": "Αναζήτηση ιστορικού μετρήσεων νερού",
+  "Attachments": "Συνημμένα",
+  "Loading measurement history...": "Φόρτωση ιστορικού μετρήσεων...",
+  "All recorded inspections, newest first · 15 per page": "Όλοι οι έλεγχοι · νεότεροι πρώτα · 15 ανά σελίδα",
+  "checks": "έλεγχοι",
+  "Search villa, inspector, condition or notes...": "Αναζήτηση κατοικίας, ελεγκτή, κατάστασης ή σημειώσεων...",
+  "Search house check history": "Αναζήτηση ιστορικού ελέγχων",
+  "Loading inspection history...": "Φόρτωση ιστορικού ελέγχων...",
+  "Critical": "Κρίσιμο",
+  "Urgent": "Επείγον",
+  "Important": "Σημαντικό",
+  "Normal": "Κανονικό",
+  "Email threshold reached": "Έφτασε το όριο ειδοποίησης email",
+  "Within 1.5 × procedure days": "Εντός 1,5 × ημερών διαδικασίας",
+  "PRIORITY DISTRIBUTION": "ΚΑΤΑΝΟΜΗ ΠΡΟΤΕΡΑΙΟΤΗΤΩΝ",
+  "Pending workload": "Εκκρεμής φόρτος εργασίας",
+  "Jobs": "Εργασίες",
+  "No pending jobs to chart.": "Δεν υπάρχουν εκκρεμείς εργασίες.",
+  "Search jobs": "Αναζήτηση εργασιών",
+  "Loading reminders…": "Φόρτωση υπενθυμίσεων…",
+  "Time remaining relative to notification window (": "Χρόνος που απομένει σε σχέση με το όριο ειδοποίησης (",
+  "days)": "ημέρες)",
+  "Remaining notification window": "Υπόλοιπο χρόνου ειδοποίησης",
+  "Fuel expense": "Έξοδο καυσίμων",
+  "No fuel expenses to chart.": "Δεν υπάρχουν έξοδα καυσίμων για το γράφημα.",
+  "Loading fuel records…": "Φόρτωση καταχωρίσεων καυσίμων…",
+  "Total fuel cost": "Συνολικό κόστος καυσίμων",
+  "Selected records": "Επιλεγμένες καταχωρίσεις",
+  "Fuel purchases": "Αγορές καυσίμων",
+  "Recorded transactions": "Καταγεγραμμένες συναλλαγές",
+  "With fuel expenses": "Με έξοδα καυσίμων",
+  "Average purchase": "Μέση αγορά",
+  "Cost per transaction": "Κόστος ανά συναλλαγή",
+  "MONTHLY TREND": "ΜΗΝΙΑΙΑ ΤΑΣΗ",
+  "Fuel expenses by month": "Έξοδα καυσίμων ανά μήνα",
+  "Cost by employee": "Κόστος ανά εργαζόμενο",
+  "Fuel type distribution": "Κατανομή τύπων καυσίμων",
+  "No positive expenses to chart.": "Δεν υπάρχουν θετικά έξοδα για το γράφημα.",
+  "Fuel expense records": "Καταχωρίσεις εξόδων καυσίμων",
+  "Search employee, department, fuel, amount, date...": "Αναζήτηση εργαζομένου, τμήματος, καυσίμου, ποσού, ημερομηνίας...",
+  "No matching fuel expenses.": "Δεν βρέθηκαν έξοδα καυσίμων.",
+  "Showing": "Εμφάνιση",
+  "Matching expenses:": "Αντίστοιχα έξοδα:",
+  "PAROS KATOIKIA / STORAGE": "PAROS KATOIKIA / ΑΠΟΘΗΚΗ",
+  "Properties registered in your database": "Κατοικίες καταχωρισμένες στη βάση δεδομένων",
+  "Created": "Δημιουργήθηκε",
+  "Customer details from Django": "Στοιχεία πελατών από το Django",
+  "Email": "Email",
+  "Phone": "Τηλέφωνο",
+  "Read-only payments recorded in Django Admin": "Πληρωμές από το Django Admin μόνο για προβολή",
+  "Supplier invoice costs, payments and outstanding balances": "Κόστη τιμολογίων, πληρωμές και οφειλές προμηθευτών",
+  "Tax number": "ΑΦΜ",
+  "Read-only supplier payments recorded in Django Admin": "Πληρωμές προμηθευτών από το Django Admin μόνο για προβολή",
+  "Your employee records": "Καταχωρίσεις εργαζομένων",
+  "Departments registered in your database": "Καταχωρισμένα τμήματα",
+  "Services registered in your database": "Καταχωρισμένες υπηρεσίες",
+  "Villa programs and their monthly prices": "Προγράμματα κατοικιών και μηνιαίες τιμές",
+  "Supplier invoices from your database": "Τιμολόγια προμηθευτών από τη βάση δεδομένων",
+  "Close menu": "Κλείσιμο μενού",
+  "Toggle sidebar": "Εναλλαγή πλαϊνού μενού",
+  "Some API sections could not be loaded.": "Ορισμένες ενότητες API δεν φορτώθηκαν.",
+  "Loading records from Django...": "Φόρτωση καταχωρίσεων από το Django...",
+  "Your villa management overview, bringing together operations, services and financial performance — all powered by your business data.": "Επισκόπηση διαχείρισης κατοικιών, εργασιών, υπηρεσιών και οικονομικής απόδοσης βάσει των επιχειρηματικών δεδομένων σας.",
+  "Preparing business ZIP…": "Προετοιμασία επιχειρηματικού ZIP…",
+  "Villas in your database": "Κατοικίες στη βάση δεδομένων",
+  "Registered customers": "Καταχωρισμένοι πελάτες",
+  "Employee records": "Καταχωρίσεις εργαζομένων",
+  "Recorded work entries": "Καταγεγραμμένες εργασίες",
+  "Work Revenue": "Έσοδα εργασιών",
+  "Sum of recorded customer charges": "Σύνολο καταγεγραμμένων χρεώσεων πελατών",
+  "Program Revenue": "Έσοδα προγραμμάτων",
+  "Program fees for selected period": "Χρεώσεις προγραμμάτων επιλεγμένης περιόδου",
+  "Recorded Costs": "Καταγεγραμμένα κόστη",
+  "Revenue minus recorded costs": "Έσοδα μείον καταγεγραμμένα κόστη",
+  "TOTAL FINANCIAL PERFORMANCE": "ΣΥΝΟΛΙΚΗ ΟΙΚΟΝΟΜΙΚΗ ΑΠΟΔΟΣΗ",
+  "Totals": "Σύνολα",
+  "By department": "Ανά τμήμα",
+  "By villas": "Ανά κατοικία",
+  "Company costs": "Εταιρικά κόστη",
+  "Total revenue": "Συνολικά έσοδα",
+  "No department work entries are available to chart yet.": "Δεν υπάρχουν ακόμη εργασίες ανά τμήμα για το γράφημα.",
+  "No villas are available to chart yet.": "Δεν υπάρχουν ακόμη κατοικίες για το γράφημα.",
+  "DATABASE SUMMARY": "ΣΥΝΟΨΗ ΒΑΣΗΣ ΔΕΔΟΜΕΝΩΝ",
+  "Business records": "Επιχειρηματικές καταχωρίσεις",
+  "Figures above are loaded from your Django API.": "Τα παραπάνω στοιχεία προέρχονται από το Django API.",
+  "Recent work entries": "Πρόσφατες καταχωρίσεις εργασιών",
+  "Switch the date used to sort work entries": "Αλλαγή ημερομηνίας ταξινόμησης εργασιών",
+  "Sort:": "Ταξινόμηση:",
+  "Created time": "Χρόνος δημιουργίας",
+  "Work date": "Ημερομηνία εργασίας",
+  "Compare villa revenue and recorded profit, with the highest-revenue properties first.": "Σύγκριση εσόδων και κέρδους κατοικιών, με τις υψηλότερες αποδόσεις πρώτα.",
+  "Search villas by name or area...": "Αναζήτηση κατοικιών κατά όνομα ή περιοχή...",
+  "Search villas table": "Αναζήτηση πίνακα κατοικιών",
+  "No villas match your search.": "Δεν βρέθηκαν κατοικίες.",
+  "INDIVIDUAL VILLA CHARTS": "ΓΡΑΦΗΜΑΤΑ ΑΝΑ ΚΑΤΟΙΚΙΑ",
+  "Villa performance by revenue": "Απόδοση κατοικιών βάσει εσόδων",
+  "Search villa charts by name...": "Αναζήτηση γραφημάτων κατοικιών κατά όνομα...",
+  "Search villa charts": "Αναζήτηση γραφημάτων κατοικιών",
+  "No villa charts match your search.": "Δεν βρέθηκαν γραφήματα κατοικιών.",
+  "Revenue:": "Έσοδα:",
+  "Expenses:": "Έξοδα:",
+  "Compare department revenue and net operating profit, with the highest-revenue departments first.": "Σύγκριση εσόδων και καθαρού λειτουργικού κέρδους τμημάτων, με τα υψηλότερα έσοδα πρώτα.",
+  "departments": "τμήματα",
+  "Search departments...": "Αναζήτηση τμημάτων...",
+  "Search departments table": "Αναζήτηση πίνακα τμημάτων",
+  "No departments match your search.": "Δεν βρέθηκαν τμήματα.",
+  "INDIVIDUAL DEPARTMENT CHARTS": "ΓΡΑΦΗΜΑΤΑ ΑΝΑ ΤΜΗΜΑ",
+  "Department performance by revenue": "Απόδοση τμημάτων βάσει εσόδων",
+  "Search department charts...": "Αναζήτηση γραφημάτων τμημάτων...",
+  "Search department charts": "Αναζήτηση γραφημάτων τμημάτων",
+  "No department charts match your search.": "Δεν βρέθηκαν γραφήματα τμημάτων.",
+  "Compare revenue and gross profit generated by each service, with the highest-revenue services first.": "Σύγκριση εσόδων και μικτού κέρδους ανά υπηρεσία, με τα υψηλότερα έσοδα πρώτα.",
+  "Review each employee's salary arrangement, customer revenue generated and net profit after recorded employee costs.": "Επισκόπηση αμοιβών, εσόδων πελατών και καθαρού κέρδους μετά τα κόστη κάθε εργαζομένου.",
+  "Settings": "Ρυθμίσεις",
+  "Your dashboard is connected to the Django API.": "Ο πίνακας ελέγχου συνδέεται με το Django API.",
+  "Search records...": "Αναζήτηση καταχωρίσεων...",
+  "No records have been added yet.": "Δεν έχουν προστεθεί καταχωρίσεις.",
+  "Address": "Διεύθυνση",
+  "Invoice number": "Αριθμός τιμολογίου",
+  "Invoice date": "Ημερομηνία τιμολογίου",
+  "Attachment": "Συνημμένο",
+  "Company name": "Επωνυμία εταιρείας",
+  "Company property": "Εταιρική κατοικία",
+  "First name": "Όνομα",
+  "Last name": "Επώνυμο",
+  "Hourly": "Ωριαία",
+  "Daily": "Ημερήσια",
+  "Monthly salary": "Μηνιαίος μισθός",
+  "Hourly rate": "Ωρομίσθιο",
+  "Daily rate": "Ημερομίσθιο",
+  "Hire date": "Ημερομηνία πρόσληψης",
+  "Active": "Ενεργός",
+  "Inactive": "Ανενεργός",
+  "Add record": "Προσθήκη καταχώρισης",
+  "Save": "Αποθήκευση",
+  "Add Grouped Work Entries": "Ομαδική καταχώριση εργασιών",
+  "Add Service Price": "Προσθήκη τιμής υπηρεσίας",
+  "Add Department Cost": "Προσθήκη κόστους τμήματος",
+  "Add IKA": "Προσθήκη ΙΚΑ",
+  "Period": "Περίοδος",
+  "Price": "Τιμή",
+  "Quantity": "Ποσότητα",
+  "Petrol": "Βενζίνη",
+  "Diesel": "Πετρέλαιο",
+  "Unleaded": "Αμόλυβδη",
+  "Days": "Ημέρες",
+  "days": "ημέρες",
+  "days overdue": "ημέρες εκπρόθεσμα",
+  "Email threshold reached — awaiting scheduled check": "Έφτασε το όριο email — αναμονή προγραμματισμένου ελέγχου",
+  "Email threshold not reached": "Δεν έχει φτάσει το όριο email",
+  "Last email:": "Τελευταίο email:",
 "Compact table": "Συμπαγής πίνακας",
 "Vertical cards": "Κάθετες κάρτες",
 "Table display": "Προβολή πίνακα",
@@ -396,7 +610,7 @@ const greek = {
   "Password": "Κωδικός πρόσβασης",
   "Villa Management": "Διαχείριση κατοικιών"
 };
-function tr(value) { return uiLanguage === "el" && typeof value === "string" ? (greek[value] || value) : value; }
+function tr(value) { return uiLanguage === "el" && typeof value === "string" ? (greek[value] || greek[value.trim()] || value) : value; }
 function saveFeedbackStart() {
   return toast.loading(uiLanguage === "el" ? "Αποθήκευση σε εξέλιξη…" : "Saving your record…", {description: uiLanguage === "el" ? "Παρακαλώ περιμένετε." : "Please wait while your data is submitted."});
 }
@@ -951,7 +1165,7 @@ function buildEmployeePerformance(employees, workEntries, departments, ikaRecord
 function FinancialBreakdownChart({ displayType, revenue, expenses, grossProfit, profitLabel = "Gross profit" }) {
   const pieData = [
     { name: tr(profitLabel), value: Math.max(0, number(grossProfit)), color: "#187e91" },
-    { name: "Costs", value: Math.max(0, number(expenses)), color: "#c65e61" },
+    { name: tr("Costs"), value: Math.max(0, number(expenses)), color: "#c65e61" },
   ];
 
   if (displayType === "pie") {
@@ -987,8 +1201,8 @@ function FinancialBreakdownChart({ displayType, revenue, expenses, grossProfit, 
     <ResponsiveContainer width="100%" height="100%">
       <BarChart
         data={[
-          { metric: "Revenue", amount: revenue },
-          { metric: "Costs", amount: expenses },
+          { metric: tr("Revenue"), amount: revenue },
+          { metric: tr("Costs"), amount: expenses },
           { metric: tr(profitLabel), amount: grossProfit },
         ]}
         margin={{ top: 8, right: 4, left: -18, bottom: 4 }}
@@ -1087,7 +1301,7 @@ function PerformancePage({
             <p className="eyebrow">{tr(tableEyebrow)}</p>
             <h2>{tr(tableTitle)}</h2>
           </div>
-          <span className="record-count">{filteredTable.length} records</span>
+          <span className="record-count">{filteredTable.length} {tr("records")}</span>
         </div>
 
         <div className="search-box" style={{ maxWidth: "360px", marginBottom: "16px" }}>
@@ -1098,13 +1312,13 @@ function PerformancePage({
               setTableSearch(event.target.value);
               setTablePage(1);
             }}
-            placeholder={searchPlaceholder}
+            placeholder={tr(searchPlaceholder)}
             aria-label={`Search ${title.toLowerCase()} table`}
           />
         </div>
 
         {paginatedTable.length === 0 ? (
-          <div className="empty-state">No records match your search.</div>
+          <div className="empty-state">{tr("No records match your search.")}</div>
         ) : (
           <div className="table-scroll">
             <table>
@@ -1137,10 +1351,10 @@ function PerformancePage({
       <section className="panel" style={{ marginTop: "22px" }}>
         <div className="panel-heading">
           <div>
-            <p className="eyebrow">INDIVIDUAL PERFORMANCE CHARTS</p>
-            <h2>{title} performance by revenue</h2>
+            <p className="eyebrow">{tr("INDIVIDUAL PERFORMANCE CHARTS")}</p>
+            <h2>{tr(title)} {tr("performance by revenue")}</h2>
             <p className="muted" style={{ marginTop: "6px" }}>
-              Ordered from highest revenue to lowest revenue.
+              {tr("Ordered from highest revenue to lowest revenue.")}
             </p>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -1150,9 +1364,9 @@ function PerformancePage({
               onClick={() => setChartDisplay(chartDisplay === "bar" ? "pie" : "bar")}
               style={{ padding: "7px 10px", fontSize: "11px" }}
             >
-              {chartDisplay === "bar" ? "Switch to pie charts" : "Switch to bar charts"}
+              {chartDisplay === "bar" ? tr("Switch to pie charts") : tr("Switch to bar charts")}
             </button>
-            <span className="record-count">{filteredCharts.length} charts</span>
+            <span className="record-count">{filteredCharts.length} {tr("charts")}</span>
           </div>
         </div>
 
@@ -1164,13 +1378,13 @@ function PerformancePage({
               setChartSearch(event.target.value);
               setChartPage(1);
             }}
-            placeholder={chartSearchPlaceholder}
+            placeholder={tr(chartSearchPlaceholder)}
             aria-label={`Search ${title.toLowerCase()} charts`}
           />
         </div>
 
         {paginatedCharts.length === 0 ? (
-          <div className="empty-state">No charts match your search.</div>
+          <div className="empty-state">{tr("No charts match your search.")}</div>
         ) : (
           <div
             style={{
@@ -1194,7 +1408,7 @@ function PerformancePage({
                   {item.name}
                 </h3>
                 <p className="muted" style={{ margin: "0 0 8px", fontSize: "11px" }}>
-                  {revenueLabel}: {money(item.revenue)}
+                  {tr(revenueLabel)}: {money(item.revenue)}
                 </p>
                 <div style={{ width: "100%", height: chartDisplay === "pie" ? "270px" : "190px" }}>
                   <FinancialBreakdownChart
@@ -1206,8 +1420,8 @@ function PerformancePage({
                   />
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: "6px", flexWrap: "wrap", fontSize: "10px", color: "#718477", padding: "2px 4px 4px" }}>
-                  <span>{expenseLabel}: {money(item.expenses)}</span>
-                  <strong>{grossLabel}: {money(item.grossProfit)}</strong>
+                  <span>{tr(expenseLabel)}: {money(item.expenses)}</span>
+                  <strong>{tr(grossLabel)}: {money(item.grossProfit)}</strong>
                 </div>
               </div>
             ))}
@@ -1367,10 +1581,10 @@ function LoginScreen({ onLogin, loading, error }) {
     <main className="login-page">
       <form className="login-card" onSubmit={submit}>
         <div className="brand-mark">PK</div>
-        <p className="eyebrow">VILLA MANAGEMENT</p>
+        <p className="eyebrow">{tr("VILLA MANAGEMENT")}</p>
         <h1>PAROS KATOIKIA</h1>
         <p className="login-subtitle">
-          Sign in to manage your properties and operations.
+          {tr("Sign in to manage your properties and operations.")}
         </p>
 
         {error && <div className="error-message">{error}</div>}
@@ -1395,10 +1609,10 @@ function LoginScreen({ onLogin, loading, error }) {
         />
 
         <button className="primary-button login-button" disabled={loading}>
-          {loading ? "Signing in..." : "Sign in"}
+          {loading ? tr("Signing in...") : tr("Sign in")}
         </button>
 
-        <p className="login-footnote">Use your Django account credentials.</p>
+        <p className="login-footnote">{tr("Use your Django account credentials.")}</p>
       </form>
     </main>
   );
@@ -1419,12 +1633,12 @@ function DataTable({
     <section className="panel table-panel">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">DATABASE RECORDS</p>
+          <p className="eyebrow">{tr("DATABASE RECORDS")}</p>
           <h2>{tr(title)}</h2>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
           {headerActions}
-          <span className="record-count">{totalCount} records</span>
+          <span className="record-count">{totalCount} {tr("records")}</span>
         </div>
       </div>
 
@@ -1434,14 +1648,14 @@ function DataTable({
           <input
             value={searchValue}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder={searchPlaceholder}
-            aria-label={searchPlaceholder}
+            placeholder={tr(searchPlaceholder)}
+            aria-label={tr(searchPlaceholder)}
           />
         </div>
       )}
 
       {rows.length === 0 ? (
-        <div className="empty-state">{emptyMessage}</div>
+        <div className="empty-state">{tr(emptyMessage)}</div>
       ) : (
         <div className="table-scroll">
           <table>
@@ -1532,7 +1746,7 @@ function PaginationControls({ page, totalPages, onPageChange, totalItems }) {
       }}
     >
       <span className="muted" style={{ fontSize: "12px" }}>
-        Page {page} of {totalPages} · {totalItems} records
+        {tr("Page")} {page} {tr("of")} {totalPages} · {totalItems} {tr("records")}
       </span>
       <div style={{ display: "flex", gap: "8px" }}>
         <button
@@ -1611,14 +1825,14 @@ function DepartmentBoxplots({ records, title }) {
     <section className="panel" style={{ marginTop: 20 }}>
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">COST DISTRIBUTION</p>
+          <p className="eyebrow">{tr("COST DISTRIBUTION")}</p>
           <h2>{tr(title)}</h2>
-          <p className="muted">Each box shows the middle 50% of individual recorded amounts. Line = median; whiskers = minimum and maximum.</p>
+          <p className="muted">{tr("Each box shows the middle 50% of individual recorded amounts. Line = median; whiskers = minimum and maximum.")}</p>
         </div>
       </div>
-      {!groups.length ? <div className="empty-state">No departmental costs available.</div> : (
+      {!groups.length ? <div className="empty-state">{tr("No departmental costs available.")}</div> : (
         <div style={{ overflowX: "auto" }}>
-          <svg viewBox={`0 0 820 ${Math.max(110, groups.length * 55 + 40)}`} style={{ width: "100%", minWidth: 570, height: Math.max(110, groups.length * 55 + 40) }} role="img" aria-label={title}>
+          <svg viewBox={`0 0 820 ${Math.max(110, groups.length * 55 + 40)}`} style={{ width: "100%", minWidth: 570, height: Math.max(110, groups.length * 55 + 40) }} role="img" aria-label={tr(title)}>
             {groups.map((g, i) => {
               const y = 34 + i * 55;
               return (
@@ -1671,7 +1885,7 @@ function DepartmentCostBars({ records, title }) {
     return [...totals.entries()].map(([department, amount]) => ({ department, amount })).sort((a, b) => b.amount - a.amount);
   }, [records]);
   return <section className="panel" style={{ marginTop: 20 }}>
-    <div className="panel-heading"><div><p className="eyebrow">COST DISTRIBUTION</p><h2>{tr(title)}</h2><p className="muted">Total recorded amounts grouped by department.</p></div></div>
+    <div className="panel-heading"><div><p className="eyebrow">{tr("COST DISTRIBUTION")}</p><h2>{tr(title)}</h2><p className="muted">{tr("Total recorded amounts grouped by department.")}</p></div></div>
     {grouped.length ? <div style={{ width: "100%", height: Math.max(290, grouped.length * 52 + 55) }}>
       <ResponsiveContainer width="100%" height="100%"><BarChart data={grouped} layout="vertical" margin={{ top: 5, right: 35, left: 40, bottom: 5 }}>
         <CartesianGrid strokeDasharray="3 3" horizontal={false}/>
@@ -1680,7 +1894,7 @@ function DepartmentCostBars({ records, title }) {
         <Tooltip formatter={(v) => money(v)}/>
         <Bar dataKey="amount" name={tr("Amount")} fill="#c49a49" radius={[2, 8, 8, 2]} maxBarSize={26}/>
       </BarChart></ResponsiveContainer>
-    </div> : <div className="empty-state">No departmental amounts available.</div>}
+    </div> : <div className="empty-state">{tr("No departmental amounts available.")}</div>}
   </section>;
 }
 
@@ -1865,12 +2079,12 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
       </div>
       <section className="panel table-panel" style={{ marginTop: 20 }}>
         <div className="panel-heading">
-          <div><p className="eyebrow">ACCOUNT BALANCES</p><h2>{isSupplier ? "Totals by supplier" : tr("Customers")}</h2></div>
-          <span className="record-count">{filteredAccounts.length} records</span>
+          <div><p className="eyebrow">{tr("ACCOUNT BALANCES")}</p><h2>{isSupplier ? tr("Totals by supplier") : tr("Customers")}</h2></div>
+          <span className="record-count">{filteredAccounts.length} {tr("records")}</span>
         </div>
         {!isSupplier && (
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-            <label htmlFor="customer-statement-month"><strong>Statement billing month</strong></label>
+            <label htmlFor="customer-statement-month"><strong>{tr("Statement billing month")}</strong></label>
             <input
               id="customer-statement-month"
               type="month"
@@ -1879,7 +2093,7 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
               onChange={(event) => { setExportMonth(event.target.value); }}
               style={{ padding: "10px 14px", border: "1px solid #d9e2d9", borderRadius: 8 }}
             />
-            <span className="muted">Select the month before exporting a customer statement.</span>
+            <span className="muted">{tr("Select the month before exporting a customer statement.")}</span>
           </div>
         )}
         <div className="search-box" style={{ maxWidth: 360, marginBottom: 16 }}>
@@ -1887,7 +2101,7 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
           <input value={accountSearch} onChange={(e) => {setAccountSearch(e.target.value);setAccountPage(1);}} placeholder={`Search ${isSupplier ? "suppliers" : "customers"}...`} />
         </div>
         <div className="table-scroll"><table>
-          <thead><tr><th>{tr("Name")}</th>{isSupplier ? <><th>Charges</th><th>Paid</th><th>Unpaid / credit</th></> : <>{["Service charges","Service paid","Service balance","Invoice Outstanding","Total outstanding"].map(x=><th key={x}>{tr(x)}</th>)}</>}{isSupplier && <th>{tr("Department breakdown")}</th>}{!isSupplier && <th style={{textAlign:"right"}}>{tr("Customer statement")}</th>}</tr></thead>
+          <thead><tr><th>{tr("Name")}</th>{isSupplier ? <><th>{tr("Charges")}</th><th>{tr("Paid")}</th><th>{tr("Unpaid / credit")}</th></> : <>{["Service charges","Service paid","Service balance","Invoice Outstanding","Total outstanding"].map(x=><th key={x}>{tr(x)}</th>)}</>}{isSupplier && <th>{tr("Department breakdown")}</th>}{!isSupplier && <th style={{textAlign:"right"}}>{tr("Customer statement")}</th>}</tr></thead>
           <tbody>{visibleAccounts.map((r) => <tr key={r.id}>
             <td>{r.name}</td>
             {isSupplier ? <><td>{money(r.charged)}</td><td>{money(r.paid)}</td><td>{money(r.balance)}</td></> : <>{[r.serviceCharges,r.servicePaid,r.serviceBalance,r.invoiceBalance,r.outstanding].map((v,i)=><td key={i}>{money(v)}</td>)}</>}
@@ -1901,9 +2115,9 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
           </tr>)}</tbody>
         </table></div>
         {exportError && <p role="alert" style={{color:"#b42318",marginTop:12}}>{exportError}</p>}
-        {!visibleAccounts.length && <div className="empty-state">No matching accounts.</div>}
+        {!visibleAccounts.length && <div className="empty-state">{tr("No matching accounts.")}</div>}
         <PaginationControls page={safeAccountPage} totalPages={accountPages} totalItems={filteredAccounts.length} onPageChange={setAccountPage}/>
-        <p className="muted" style={{ marginTop: 12 }}>{isSupplier ? "Supplier payments remain account-level." : "Service payments and invoice reimbursements are separate. Unmatched references do not settle either balance."} {!isSupplier && "Customer programs without start dates are excluded from historical totals. "}Negative balances are credits.</p>
+        <p className="muted" style={{ marginTop: 12 }}>{isSupplier ? tr("Supplier payments remain account-level.") : tr("Service payments and invoice reimbursements are separate. Unmatched references do not settle either balance.")} {!isSupplier && "Customer programs without start dates are excluded from historical totals. "}{tr("Negative balances are credits.")}</p>
       </section>
       <section className="panel" style={{ marginTop: 20 }}>
         <div className="panel-heading">
@@ -1913,19 +2127,19 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
         <div style={{ width: "100%", height: isSupplier ? 280 : "auto" }}>
           {isSupplier ? <PaymentComparisonChart displayType={paymentDisplay} paid={paid} unpaid={Math.max(0, balance)} /> : <SplitAccountCharts displayType={paymentDisplay} row={sumSplit(rows)}/>}
         </div>
-        {balance < 0 && <p className="muted">Net account credit: {money(-balance)}. Credits are not included in the unpaid chart.</p>}
+        {balance < 0 && <p className="muted">{tr("Net account credit:")} {money(-balance)}{tr(". Credits are not included in the unpaid chart.")}</p>}
       </section>
-      {isSupplier && <DepartmentCostBars records={costs} title="Supplier invoice costs by department"/>}
+      {isSupplier && <DepartmentCostBars records={costs} title={tr("Supplier invoice costs by department")}/>}
       <section className="panel" style={{ marginTop: 22 }}>
         <div className="panel-heading">
           <div>
             <p className="eyebrow">{tr("INDIVIDUAL ACCOUNT CHARTS")}</p>
-            <h2>{isSupplier ? tr("Supplier") : tr("Customer")} payment performance</h2>
-            <p className="muted">Individual account charges, payments and outstanding balances.</p>
+            <h2>{isSupplier ? tr("Supplier") : tr("Customer")} {tr("payment performance")}</h2>
+            <p className="muted">{tr("Individual account charges, payments and outstanding balances.")}</p>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <button className="refresh-button" type="button" onClick={() => setAccountDisplay((v) => v === "bar" ? "pie" : "bar")}>{tr(`Switch to ${accountDisplay === "bar" ? "pie" : "bar"} charts`)}</button>
-            <span className="record-count">{filteredCharts.length} charts</span>
+            <span className="record-count">{filteredCharts.length} {tr("charts")}</span>
           </div>
         </div>
         <div className="search-box" style={{ maxWidth: 360, marginBottom: 18 }}>
@@ -1948,7 +2162,7 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
         {!visibleCharts.length && <div className="empty-state">{tr("No matching charts.")}</div>}
         <PaginationControls page={safeChartPage} totalPages={chartPages} totalItems={filteredCharts.length} onPageChange={setChartPage}/>
       </section>
-      {!isSupplier && <DepartmentCostBars records={costs} title="Customer charges by department"/>}
+      {!isSupplier && <DepartmentCostBars records={costs} title={tr("Customer charges by department")}/>}
     </>
   );
 }
@@ -2025,7 +2239,7 @@ function CustomerInvoiceRegister({data}) {
   const current = Math.min(page,pages);
   return <section className="panel table-panel" style={{marginTop:20}}>
     <div className="panel-heading"><div><h2>{tr("Customer invoice payment register")}</h2><p className="muted">{tr("Only payments linked to an invoice are allocated. General payments remain at account level.")}</p></div></div>
-    <div className="stats-grid"><StatCard label={tr("Invoiced")} value={money(filtered.reduce((s,r)=>s+number(r.amount),0))} icon={FileText}/><StatCard label={tr("Allocated payments")} value={money(filtered.reduce((s,r)=>s+r.paid,0))} icon={Wallet}/><StatCard label="Outstanding" value={money(filtered.reduce((s,r)=>s+r.balance,0))} icon={CreditCard}/></div>
+    <div className="stats-grid"><StatCard label={tr("Invoiced")} value={money(filtered.reduce((s,r)=>s+number(r.amount),0))} icon={FileText}/><StatCard label={tr("Allocated payments")} value={money(filtered.reduce((s,r)=>s+r.paid,0))} icon={Wallet}/><StatCard label={tr("Outstanding")} value={money(filtered.reduce((s,r)=>s+r.balance,0))} icon={CreditCard}/></div>
     <div className="mb-4 flex flex-wrap items-center gap-3"><div className="search-box"><Search size={17}/><input value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}} placeholder={tr("Search invoice number, customer, villa or supplier")}/></div>
     <select aria-label={tr("Status")} className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={status} onChange={e=>{setStatus(e.target.value);setPage(1);}}>{["All","Paid","Unpaid"].map(x=><option key={x} value={x}>{tr(x)}</option>)}</select></div>
     <div className="table-scroll"><table><thead><tr>{["ID","Invoice","Date","Customer","Villa","Supplier","Description","Amount","Paid","Status","Payments / receipts"].map(x=><th key={x}>{tr(x)}</th>)}</tr></thead><tbody>{filtered.slice((current-1)*10,current*10).map(r=><tr key={r.id}><td>{r.id}</td><td><InvoiceLink record={r}/></td><td>{dateLabel(r.invoice_date)}</td><td>{r.customerName}</td><td>{r.villaName}</td><td>{r.supplierName}</td><td>{r.description}</td><td>{money(r.amount)}</td><td>{money(r.paid)}</td><td>{tr(r.status)}</td><td>{r.payments.length?r.payments.map(p=><div key={p.id}>{dateLabel(p.payment_date)} · {money(p.amount)} · <PaymentReceipt record={p}/></div>):"—"}</td></tr>)}</tbody></table></div>
@@ -2052,7 +2266,7 @@ function CompanyInvoiceRegister({data, paymentsReady}) {
   const current = Math.min(page,pages);
   return <section className="panel table-panel" style={{marginTop:20}}>
     <div className="panel-heading"><div><h2>{tr("Company invoice payment register")}</h2><p className="muted">{tr("Only payments linked to an invoice are allocated. General payments remain at account level.")}</p></div></div>
-    <div className="stats-grid"><StatCard label={tr("Invoiced")} value={money(filtered.reduce((s,r)=>s+number(r.amount),0))} icon={FileText}/><StatCard label={tr("Allocated payments")} value={paymentsReady?money(filtered.reduce((s,r)=>s+r.paid,0)):"—"} icon={Wallet}/><StatCard label="Outstanding" value={paymentsReady?money(filtered.reduce((s,r)=>s+r.balance,0)):"—"} icon={CreditCard}/></div>
+    <div className="stats-grid"><StatCard label={tr("Invoiced")} value={money(filtered.reduce((s,r)=>s+number(r.amount),0))} icon={FileText}/><StatCard label={tr("Allocated payments")} value={paymentsReady?money(filtered.reduce((s,r)=>s+r.paid,0)):"—"} icon={Wallet}/><StatCard label={tr("Outstanding")} value={paymentsReady?money(filtered.reduce((s,r)=>s+r.balance,0)):"—"} icon={CreditCard}/></div>
     <div className="mb-4 flex flex-wrap items-center gap-3"><div className="search-box"><Search size={17}/><input value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}} placeholder={tr("Search invoice number or supplier")}/></div>
     <select aria-label={tr("Supplier")} className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 sm:w-auto sm:min-w-60" value={supplier} onChange={e=>{setSupplier(e.target.value);setPage(1);}}><option value="">{tr("All suppliers")}</option>{[...data.suppliers].sort((a,b)=>a.name.localeCompare(b.name)).map(x=><option key={x.id} value={String(x.id)}>{x.name}</option>)}</select>
     <select aria-label={tr("Status")} className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 sm:w-auto sm:min-w-44" value={status} onChange={e=>{setStatus(e.target.value);setPage(1);}}>{["All","Paid","Unpaid","Partially paid"].map(x=><option key={x} value={x}>{tr(x)}</option>)}</select></div>
@@ -2242,7 +2456,7 @@ function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest })
       <div style={{ height: isSupplier ? 280 : "auto", width: "100%" }}>{isSupplier ? <PaymentComparisonChart displayType={totalDisplay} paid={totalPaid} unpaid={totalUnpaid}/> : <SplitAccountCharts row={sumSplit(totals)} displayType={totalDisplay}/>} </div>
     </section>
     <section className="panel table-panel" style={{ marginTop: 20 }}>
-      <div className="panel-heading"><div><p className="eyebrow">{tr("PAYMENT RECORDS")}</p><h2>{tr(`${title} table`)}</h2></div><span className="record-count">{visiblePayments.length} records</span></div>
+      <div className="panel-heading"><div><p className="eyebrow">{tr("PAYMENT RECORDS")}</p><h2>{tr(`${title} table`)}</h2></div><span className="record-count">{visiblePayments.length} {tr("records")}</span></div>
       <div className="search-box" style={{ maxWidth: 360, marginBottom: 16 }}><Search size={17}/>
         <input value={search} onChange={e => {setSearch(e.target.value);setPage(1);}} placeholder={tr("Search payments, names, references...")}/>
       </div>
@@ -2271,7 +2485,7 @@ function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest })
       </div>
       {!chartRows.length && <div className="empty-state">{tr("No matching charts.")}</div>}
       <PaginationControls page={safeChartPage} totalPages={chartPages} totalItems={filteredCharts.length} onPageChange={setChartPage}/>
-      <p className="muted" style={{ marginTop: 12 }}>Account charts include all payments; the customer invoice register separately shows explicitly referenced payments. Customer invoices attached to villas are treated as reimbursable; programs without start dates are excluded from historical totals.</p>
+      <p className="muted" style={{ marginTop: 12 }}>{tr("Account charts include all payments; the customer invoice register separately shows explicitly referenced payments. Customer invoices attached to villas are treated as reimbursable; programs without start dates are excluded from historical totals.")}</p>
     </section>
   </>;
 }
@@ -2370,14 +2584,14 @@ function InvoiceAnalytics({ data, onRefresh, paymentsReady, ownership }) {
     </div>
     <section className="panel" style={{ marginTop: 20 }}>
       <div className="panel-heading"><div><p className="eyebrow">{tr("PAYMENT STATUS")}</p><h2>{tr("Supplier payments vs outstanding")}</h2></div>
-        <button className="refresh-button" type="button" onClick={() => setSummaryDisplay(v => v === "bar" ? "pie" : "bar")}>Switch to {summaryDisplay === "bar" ? "pie" : "bar"} chart</button>
+        <button className="refresh-button" type="button" onClick={() => setSummaryDisplay(v => v === "bar" ? "pie" : "bar")}>{tr("Switch to")} {summaryDisplay === "bar" ? "pie" : "bar"} {tr("chart")}</button>
       </div>
       <div style={{ width: "100%", height: 280 }}><PaymentComparisonChart displayType={summaryDisplay} paid={paid} unpaid={outstanding}/></div>
-      <p className="muted">Linked payments settle invoices; general payments remain at supplier account level. {credit > 0 ? `Supplier credits: ${money(credit)}. ` : ""}The chart shows account-level payments and outstanding amounts, not invoice settlement status.</p>
+      <p className="muted">{tr("Linked payments settle invoices; general payments remain at supplier account level.")} {credit > 0 ? `Supplier credits: ${money(credit)}. ` : ""}{tr("The chart shows account-level payments and outstanding amounts, not invoice settlement status.")}</p>
     </section>
-    <DepartmentCostBars records={costRecords} title="Invoice costs by department"/>
+    <DepartmentCostBars records={costRecords} title={tr("Invoice costs by department")}/>
     <section className="panel table-panel" style={{ marginTop: 20 }}>
-      <div className="panel-heading"><div><p className="eyebrow">INVOICE RECORDS</p><h2>{tr(ownership === "company" ? "Company Invoices" : ownership === "customer" ? "Customer Invoices" : "All Invoices")}</h2><p className="muted">Payment status is based on linked invoice payments.</p></div><span className="record-count">{filtered.length} records</span></div>
+      <div className="panel-heading"><div><p className="eyebrow">{tr("INVOICE RECORDS")}</p><h2>{tr(ownership === "company" ? "Company Invoices" : ownership === "customer" ? "Customer Invoices" : "All Invoices")}</h2><p className="muted">{tr("Payment status is based on linked invoice payments.")}</p></div><span className="record-count">{filtered.length} {tr("records")}</span></div>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
         <div className="search-box" style={{ maxWidth: 360 }}><Search size={17}/>
           <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder={tr("Search invoices, customers, suppliers, villas...")}/>
@@ -2390,29 +2604,29 @@ function InvoiceAnalytics({ data, onRefresh, paymentsReady, ownership }) {
       <div className="table-scroll"><table><thead><tr><th>{tr("Invoice")}</th><th>{tr("Ownership")}</th><th>{tr("Date")}</th><th>{tr("Supplier")}</th><th>{tr("Department")}</th><th>{tr("Villa")}</th><th>{tr("Amount")}</th><th>{tr("Payment status")}</th><th>{tr("Receipt")}</th></tr></thead>
         <tbody>{visible.map((r, i) => <tr key={r.id ?? i}><td><InvoiceLink record={r}/></td><td>{tr(r.ownership === "company" ? "Company" : "Customer")}</td><td>{dateLabel(r.invoice_date)}</td><td>{r.supplierName}</td><td>{r.departmentName}</td><td>{r.villaName}</td><td>{money(r.amount)}</td><td>{tr(paymentDetails.get(String(r.id))?.status || "Unavailable")}</td><td>{(paymentDetails.get(String(r.id))?.payments || []).filter(p=>p.receipt).length ? paymentDetails.get(String(r.id)).payments.filter(p=>p.receipt).map(p=><div key={p.id}><PaymentReceipt record={p}/></div>) : "—"}</td></tr>)}</tbody>
       </table></div>
-      {!visible.length && <div className="empty-state">No matching invoices.</div>}
+      {!visible.length && <div className="empty-state">{tr("No matching invoices.")}</div>}
       <PaginationControls page={safePage} totalPages={pages} totalItems={filtered.length} onPageChange={setPage}/>
     </section>
     <section className="panel" style={{ marginTop: 22 }}>
-      <div className="panel-heading"><div><p className="eyebrow">INDIVIDUAL SUPPLIER CHARTS</p><h2>Invoice and payment performance by supplier</h2>
-        <p className="muted">Each chart shows supplier-account payments and outstanding balances.</p></div>
+      <div className="panel-heading"><div><p className="eyebrow">{tr("INDIVIDUAL SUPPLIER CHARTS")}</p><h2>{tr("Invoice and payment performance by supplier")}</h2>
+        <p className="muted">{tr("Each chart shows supplier-account payments and outstanding balances.")}</p></div>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <button className="refresh-button" type="button" onClick={() => setIndividualDisplay(v => v === "bar" ? "pie" : "bar")}>Switch to {individualDisplay === "bar" ? "pie" : "bar"} charts</button>
-          <span className="record-count">{filteredCharts.length} charts</span>
+          <button className="refresh-button" type="button" onClick={() => setIndividualDisplay(v => v === "bar" ? "pie" : "bar")}>{tr("Switch to")} {individualDisplay === "bar" ? "pie" : "bar"} {tr("charts")}</button>
+          <span className="record-count">{filteredCharts.length} {tr("charts")}</span>
         </div>
       </div>
       <div className="search-box" style={{ maxWidth: 360, marginBottom: 18 }}><Search size={17}/>
-        <input value={chartSearch} onChange={e => { setChartSearch(e.target.value); setChartPage(1); }} placeholder="Search supplier charts..."/>
+        <input value={chartSearch} onChange={e => { setChartSearch(e.target.value); setChartPage(1); }} placeholder={tr("Search supplier charts...")}/>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 18 }}>
         {visibleCharts.map((r) => <div key={r.id} style={{ minWidth: 0, border: "1px solid #eee9df", borderRadius: 12, padding: "14px 10px 8px", background: "rgba(255,255,255,0.55)" }}>
           <h3 style={{ margin: "0 0 4px", fontSize: 14, color: "#3f493f" }}>{r.name}</h3>
-          <p className="muted" style={{ fontSize: 11 }}>Invoiced: {money(r.invoiced)} · {r.invoiceCount} invoices</p>
+          <p className="muted" style={{ fontSize: 11 }}>{tr("Invoiced:")} {money(r.invoiced)} · {r.invoiceCount} invoices</p>
           <div style={{ height: 210 }}><PaymentComparisonChart displayType={individualDisplay} paid={r.paid} unpaid={Math.max(0, r.balance)}/></div>
-          <p className="muted" style={{ fontSize: 11 }}>Paid: {money(r.paid)} · {r.balance < 0 ? `Credit: ${money(-r.balance)}` : `Outstanding: ${money(r.balance)}`}</p>
+          <p className="muted" style={{ fontSize: 11 }}>{tr("Paid:")} {money(r.paid)} · {r.balance < 0 ? `Credit: ${money(-r.balance)}` : `Outstanding: ${money(r.balance)}`}</p>
         </div>)}
       </div>
-      {!visibleCharts.length && <div className="empty-state">No matching supplier charts.</div>}
+      {!visibleCharts.length && <div className="empty-state">{tr("No matching supplier charts.")}</div>}
       <PaginationControls page={safeChartPage} totalPages={chartPages} totalItems={filteredCharts.length} onPageChange={setChartPage}/>
     </section>
   </>;
@@ -2834,7 +3048,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
       <div className="panel-heading"><div>
         <p className="eyebrow">{isMissing ? tr("ACTION REQUIRED") : tr("UP TO DATE")}</p>
         <h2>{isMissing ? tr("Houses to be checked") : tr("Already checked houses")}</h2>
-      </div><span className="record-count">{rows.length} villas</span></div>
+      </div><span className="record-count">{rows.length} {tr("villas")}</span></div>
       <div className="search-box" style={{ maxWidth: 360, marginBottom: 16 }}>
         <Search size={17}/><input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }}
           placeholder={tr("Search villa, customer or area...")} aria-label={`Search ${isMissing ? "unchecked" : "checked"} houses`}/>
@@ -2878,7 +3092,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
         <strong style={{ display: "block", fontSize: 15, marginBottom: 4 }}>{tr("Record saved successfully")}</strong>
         <span style={{ fontSize: 12, lineHeight: 1.5 }}>{notice}</span>
       </div>
-      <button type="button" aria-label="Dismiss success message" onClick={() => setNotice("")}
+      <button type="button" aria-label={tr("Dismiss success message")} onClick={() => setNotice("")}
         style={{ border: 0, background: "transparent", color: "#527b5b", cursor: "pointer", padding: 2 }}>
         <X size={18}/>
       </button>
@@ -2887,7 +3101,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
     {statusTable(missingFiltered, needsSearch, setNeedsSearch, missingSafePage, setNeedsPage, true)}
     {statusTable(checkedFiltered, checkedSearch, setCheckedSearch, checkedSafePage, setCheckedPage, false)}
     <section id="weekly-record-form" style={{maxWidth:1080,margin:"24px auto 0",border:"1px solid #dbe5e7",borderRadius:16,overflow:"hidden",background:"#f8fafb",boxShadow:"0 12px 36px #123b4612"}}>
-      <EntryHeader title={isWater?"Add Measurement":"Add House Check"} Icon={isWater?Droplets:ClipboardCheck}/>
+      <EntryHeader title={isWater?tr("Add Measurement"):tr("Add House Check")} Icon={isWater?Droplets:ClipboardCheck}/>
       <form onSubmit={submit} style={{ padding:"clamp(16px,3vw,30px)" }}>
         <div style={{ border: "1px solid #dfe7ea", borderRadius: 12, padding: "24px", background: "#fff" }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,260px),1fr))", gap: 20 }}>
@@ -2931,7 +3145,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
               </>}
           </>}
           <label style={{...operationLabelStyle,gridColumn:"1 / -1"}}>{isWater ? tr("Water measurement notes") : tr("Inspection notes")} <span style={{ color: "#8b938c", fontWeight: 400 }}>{tr("(optional)")}</span>
-            <textarea value={isWater ? form.water_notes : form.notes} onChange={(e) => setForm((p) => ({ ...p, [isWater ? "water_notes" : "notes"]: e.target.value }))} rows={4} placeholder={isWater ? "Water supply observations, leaks, pressure concerns, or follow-up actions..." : "Describe the condition of the villa, maintenance issues, or recommended follow-up actions..."} style={{ ...operationInputStyle, resize: "vertical", minHeight: 90 }}/>
+            <textarea value={isWater ? form.water_notes : form.notes} onChange={(e) => setForm((p) => ({ ...p, [isWater ? "water_notes" : "notes"]: e.target.value }))} rows={4} placeholder={isWater ? tr("Water supply observations, leaks, pressure concerns, or follow-up actions...") : tr("Describe the condition of the villa, maintenance issues, or recommended follow-up actions...")} style={{ ...operationInputStyle, resize: "vertical", minHeight: 90 }}/>
           </label>
           <div style={{gridColumn:"1 / -1",display:"grid",gap:10}}>
             <strong>{uiLanguage === "el" ? "Φωτογραφίες και βίντεο (προαιρετικά)" : "Photos and videos (optional)"} · {attachments.length}/20</strong>
@@ -2963,14 +3177,14 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
         <div>
           <p className="eyebrow">{tr("MEASUREMENT HISTORY")}</p>
           <h2>{tr("Last Water Measurements")}</h2>
-          <p className="muted" style={{ marginTop: 6, fontSize: 13 }}>Municipal meter and tank checks · newest first · 15 per page</p>
+          <p className="muted" style={{ marginTop: 6, fontSize: 13 }}>{tr("Municipal meter and tank checks · newest first · 15 per page")}</p>
         </div>
-        <span className="record-count">{historyMatches.length} measurements</span>
+        <span className="record-count">{historyMatches.length} {tr("measurements")}</span>
       </div>
       <div className="search-box" style={{ maxWidth: 420, marginBottom: 16 }}>
         <Search size={17}/>
         <input value={historySearch} onChange={(e) => { setHistorySearch(e.target.value); setHistoryPage(1); }}
-          placeholder="Search villa, source, inspector, reading or notes..." aria-label="Search water measurement history"/>
+          placeholder={tr("Search villa, source, inspector, reading or notes...")} aria-label={tr("Search water measurement history")}/>
       </div>
       {historyError && <div className="warning-banner" role="alert"><CircleAlert size={18}/>{historyError}</div>}
       {!historyError && (visibleHistory.length ? <div className="table-scroll"><table>
@@ -2989,7 +3203,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
             <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td><td><VisitMediaHistory record={item}/></td>
           </tr>;
         })}</tbody>
-      </table></div> : <div className="empty-state">{loading ? "Loading measurement history..." : historySearch ? "No measurements match your search." : "No water measurements have been recorded yet."}</div>)}
+      </table></div> : <div className="empty-state">{loading ? tr("Loading measurement history...") : historySearch ? "No measurements match your search." : "No water measurements have been recorded yet."}</div>)}
       <PaginationControls page={historySafePage} totalPages={historyPages} totalItems={historyMatches.length} onPageChange={setHistoryPage}/>
     </section>}
     {!isWater && <section className="panel table-panel" style={{ marginTop: 24 }}>
@@ -2997,17 +3211,17 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
         <div>
           <p className="eyebrow">{tr("INSPECTION HISTORY")}</p>
           <h2>{tr("Last House Checks")}</h2>
-          <p className="muted" style={{ marginTop: 6, fontSize: 13 }}>All recorded inspections, newest first · 15 per page</p>
+          <p className="muted" style={{ marginTop: 6, fontSize: 13 }}>{tr("All recorded inspections, newest first · 15 per page")}</p>
         </div>
-        <span className="record-count">{historyMatches.length} checks</span>
+        <span className="record-count">{historyMatches.length} {tr("checks")}</span>
       </div>
       <div className="search-box" style={{ maxWidth: 420, marginBottom: 16 }}>
         <Search size={17} />
         <input
           value={historySearch}
           onChange={(e) => { setHistorySearch(e.target.value); setHistoryPage(1); }}
-          placeholder="Search villa, inspector, condition or notes..."
-          aria-label="Search house check history"
+          placeholder={tr("Search villa, inspector, condition or notes...")}
+          aria-label={tr("Search house check history")}
         />
       </div>
       {historyError && <div className="warning-banner" role="alert"><CircleAlert size={18}/>{historyError}</div>}
@@ -3035,7 +3249,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
             })}</tbody>
           </table>
         </div>
-      ) : <div className="empty-state">{loading ? "Loading inspection history..." : historySearch ? "No inspections match your search." : "No house inspections have been recorded yet."}</div>)}
+      ) : <div className="empty-state">{loading ? tr("Loading inspection history...") : historySearch ? "No inspections match your search." : "No house inspections have been recorded yet."}</div>)}
       <PaginationControls page={historySafePage} totalPages={historyPages} totalItems={historyMatches.length} onPageChange={setHistoryPage}/>
     </section>}
   </>;
@@ -3090,7 +3304,7 @@ function ImportantJobsPage({ token, customers }) {
   }, [token, revision]);
   const pending = jobs.filter(j => !j.completed);
   const completed = jobs.filter(j => j.completed);
-  const chart = JOB_LEVELS.map(l => ({ ...l, value: pending.filter(j => j.importance === l.key).length }));
+  const chart = JOB_LEVELS.map(l => ({ ...l, label: tr(l.label), value: pending.filter(j => j.importance === l.key).length }));
   const visible = (tab === 'pending' ? pending : completed).filter(j => `${j.customer_name} ${j.description}`.toLowerCase().includes(search.toLowerCase())).sort((a,b) => tab === 'pending' ? levelFor(b).score - levelFor(a).score || a.deadline.localeCompare(b.deadline) || a.id-b.id : String(b.completed_at || '').localeCompare(String(a.completed_at || '')));
   async function mutate(path, body, method='POST') {
     if (busy) return;
@@ -3109,12 +3323,12 @@ function ImportantJobsPage({ token, customers }) {
   return <>
     <div className="welcome-row"><div><p className="eyebrow">{tr("OPERATIONS / DEADLINES")}</p><h1>{tr("Important Jobs")}</h1><p className="muted">{tr("Plan ahead, track urgency and complete your duties.")}</p></div><div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="refresh-button" disabled={loading || busy} onClick={()=>setRevision(v=>v+1)}><RefreshCw size={16}/> {tr("Refresh")}</button><button className="primary-button" disabled={busy} onClick={()=>setEditing({...blank})}>{"+ " + tr("Add Job")}</button></div></div>
     {error && <div className="error-banner" role="alert">{error}</div>}
-    <div className="stats-grid"><StatCard label={tr("Pending jobs")} value={pending.length} detail={tr("All open duties")} icon={ClipboardList}/><StatCard label={tr("Critical / overdue")} value={pending.filter(j=>['critical','overdue'].includes(j.importance)).length} detail={tr("Immediate attention")} icon={CircleAlert}/><StatCard label="Email threshold reached" value={pending.filter(j=>j.email_required).length} detail="Within 1.5 × procedure days" icon={Bell}/><StatCard label={tr("Completed")} value={completed.length} detail={tr("Job history")} icon={ClipboardCheck}/></div>
-    <section className="panel" style={{marginTop:20}}><div className="panel-heading"><div><p className="eyebrow">PRIORITY DISTRIBUTION</p><h2>Pending workload</h2></div></div>{pending.length ? <div style={{height:240}}><ResponsiveContainer width="100%" height="100%"><BarChart data={chart}><CartesianGrid vertical={false} strokeDasharray="3 3"/><XAxis dataKey="label" tick={{fontSize:11}}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="value" name="Jobs" radius={[8, 8, 2, 2]} maxBarSize={55}>{chart.map(l=><Cell key={l.key} fill={l.color}/>)}</Bar></BarChart></ResponsiveContainer></div> : <p className="muted">No pending jobs to chart.</p>}</section>
-    {editing && <form className="panel" style={{marginTop:20,borderRadius:16,overflow:"hidden",padding:24,background:"#f8fafb"}} onSubmit={e=>{e.preventDefault();mutate(editing.id?`${endpoint}${editing.id}/`:endpoint,{customer:editing.customer,description:editing.description,deadline:editing.deadline,procedure_days:Number(editing.procedure_days)},editing.id?'PATCH':'POST');}}><EntryHeader title={editing.id?"Edit job":"New job"} Icon={Bell}/><div style={{height:20}}/><div style={{display:'grid',gap:12,gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))'}}><label>{tr("Customer")}<select required className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" value={editing.customer} onChange={e=>setEditing({...editing,customer:e.target.value})}><option value="">{tr("Select customer")}</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name || c.full_name || `Customer #${c.id}`}</option>)}</select></label><label>{tr("Deadline")}<input required lang="en-GB" type="date" style={field} value={editing.deadline} onChange={e=>setEditing({...editing,deadline:e.target.value})}/></label><label>{tr("Procedure days")}<input required type="number" min="1" step="1" style={field} value={editing.procedure_days} onChange={e=>setEditing({...editing,procedure_days:e.target.value})}/></label></div><label style={{display:'block',marginTop:12}}>{tr("Description")}<textarea required rows={3} style={field} value={editing.description} onChange={e=>setEditing({...editing,description:e.target.value})}/></label><div style={{display:'flex',gap:8,marginTop:12}}><button className="primary-button" disabled={busy}>{tr("Save job")}</button><button type="button" className="refresh-button" disabled={busy} onClick={()=>setEditing(null)}>{tr("Cancel")}</button></div></form>}
-    <section className="panel" style={{marginTop:20}}><div className="panel-heading" style={{flexWrap:'wrap'}}><div><p className="eyebrow">{tr("JOB REGISTER")}</p><h2>{tab==='pending'?tr("Pending duties"):tr("Completed duties")}</h2></div><div style={{display:'flex',gap:8}}>{['pending','completed'].map(t=><button key={t} className={tab===t?'primary-button':'refresh-button'} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t==='pending'?`Pending (${pending.length})`:`Completed (${completed.length})`}</button>)}</div></div><div className="search-box" style={{maxWidth:360,marginBottom:16}}><Search size={17}/><input aria-label="Search jobs" placeholder={tr("Search customer or job...")} value={search} onChange={e=>setSearch(e.target.value)}/></div>
-    {loading && <p className="muted">Loading reminders…</p>}{!loading && !error && !visible.length && <div className="empty-state">{tr("No matching jobs.")}</div>}
-    <div style={{display:'grid',gap:14}}>{visible.map(j=>{const l=j.completed?{label:'Completed',color:'#64748b'}:levelFor(j); const remaining=Number(j.days_remaining); const duration=Number(j.procedure_days); const pct=Math.max(0,Math.min(100,remaining/(duration*1.5)*100)); return <article key={j.id} style={{border:'1px solid #e4e7df',borderLeft:`5px solid ${l.color}`,borderRadius:12,padding:18,background:'rgba(255,255,255,.65)'}}><div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><strong style={{fontSize:17,color:'#3f493f'}}>{j.customer_name}</strong><strong style={{color:l.color,fontSize:13}}>{tr(l.label.toUpperCase())}</strong></div><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:'10px 0 16px'}}>{j.description}</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:12}}>{[['Deadline',dateLabel(j.deadline)],['Procedure',`${duration} days`],['Recommended start',dateLabel(j.recommended_start_date)],['Latest start',dateLabel(j.latest_start_date)],...(j.completed?[['Completed',dateLabel(j.completed_at)]]:[['Time remaining',remaining<0?`${-remaining} days overdue`:`${remaining} days`],['Spare days',j.spare_days]])].map(([label,value])=><div key={label}><div className="muted" style={{fontSize:12}}>{tr(label)}</div><strong>{value}</strong></div>)}</div>{!j.completed && <div style={{marginTop:16}}><div className="muted" style={{fontSize:12,marginBottom:6}}>Time remaining relative to notification window ({duration*1.5} days)</div><div role="progressbar" aria-label="Remaining notification window" aria-valuenow={Math.round(pct)} style={{height:8,background:'#e6e9e2',borderRadius:8,overflow:'hidden'}}><div style={{width:`${pct}%`,height:'100%',background:l.color}}/></div><p className="muted" style={{fontSize:12}}>{j.last_notification_at?`Last email: ${dateLabel(j.last_notification_at)} (${j.last_notification_level})`:j.email_required?'Email threshold reached — awaiting scheduled check':'Email threshold not reached'}</p></div>}<div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}><button className="refresh-button" disabled={busy} onClick={()=>setEditing({...j})}>{tr("Edit")}</button><button className="primary-button" disabled={busy} onClick={()=>mutate(`${endpoint}${j.id}/${j.completed?'reopen':'complete'}/`)}><ClipboardCheck size={16}/>{j.completed?tr("Reopen job"):tr("Mark completed")}</button></div></article>})}</div></section>
+    <div className="stats-grid"><StatCard label={tr("Pending jobs")} value={pending.length} detail={tr("All open duties")} icon={ClipboardList}/><StatCard label={tr("Critical / overdue")} value={pending.filter(j=>['critical','overdue'].includes(j.importance)).length} detail={tr("Immediate attention")} icon={CircleAlert}/><StatCard label={tr("Email threshold reached")} value={pending.filter(j=>j.email_required).length} detail={tr("Within 1.5 × procedure days")} icon={Bell}/><StatCard label={tr("Completed")} value={completed.length} detail={tr("Job history")} icon={ClipboardCheck}/></div>
+    <section className="panel" style={{marginTop:20}}><div className="panel-heading"><div><p className="eyebrow">{tr("PRIORITY DISTRIBUTION")}</p><h2>{tr("Pending workload")}</h2></div></div>{pending.length ? <div style={{height:240}}><ResponsiveContainer width="100%" height="100%"><BarChart data={chart}><CartesianGrid vertical={false} strokeDasharray="3 3"/><XAxis dataKey="label" tick={{fontSize:11}}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="value" name={tr("Jobs")} radius={[8, 8, 2, 2]} maxBarSize={55}>{chart.map(l=><Cell key={l.key} fill={l.color}/>)}</Bar></BarChart></ResponsiveContainer></div> : <p className="muted">{tr("No pending jobs to chart.")}</p>}</section>
+    {editing && <form className="panel" style={{marginTop:20,borderRadius:16,overflow:"hidden",padding:24,background:"#f8fafb"}} onSubmit={e=>{e.preventDefault();mutate(editing.id?`${endpoint}${editing.id}/`:endpoint,{customer:editing.customer,description:editing.description,deadline:editing.deadline,procedure_days:Number(editing.procedure_days)},editing.id?'PATCH':'POST');}}><EntryHeader title={editing.id?tr("Edit job"):tr("New job")} Icon={Bell}/><div style={{height:20}}/><div style={{display:'grid',gap:12,gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))'}}><label>{tr("Customer")}<select required className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" value={editing.customer} onChange={e=>setEditing({...editing,customer:e.target.value})}><option value="">{tr("Select customer")}</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name || c.full_name || `Customer #${c.id}`}</option>)}</select></label><label>{tr("Deadline")}<input required lang="en-GB" type="date" style={field} value={editing.deadline} onChange={e=>setEditing({...editing,deadline:e.target.value})}/></label><label>{tr("Procedure days")}<input required type="number" min="1" step="1" style={field} value={editing.procedure_days} onChange={e=>setEditing({...editing,procedure_days:e.target.value})}/></label></div><label style={{display:'block',marginTop:12}}>{tr("Description")}<textarea required rows={3} style={field} value={editing.description} onChange={e=>setEditing({...editing,description:e.target.value})}/></label><div style={{display:'flex',gap:8,marginTop:12}}><button className="primary-button" disabled={busy}>{tr("Save job")}</button><button type="button" className="refresh-button" disabled={busy} onClick={()=>setEditing(null)}>{tr("Cancel")}</button></div></form>}
+    <section className="panel" style={{marginTop:20}}><div className="panel-heading" style={{flexWrap:'wrap'}}><div><p className="eyebrow">{tr("JOB REGISTER")}</p><h2>{tab==='pending'?tr("Pending duties"):tr("Completed duties")}</h2></div><div style={{display:'flex',gap:8}}>{['pending','completed'].map(t=><button key={t} className={tab===t?'primary-button':'refresh-button'} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t==='pending'?`Pending (${pending.length})`:`Completed (${completed.length})`}</button>)}</div></div><div className="search-box" style={{maxWidth:360,marginBottom:16}}><Search size={17}/><input aria-label={tr("Search jobs")} placeholder={tr("Search customer or job...")} value={search} onChange={e=>setSearch(e.target.value)}/></div>
+    {loading && <p className="muted">{tr("Loading reminders…")}</p>}{!loading && !error && !visible.length && <div className="empty-state">{tr("No matching jobs.")}</div>}
+    <div style={{display:'grid',gap:14}}>{visible.map(j=>{const l=j.completed?{label:'Completed',color:'#64748b'}:levelFor(j); const remaining=Number(j.days_remaining); const duration=Number(j.procedure_days); const pct=Math.max(0,Math.min(100,remaining/(duration*1.5)*100)); return <article key={j.id} style={{border:'1px solid #e4e7df',borderLeft:`5px solid ${l.color}`,borderRadius:12,padding:18,background:'rgba(255,255,255,.65)'}}><div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><strong style={{fontSize:17,color:'#3f493f'}}>{j.customer_name}</strong><strong style={{color:l.color,fontSize:13}}>{tr(l.label).toLocaleUpperCase(uiLanguage === "el" ? "el-GR" : "en-GB")}</strong></div><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:'10px 0 16px'}}>{j.description}</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:12}}>{[['Deadline',dateLabel(j.deadline)],['Procedure',`${duration} ${tr("days")}`],['Recommended start',dateLabel(j.recommended_start_date)],['Latest start',dateLabel(j.latest_start_date)],...(j.completed?[['Completed',dateLabel(j.completed_at)]]:[['Time remaining',remaining<0?`${-remaining} ${tr("days overdue")}`:`${remaining} ${tr("days")}`],['Spare days',j.spare_days]])].map(([label,value])=><div key={label}><div className="muted" style={{fontSize:12}}>{tr(label)}</div><strong>{value}</strong></div>)}</div>{!j.completed && <div style={{marginTop:16}}><div className="muted" style={{fontSize:12,marginBottom:6}}>{tr("Time remaining relative to notification window (")}{duration*1.5} {tr("days)")}</div><div role="progressbar" aria-label={tr("Remaining notification window")} aria-valuenow={Math.round(pct)} style={{height:8,background:'#e6e9e2',borderRadius:8,overflow:'hidden'}}><div style={{width:`${pct}%`,height:'100%',background:l.color}}/></div><p className="muted" style={{fontSize:12}}>{j.last_notification_at?`Last email: ${dateLabel(j.last_notification_at)} (${j.last_notification_level})`:j.email_required?'Email threshold reached — awaiting scheduled check':'Email threshold not reached'}</p></div>}<div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}><button className="refresh-button" disabled={busy} onClick={()=>setEditing({...j})}>{tr("Edit")}</button><button className="primary-button" disabled={busy} onClick={()=>mutate(`${endpoint}${j.id}/${j.completed?'reopen':'complete'}/`)}><ClipboardCheck size={16}/>{j.completed?tr("Reopen job"):tr("Mark completed")}</button></div></article>})}</div></section>
   </>;
 }
 
@@ -3156,7 +3370,7 @@ function CompanyGasPage({ token, employees }) {
   const rows = records.map(r => {
     const id = relationId(r.employee);
     const e = employees.find(x => String(x.id) === String(id));
-    return {...r, employeeId:String(id), employeeLabel:r.employee_name || (e ? [e.first_name,e.last_name].filter(Boolean).join(' ') || e.name : '') || `Employee #${id}`, fuelLabel:types[r.gas_type] || r.gas_type, amount:number(r.price_total)};
+    return {...r, employeeId:String(id), employeeLabel:r.employee_name || (e ? [e.first_name,e.last_name].filter(Boolean).join(' ') || e.name : '') || `Employee #${id}`, fuelLabel:tr(types[r.gas_type] || r.gas_type), amount:number(r.price_total)};
   });
   const filtered = rows.filter(r => (!month || r.date?.startsWith(month)) && (!employee || r.employeeId===employee) && (!fuel || r.gas_type===fuel) && [r.employeeLabel,r.department_name,r.notes,r.fuelLabel,r.gas_type,r.date,dateLabel(r.date),r.price_total,money(r.amount)].join(' ').toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>String(b.date).localeCompare(String(a.date)) || b.id-a.id);
   const group = (items, key) => {const m = new Map(); items.forEach(r=>m.set(key(r),(m.get(key(r))||0)+r.amount)); return [...m].map(([name,amount])=>({name,amount}));};
@@ -3166,24 +3380,24 @@ function CompanyGasPage({ token, employees }) {
   const total = filtered.reduce((s,r)=>s+r.amount,0);
   const pages = Math.max(1,Math.ceil(filtered.length/pageSize)), safePage=Math.min(page,pages);
   const field={padding:'10px 12px',border:'1px solid #d9e2d9',borderRadius:8,maxWidth:'100%'};
-  const chart = (items, horizontal=false) => items.length ? <div style={{height:horizontal?Math.max(220,items.length*42+45):270,width:'100%'}}><ResponsiveContainer width="100%" height="100%"><BarChart data={items} layout={horizontal?'vertical':'horizontal'} margin={{top:10,right:20,left:horizontal?12:0,bottom:12}}><CartesianGrid strokeDasharray="3 3" vertical={horizontal} horizontal={!horizontal}/>{horizontal?<><XAxis type="number" tickFormatter={v=>`€${v}`}/><YAxis type="category" dataKey="name" width={145} tick={{fontSize:11}}/></>:<><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis tickFormatter={v=>`€${v}`}/></>}<Tooltip formatter={v=>money(v)}/><Bar dataKey="amount" name="Fuel expense" fill={horizontal?'#238878':'#c49a49'} maxBarSize={45} radius={horizontal?[2,8,8,2]:[8,8,2,2]}/></BarChart></ResponsiveContainer></div>:<div className="empty-state">No fuel expenses to chart.</div>;
+  const chart = (items, horizontal=false) => items.length ? <div style={{height:horizontal?Math.max(220,items.length*42+45):270,width:'100%'}}><ResponsiveContainer width="100%" height="100%"><BarChart data={items} layout={horizontal?'vertical':'horizontal'} margin={{top:10,right:20,left:horizontal?12:0,bottom:12}}><CartesianGrid strokeDasharray="3 3" vertical={horizontal} horizontal={!horizontal}/>{horizontal?<><XAxis type="number" tickFormatter={v=>`€${v}`}/><YAxis type="category" dataKey="name" width={145} tick={{fontSize:11}}/></>:<><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis tickFormatter={v=>`€${v}`}/></>}<Tooltip formatter={v=>money(v)}/><Bar dataKey="amount" name={tr("Fuel expense")} fill={horizontal?'#238878':'#c49a49'} maxBarSize={45} radius={horizontal?[2,8,8,2]:[8,8,2,2]}/></BarChart></ResponsiveContainer></div>:<div className="empty-state">{tr("No fuel expenses to chart.")}</div>;
   return <>
     <div className="welcome-row"><div><p className="eyebrow">{tr("COMPANY EXPENSES / FUEL")}</p><h1>{tr("Company Gas")}</h1><p className="muted">{tr("Fuel expenses paid by the company for employees.")}</p></div><AddRecord page="companyGas"/></div>
     {error && <div className="error-message" role="alert">{error}</div>}
-    {loading && <p className="muted">Loading fuel records…</p>}
+    {loading && <p className="muted">{tr("Loading fuel records…")}</p>}
     {!loading && !error && <>
     <section className="panel" style={{marginBottom:20}}><div style={{display:'flex',gap:12,flexWrap:'wrap',alignItems:'end'}}><label>{tr("Month")}<br/><input type="month" style={field} value={month} onChange={e=>{setMonth(e.target.value);setPage(1);}}/></label><label>{tr("Employee")}<br/><select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={employee} onChange={e=>{setEmployee(e.target.value);setPage(1);}}><option value="">{tr("All employees")}</option>{[...new Map(rows.map(r=>[r.employeeId,r.employeeLabel]))].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label><label>{tr("Fuel type")}<br/><select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={fuel} onChange={e=>{setFuel(e.target.value);setPage(1);}}><option value="">{tr("All fuels")}</option>{Object.entries(types).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><button className="refresh-button" onClick={()=>{setMonth('');setEmployee('');setFuel('');setSearch('');setPage(1);}}>{tr("Clear filters")}</button></div></section>
-    <div className="stats-grid"><StatCard label="Total fuel cost" value={money(total)} detail="Selected records" icon={Wallet}/><StatCard label="Fuel purchases" value={filtered.length} detail="Recorded transactions" icon={Truck}/><StatCard label={tr("Employees")} value={new Set(filtered.map(r=>r.employeeId)).size} detail="With fuel expenses" icon={Users}/><StatCard label="Average purchase" value={money(filtered.length?total/filtered.length:0)} detail="Cost per transaction" icon={CreditCard}/></div>
-    <section className="panel" style={{marginTop:20}}><div className="panel-heading"><div><p className="eyebrow">MONTHLY TREND</p><h2>Fuel expenses by month</h2></div></div>{chart(monthly)}</section>
-    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,340px),1fr))',gap:18,marginTop:20}}><section className="panel" style={{minWidth:0}}><h2>Cost by employee</h2>{chart(byEmployee,true)}</section><section className="panel" style={{minWidth:0}}><h2>Fuel type distribution</h2>{total>0?<div style={{height:300}}><ResponsiveContainer width="100%" height="100%"><PieChart><Pie cornerRadius={5} data={byFuel} dataKey="amount" nameKey="name" innerRadius="45%" outerRadius="75%" label={({percent})=>`${Math.round(percent*100)}%`}>{byFuel.map((r,i)=><Cell key={r.name} fill={colors[i%colors.length]}/>)}</Pie><Tooltip formatter={v=>money(v)}/><Legend/></PieChart></ResponsiveContainer></div>:<div className="empty-state">No positive expenses to chart.</div>}</section></div>
+    <div className="stats-grid"><StatCard label={tr("Total fuel cost")} value={money(total)} detail={tr("Selected records")} icon={Wallet}/><StatCard label={tr("Fuel purchases")} value={filtered.length} detail={tr("Recorded transactions")} icon={Truck}/><StatCard label={tr("Employees")} value={new Set(filtered.map(r=>r.employeeId)).size} detail={tr("With fuel expenses")} icon={Users}/><StatCard label={tr("Average purchase")} value={money(filtered.length?total/filtered.length:0)} detail={tr("Cost per transaction")} icon={CreditCard}/></div>
+    <section className="panel" style={{marginTop:20}}><div className="panel-heading"><div><p className="eyebrow">{tr("MONTHLY TREND")}</p><h2>{tr("Fuel expenses by month")}</h2></div></div>{chart(monthly)}</section>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,340px),1fr))',gap:18,marginTop:20}}><section className="panel" style={{minWidth:0}}><h2>{tr("Cost by employee")}</h2>{chart(byEmployee,true)}</section><section className="panel" style={{minWidth:0}}><h2>{tr("Fuel type distribution")}</h2>{total>0?<div style={{height:300}}><ResponsiveContainer width="100%" height="100%"><PieChart><Pie cornerRadius={5} data={byFuel} dataKey="amount" nameKey="name" innerRadius="45%" outerRadius="75%" label={({percent})=>`${Math.round(percent*100)}%`}>{byFuel.map((r,i)=><Cell key={r.name} fill={colors[i%colors.length]}/>)}</Pie><Tooltip formatter={v=>money(v)}/><Legend/></PieChart></ResponsiveContainer></div>:<div className="empty-state">{tr("No positive expenses to chart.")}</div>}</section></div>
     <div style={{marginTop:20}}>
-      <DataTable title="Fuel expense records"
+      <DataTable title={tr("Fuel expense records")}
         rows={filtered.slice((safePage-1)*pageSize,safePage*pageSize)}
         totalCount={filtered.length}
         searchValue={search}
         onSearchChange={v=>{setSearch(v);setPage(1);}}
-        searchPlaceholder="Search employee, department, fuel, amount, date..."
-        emptyMessage="No matching fuel expenses."
+        searchPlaceholder={tr("Search employee, department, fuel, amount, date...")}
+        emptyMessage={tr("No matching fuel expenses.")}
         headerActions={<label style={{display:'flex',alignItems:'center',gap:8}}>{tr("Rows per page")} <select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1);}}>{[10,25,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
         columns={[
           {label:'Date',render:r=>dateLabel(r.date)},
@@ -3202,8 +3416,8 @@ function CompanyGasPage({ token, employees }) {
           }}
         ]}/>
       <div style={{padding:'12px 4px',display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:8}}>
-        <span className="muted">Showing {filtered.length ? (safePage-1)*pageSize+1 : 0}–{Math.min(safePage*pageSize,filtered.length)} of {filtered.length} records</span>
-        <strong>Matching expenses: {money(total)}</strong>
+        <span className="muted">{tr("Showing")} {filtered.length ? (safePage-1)*pageSize+1 : 0}–{Math.min(safePage*pageSize,filtered.length)} {tr("of")} {filtered.length} {tr("records")}</span>
+        <strong>{tr("Matching expenses:")} {money(total)}</strong>
       </div>
       <PaginationControls page={safePage} totalPages={pages} totalItems={filtered.length} onPageChange={setPage}/>
     </div>
@@ -3286,7 +3500,7 @@ function StorageManager({data, apiRequest, onRefresh}) {
   return <div className="grid gap-5"><div className="rounded-2xl bg-linear-to-r from-teal-950 to-teal-700 p-7 text-white shadow-lg"><div className="flex items-center gap-4"><div className="rounded-xl bg-white/15 p-3"><ClipboardList size={32}/></div><div><h1 className="text-3xl font-bold" style={{color:"#fff"}}>{t('Storage Manager','Διαχείριση αποθήκης')}</h1><p className="mt-1 text-teal-100">{t('Manage supplies, deliveries and villa consumption in one place.','Διαχείριση υλικών, παραλαβών και κατανάλωσης κατοικιών.')}</p></div></div></div>
   {tab==='Storage Overview'&&<div className="grid grid-cols-2 md:grid-cols-4 gap-3">{[[t('Products','Προϊόντα'),active.length],[t('In stock','Σε απόθεμα'),active.filter(p=>Number(p.stock)>0).length],[t('Out of stock','Χωρίς απόθεμα'),active.filter(p=>Number(p.stock)<=0).length],[t('Stock movements','Κινήσεις'),db.movements.length]].map(([label,value])=><div key={label} className="panel p-4"><div className="text-sm text-slate-500">{label}</div><div className="text-3xl font-bold text-teal-800 mt-2">{value}</div></div>)}</div>}
   <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">{Object.keys(labels).map(v=>{const Icon=tabIcons[v];return <button key={v} disabled={busy} onClick={()=>changeTab(v)} className={'rounded-xl border p-4 flex flex-col items-center gap-2 font-semibold transition '+(tab===v?'bg-teal-800 text-white border-teal-800 shadow-md':'bg-white text-teal-900 border-teal-200 hover:bg-teal-50')}><Icon size={24}/>{t(v,labels[v])}</button>})}</div>{error&&<div role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{error}</div>}
-  <div className={entry?"mx-auto w-full lg:w-[86%] max-w-none overflow-hidden rounded-2xl border border-teal-100 bg-white shadow-lg":"panel p-5 grid gap-4"}>{entry?<div className="bg-linear-to-r from-teal-950 to-teal-700 p-5 sm:p-6 flex items-center gap-4"><div className="rounded-xl bg-white/15 p-3 text-white"><EntryIcon size={28}/></div><div className="flex-1"><div className="text-xs tracking-widest text-amber-200">PAROS KATOIKIA / STORAGE</div><h2 className="mt-1 text-2xl font-bold" style={{color:'#fff'}}>{t(tab,labels[tab])}</h2></div><button type="button" disabled={busy} onClick={()=>changeTab('Storage Overview')} className="rounded-lg border border-white/30 px-3 py-2 text-white">×</button></div>:<h2 className="text-xl font-bold text-teal-900">{t(tab,labels[tab])}</h2>}<fieldset disabled={busy} className={entry?"grid gap-4 min-w-0 border-0 p-5 sm:p-7":"grid gap-4 min-w-0 border-0 p-0"}>
+  <div className={entry?"mx-auto w-full lg:w-[86%] max-w-none overflow-hidden rounded-2xl border border-teal-100 bg-white shadow-lg":"panel p-5 grid gap-4"}>{entry?<div className="bg-linear-to-r from-teal-950 to-teal-700 p-5 sm:p-6 flex items-center gap-4"><div className="rounded-xl bg-white/15 p-3 text-white"><EntryIcon size={28}/></div><div className="flex-1"><div className="text-xs tracking-widest text-amber-200">{tr("PAROS KATOIKIA / STORAGE")}</div><h2 className="mt-1 text-2xl font-bold" style={{color:'#fff'}}>{t(tab,labels[tab])}</h2></div><button type="button" disabled={busy} onClick={()=>changeTab('Storage Overview')} className="rounded-lg border border-white/30 px-3 py-2 text-white">×</button></div>:<h2 className="text-xl font-bold text-teal-900">{t(tab,labels[tab])}</h2>}<fieldset disabled={busy} className={entry?"grid gap-4 min-w-0 border-0 p-5 sm:p-7":"grid gap-4 min-w-0 border-0 p-0"}>
   {['Storage Overview'].includes(tab)&&<><div className="grid grid-cols-2 md:grid-cols-4 gap-2">{[['',t('All categories','Όλες οι κατηγορίες')],...categories].map(([v,l])=><button key={v} className={cat===v?btn:'rounded-lg border border-teal-200 p-3 bg-white text-teal-900'} onClick={()=>{setCat(v);setInventoryPage(1)}}>{l} ({db.products.filter(p=>!v||p.category===v).length})</button>)}</div>{field(t('Search products','Αναζήτηση προϊόντων'),<div className="relative"><Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"/><input type="search" className={control+' pl-10'} placeholder={t('Search product or category...','Αναζήτηση προϊόντος ή κατηγορίας...')} value={search} onChange={e=>{setSearch(e.target.value);setInventoryPage(1)}}/></div>)}</>}
   {tab==='Storage Overview'&&<><div className="text-sm font-semibold text-teal-900">{t('Material sales — all time','Πωλήσεις υλικών — συνολικά')}</div><div className="grid sm:grid-cols-3 gap-3">{[[t('Selling value','Αξία πώλησης'),saleValue],[t('Purchase value','Αξία αγοράς'),purchaseValue],[t('Material profit','Κέρδος υλικών'),profitValue]].map(([label,value])=><div key={label} className="rounded-xl border border-teal-100 bg-teal-50 p-4"><div className="text-sm text-teal-900">{label}</div><div className="text-2xl font-bold text-teal-950">€{value.toFixed(2)}</div></div>)}</div>{sales.length!==knownSales.length&&<p className="text-amber-800 text-sm">{t('Some historical sales have no recorded purchase cost; excluded from purchase value and profit.','Ορισμένες παλαιές πωλήσεις δεν έχουν κόστος αγοράς και εξαιρούνται από την αξία αγοράς και το κέρδος.')}</p>}</>}
   {tab==='Storage Overview'&&<div className="overflow-x-auto"><table className="w-full text-left"><thead><tr>{[t('Product','Προϊόν'),t('Category','Κατηγορία'),t('Available','Διαθέσιμα'),t('Unit','Μονάδα')].map(x=><th key={x} className="p-3">{x}</th>)}</tr></thead><tbody>{!inventoryRows.length&&<tr><td colSpan={4} className="p-6 text-center">{t('No matching products','Δεν βρέθηκαν προϊόντα')}</td></tr>}{inventoryRows.map(p=><tr key={p.id} className="border-t border-slate-200"><td className="p-3">{p.name}</td><td>{categories.find(c=>c[0]===p.category)?.[1]}</td><td><span className={"rounded-full px-3 py-1 font-semibold "+(Number(p.stock)>0?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800")}>{Number(p.stock)}</span></td><td>{unitOptions.find(c=>c[0]===p.unit)?.[1]}</td></tr>)}</tbody></table><div className="flex flex-wrap justify-between items-center gap-3 border-t border-slate-200 pt-4"><span className="text-sm text-slate-600">{t('Showing','Εμφάνιση')} {filtered.length?start+1:0}–{Math.min(start+20,filtered.length)} {t('of','από')} {filtered.length} {t('products','προϊόντα')}</span><div className="flex flex-wrap gap-2"><button type="button" className="refresh-button" disabled={page===1} onClick={()=>setInventoryPage(page-1)}>{t('Previous','Προηγούμενη')}</button>{Array.from({length:pages},(_,i)=>i+1).map(n=><button type="button" key={n} aria-current={n===page?'page':undefined} className={'rounded-lg px-3 py-2 '+(n===page?'bg-teal-800 text-white':'border border-teal-200 text-teal-900')} onClick={()=>setInventoryPage(n)}>{n}</button>)}<button type="button" className="refresh-button" disabled={page===pages} onClick={()=>setInventoryPage(page+1)}>{t('Next','Επόμενη')}</button></div></div></div>}
@@ -3945,7 +4159,7 @@ export default function App() {
       {sidebarOpen && (
         <button
           className="mobile-overlay"
-          aria-label="Close menu"
+          aria-label={tr("Close menu")}
           onClick={() => setSidebarOpen(false)}
         />
       )}
@@ -3958,14 +4172,14 @@ export default function App() {
             <span className="brand-mark">PK</span>
             <span className="brand-home-text">
               <span className="brand-name">PAROS KATOIKIA</span>
-              <span className="brand-caption">VILLA MANAGEMENT</span>
+              <span className="brand-caption">{tr("VILLA MANAGEMENT")}</span>
             </span>
           </button>
 
           <button
             className="close-sidebar"
             onClick={() => setSidebarOpen(false)}
-            aria-label="Close menu"
+            aria-label={tr("Close menu")}
           >
             <X size={20} />
           </button>
@@ -4016,7 +4230,7 @@ export default function App() {
             <Menu />
           </button>
 
-          <button type="button" className="desktop-collapse icon-button" aria-label="Toggle sidebar" aria-expanded={!sidebarCompact} onClick={()=>setSidebarCompact(v=>!v)}><Menu size={20}/></button>
+          <button type="button" className="desktop-collapse icon-button" aria-label={tr("Toggle sidebar")} aria-expanded={!sidebarCompact} onClick={()=>setSidebarCompact(v=>!v)}><Menu size={20}/></button>
           <div className="topbar-title">
             Paros <span>/</span>{" "}
             {tr(navigation.find(item => item.id === activePage)?.label || "Overview")}
@@ -4028,7 +4242,7 @@ export default function App() {
             <button
               className="icon-button"
               onClick={technician ? () => setWeeklyRefresh(v => v + 1) : loadDashboard}
-              title="Refresh data"
+              title={tr("Refresh data")}
             >
               <RefreshCw size={18} />
             </button>
@@ -4052,7 +4266,7 @@ export default function App() {
               <CircleAlert size={18} />
 
               <div>
-                <strong>Some API sections could not be loaded.</strong>
+                <strong>{tr("Some API sections could not be loaded.")}</strong>
 
                 {endpointErrors.map((item) => (
                   <div key={item.key}>
@@ -4066,7 +4280,7 @@ export default function App() {
           {loading && (
             <div className="loading-line">
               <RefreshCw size={16} className="spin" />
-              Loading records from Django...
+              {tr("Loading records from Django...")}
             </div>
           )}
 
@@ -4111,13 +4325,13 @@ export default function App() {
                   <p className="eyebrow">{tr("PROPERTY OPERATIONS")}</p>
                   <h1>{tr("Data Analytics")} </h1>
                   <p className="muted">
-                    Your villa management overview, bringing together operations, services and financial performance — all powered by your business data.
+                    {tr("Your villa management overview, bringing together operations, services and financial performance — all powered by your business data.")}
                   </p>
                 </div>
 
                 <button className="refresh-button" type="button" onClick={exportBusinessOverview} disabled={overviewExporting}>
                   <Download size={16} />
-                  {overviewExporting ? "Preparing business ZIP…" : "Export data ZIP"}
+                  {overviewExporting ? tr("Preparing business ZIP…") : tr("Export data ZIP")}
                 </button>
               </div>
 
@@ -4125,28 +4339,28 @@ export default function App() {
                 <StatCard
                   label={tr("Registered Villas")}
                   value={data.villas.length}
-                  detail="Villas in your database"
+                  detail={tr("Villas in your database")}
                   icon={Building2}
                 />
 
                 <StatCard
                   label={tr("Customers")}
                   value={data.customers.length}
-                  detail="Registered customers"
+                  detail={tr("Registered customers")}
                   icon={Users}
                 />
 
                 <StatCard
                   label={tr("Employees")}
                   value={data.employees.length}
-                  detail="Employee records"
+                  detail={tr("Employee records")}
                   icon={UserRound}
                 />
 
                 <StatCard
                   label={tr("Work Entries")}
                   value={data.workEntries.length}
-                  detail="Recorded work entries"
+                  detail={tr("Recorded work entries")}
                   icon={ClipboardList}
                 />
               </div>
@@ -4159,25 +4373,25 @@ export default function App() {
               </div>
               <div className="stats-grid financial-stats">
                 <StatCard
-                  label="Work Revenue"
+                  label={tr("Work Revenue")}
                   value={money(totals.workRevenue)}
-                  detail="Sum of recorded customer charges"
+                  detail={tr("Sum of recorded customer charges")}
                   icon={ChartNoAxesCombined}
                 />
 
                 <StatCard
-                  label="Program Revenue"
+                  label={tr("Program Revenue")}
                   value={money(totals.programRevenue)}
-                  detail="Program fees for selected period"
+                  detail={tr("Program fees for selected period")}
                   icon={Sprout}
                 />
 
                 <StatCard
-                  label="Recorded Costs"
+                  label={tr("Recorded Costs")}
                   value={money(totals.costs)}
                   detail={endpointErrors.some(item => ["companyGas", "ika", "ikaGifts"].includes(item.key))
-                    ? "Fuel or IKA/gift costs unavailable — total incomplete"
-                    : "Employee work costs + company invoices + fuel + IKA + gifts + department costs"}
+                    ? tr("Fuel or IKA/gift costs unavailable — total incomplete")
+                    : tr("Employee work costs + company invoices + fuel + IKA + gifts + department costs")}
                   icon={FileText}
                 />
 
@@ -4195,7 +4409,7 @@ export default function App() {
                     <div>
                       <p className="eyebrow">
                         {chartView === "monthly"
-                          ? "TOTAL FINANCIAL PERFORMANCE"
+                          ? tr("TOTAL FINANCIAL PERFORMANCE")
                           : chartView === "department"
                             ? "DEPARTMENT PERFORMANCE"
                             : "VILLA FINANCIAL PERFORMANCE"}
@@ -4238,7 +4452,7 @@ export default function App() {
                           whiteSpace: "nowrap",
                         }}
                       >
-                        Totals
+                        {tr("Totals")}
                       </button>
 
                       <button
@@ -4261,7 +4475,7 @@ export default function App() {
                           whiteSpace: "nowrap",
                         }}
                       >
-                        By department
+                        {tr("By department")}
                       </button>
 
                       <button
@@ -4284,7 +4498,7 @@ export default function App() {
                           whiteSpace: "nowrap",
                         }}
                       >
-                        By villas
+                        {tr("By villas")}
                       </button>
                     </div>
                   </div>
@@ -4296,7 +4510,7 @@ export default function App() {
                           <Pie cornerRadius={5}
                             data={[
                               { name: tr("Net profit"), value: Math.max(0, totals.grossProfit) },
-                              { name: "Company costs", value: Math.max(0, totals.costs) },
+                              { name: tr("Company costs"), value: Math.max(0, totals.costs) },
                             ]}
                             dataKey="value"
                             nameKey="name"
@@ -4332,7 +4546,7 @@ export default function App() {
                         }}
                       >
                         <div style={{ color: "#8b887f", fontSize: 11, marginBottom: 4 }}>
-                          Total revenue
+                          {tr("Total revenue")}
                         </div>
                         <div style={{ color: "#343b35", fontSize: 19, fontWeight: 600 }}>
                           {money(totals.revenue)}
@@ -4342,7 +4556,7 @@ export default function App() {
                   ) : chartView === "department" ? (
                     departmentChartData.length === 0 ? (
                       <div className="empty-state chart-empty">
-                        No department work entries are available to chart yet.
+                        {tr("No department work entries are available to chart yet.")}
                       </div>
                     ) : (
                       <div className="chart-wrap">
@@ -4376,7 +4590,7 @@ export default function App() {
 
                             <Bar
                               dataKey="revenue"
-                              name="Total revenue"
+                              name={tr("Total revenue")}
                               fill="#c49a49"
                               radius={[8, 8, 2, 2]}
                               maxBarSize={36}
@@ -4395,7 +4609,7 @@ export default function App() {
                     )
                   ) : overviewVillaChartData.length === 0 ? (
                     <div className="empty-state chart-empty">
-                      No villas are available to chart yet.
+                      {tr("No villas are available to chart yet.")}
                     </div>
                   ) : (
                     <div className="chart-wrap">
@@ -4467,8 +4681,8 @@ export default function App() {
                 <section className="panel breakdown-panel">
                   <div className="panel-heading">
                     <div>
-                      <p className="eyebrow">DATABASE SUMMARY</p>
-                      <h2>Business records</h2>
+                      <p className="eyebrow">{tr("DATABASE SUMMARY")}</p>
+                      <h2>{tr("Business records")}</h2>
                     </div>
                   </div>
 
@@ -4485,13 +4699,13 @@ export default function App() {
                   ))}
 
                   <div className="breakdown-note">
-                    Figures above are loaded from your Django API.
+                    {tr("Figures above are loaded from your Django API.")}
                   </div>
                 </section>
               </div>
 
               <DataTable
-                title="Recent work entries"
+                title={tr("Recent work entries")}
                 rows={paginatedRecentWork}
                 totalCount={filteredRecentWork.length}
                 searchValue={recentWorkSearch}
@@ -4512,10 +4726,10 @@ export default function App() {
                       );
                       setRecentWorkPage(1);
                     }}
-                    title="Switch the date used to sort work entries"
+                    title={tr("Switch the date used to sort work entries")}
                     style={{ padding: "8px 11px", fontSize: "12px" }}
                   >
-                    Sort: {recentWorkSort === "created_at" ? "Created time" : "Work date"}
+                    {tr("Sort:")} {recentWorkSort === "created_at" ? tr("Created time") : tr("Work date")}
                   </button>
                   </>
                 )}
@@ -4545,7 +4759,7 @@ export default function App() {
                   <p className="eyebrow">{tr("PROPERTY PERFORMANCE")}</p>
                   <h1>{tr("Villas")}</h1>
                   <p className="muted">
-                    Compare villa revenue and recorded profit, with the highest-revenue properties first.
+                    {tr("Compare villa revenue and recorded profit, with the highest-revenue properties first.")}
                   </p>
                 </div>
 
@@ -4559,7 +4773,7 @@ export default function App() {
                     <h2>{tr("Villa revenue & recorded profit")}</h2>
                   </div>
                   <span className="record-count">
-                    {filteredVillaTable.length} villas
+                    {filteredVillaTable.length} {tr("villas")}
                   </span>
                 </div>
 
@@ -4574,14 +4788,14 @@ export default function App() {
                       setVillaTableSearch(event.target.value);
                       setVillaTablePage(1);
                     }}
-                    placeholder="Search villas by name or area..."
-                    aria-label="Search villas table"
+                    placeholder={tr("Search villas by name or area...")}
+                    aria-label={tr("Search villas table")}
                   />
                 </div>
 
                 {paginatedVillaTable.length === 0 ? (
                   <div className="empty-state">
-                    No villas match your search.
+                    {tr("No villas match your search.")}
                   </div>
                 ) : (
                   <div className="table-scroll">
@@ -4619,10 +4833,10 @@ export default function App() {
               <section className="panel" style={{ marginTop: "22px" }}>
                 <div className="panel-heading">
                   <div>
-                    <p className="eyebrow">INDIVIDUAL VILLA CHARTS</p>
-                    <h2>Villa performance by revenue</h2>
+                    <p className="eyebrow">{tr("INDIVIDUAL VILLA CHARTS")}</p>
+                    <h2>{tr("Villa performance by revenue")}</h2>
                     <p className="muted" style={{ marginTop: "6px" }}>
-                      Ordered from highest revenue to lowest revenue.
+                      {tr("Ordered from highest revenue to lowest revenue.")}
                     </p>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -4632,9 +4846,9 @@ export default function App() {
                       onClick={() => setVillaChartDisplay(villaChartDisplay === "bar" ? "pie" : "bar")}
                       style={{ padding: "7px 10px", fontSize: "11px" }}
                     >
-                      {villaChartDisplay === "bar" ? "Switch to pie charts" : "Switch to bar charts"}
+                      {villaChartDisplay === "bar" ? tr("Switch to pie charts") : tr("Switch to bar charts")}
                     </button>
-                    <span className="record-count">{filteredVillaCharts.length} villas</span>
+                    <span className="record-count">{filteredVillaCharts.length} {tr("villas")}</span>
                   </div>
                 </div>
 
@@ -4649,14 +4863,14 @@ export default function App() {
                       setVillaChartSearch(event.target.value);
                       setVillaChartPage(1);
                     }}
-                    placeholder="Search villa charts by name..."
-                    aria-label="Search villa charts"
+                    placeholder={tr("Search villa charts by name...")}
+                    aria-label={tr("Search villa charts")}
                   />
                 </div>
 
                 {paginatedVillaCharts.length === 0 ? (
                   <div className="empty-state">
-                    No villa charts match your search.
+                    {tr("No villa charts match your search.")}
                   </div>
                 ) : (
                   <div
@@ -4691,7 +4905,7 @@ export default function App() {
                           className="muted"
                           style={{ margin: "0 0 8px", fontSize: "11px" }}
                         >
-                          Revenue: {money(villa.income)}
+                          {tr("Revenue:")} {money(villa.income)}
                         </p>
                         <div style={{ width: "100%", height: villaChartDisplay === "pie" ? "270px" : "190px" }}>
                           <FinancialBreakdownChart
@@ -4713,7 +4927,7 @@ export default function App() {
                             padding: "2px 4px 4px",
                           }}
                         >
-                          <span>Expenses: {money(villa.outcome)}</span>
+                          <span>{tr("Expenses:")} {money(villa.outcome)}</span>
                           <strong>{tr("Net operating profit")}: {money(villa.netResult)}</strong>
                         </div>
                       </div>
@@ -4736,7 +4950,7 @@ export default function App() {
                   <p className="eyebrow">{tr("DEPARTMENT PERFORMANCE")}</p>
                   <h1>{tr("Departments")}</h1>
                   <p className="muted">
-                    Compare department revenue and net operating profit, with the highest-revenue departments first.
+                    {tr("Compare department revenue and net operating profit, with the highest-revenue departments first.")}
                   </p>
                 </div>
 
@@ -4750,7 +4964,7 @@ export default function App() {
                     <h2>{tr("Department revenue & net operating profit")}</h2>
                   </div>
                   <span className="record-count">
-                    {filteredDepartmentTable.length} departments
+                    {filteredDepartmentTable.length} {tr("departments")}
                   </span>
                 </div>
 
@@ -4765,14 +4979,14 @@ export default function App() {
                       setDepartmentTableSearch(event.target.value);
                       setDepartmentTablePage(1);
                     }}
-                    placeholder="Search departments..."
-                    aria-label="Search departments table"
+                    placeholder={tr("Search departments...")}
+                    aria-label={tr("Search departments table")}
                   />
                 </div>
 
                 {paginatedDepartmentTable.length === 0 ? (
                   <div className="empty-state">
-                    No departments match your search.
+                    {tr("No departments match your search.")}
                   </div>
                 ) : (
                   <div className="table-scroll">
@@ -4808,10 +5022,10 @@ export default function App() {
               <section className="panel" style={{ marginTop: "22px" }}>
                 <div className="panel-heading">
                   <div>
-                    <p className="eyebrow">INDIVIDUAL DEPARTMENT CHARTS</p>
-                    <h2>Department performance by revenue</h2>
+                    <p className="eyebrow">{tr("INDIVIDUAL DEPARTMENT CHARTS")}</p>
+                    <h2>{tr("Department performance by revenue")}</h2>
                     <p className="muted" style={{ marginTop: "6px" }}>
-                      Ordered from highest revenue to lowest revenue.
+                      {tr("Ordered from highest revenue to lowest revenue.")}
                     </p>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -4821,9 +5035,9 @@ export default function App() {
                       onClick={() => setDepartmentChartDisplay(departmentChartDisplay === "bar" ? "pie" : "bar")}
                       style={{ padding: "7px 10px", fontSize: "11px" }}
                     >
-                      {departmentChartDisplay === "bar" ? "Switch to pie charts" : "Switch to bar charts"}
+                      {departmentChartDisplay === "bar" ? tr("Switch to pie charts") : tr("Switch to bar charts")}
                     </button>
-                    <span className="record-count">{filteredDepartmentCharts.length} departments</span>
+                    <span className="record-count">{filteredDepartmentCharts.length} {tr("departments")}</span>
                   </div>
                 </div>
 
@@ -4838,14 +5052,14 @@ export default function App() {
                       setDepartmentChartSearch(event.target.value);
                       setDepartmentChartPage(1);
                     }}
-                    placeholder="Search department charts..."
-                    aria-label="Search department charts"
+                    placeholder={tr("Search department charts...")}
+                    aria-label={tr("Search department charts")}
                   />
                 </div>
 
                 {paginatedDepartmentCharts.length === 0 ? (
                   <div className="empty-state">
-                    No department charts match your search.
+                    {tr("No department charts match your search.")}
                   </div>
                 ) : (
                   <div
@@ -4880,7 +5094,7 @@ export default function App() {
                           className="muted"
                           style={{ margin: "0 0 8px", fontSize: "11px" }}
                         >
-                          Revenue: {money(department.revenue)}
+                          {tr("Revenue:")} {money(department.revenue)}
                         </p>
                         <div style={{ width: "100%", height: departmentChartDisplay === "pie" ? "270px" : "190px" }}>
                           <FinancialBreakdownChart
@@ -4902,7 +5116,7 @@ export default function App() {
                             padding: "2px 4px 4px",
                           }}
                         >
-                          <span>Expenses: {money(department.expenses)}</span>
+                          <span>{tr("Expenses:")} {money(department.expenses)}</span>
                           <strong>{tr("Net operating profit")}: {money(department.grossProfit)}</strong>
                         </div>
                       </div>
@@ -4921,8 +5135,8 @@ export default function App() {
           ) : activePage === "services" ? (
             <PerformancePage
               eyebrow={tr("SERVICE PERFORMANCE")}
-              title="Services"
-              subtitle="Compare revenue and gross profit generated by each service, with the highest-revenue services first."
+              title={tr("Services")}
+              subtitle={tr("Compare revenue and gross profit generated by each service, with the highest-revenue services first.")}
               tableEyebrow={tr("SERVICE FINANCIAL SUMMARY")}
               tableTitle={tr("Service revenue & gross profit")}
               items={servicePerformanceData.map((item) => ({ ...item, name: item.name }))}
@@ -4942,8 +5156,8 @@ export default function App() {
           ) : activePage === "employees" ? (
             <PerformancePage
               eyebrow={tr("EMPLOYEE PERFORMANCE")}
-              title="Employees"
-              subtitle={endpointErrors.some((error) => ["ika", "ikaGifts", "companyGas", "programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? tr("Employee financial data incomplete") : "Review each employee's salary arrangement, customer revenue generated and net profit after recorded employee costs."}
+              title={tr("Employees")}
+              subtitle={endpointErrors.some((error) => ["ika", "ikaGifts", "companyGas", "programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? tr("Employee financial data incomplete") : tr("Review each employee's salary arrangement, customer revenue generated and net profit after recorded employee costs.")}
               tableEyebrow={tr("EMPLOYEE EARNINGS SUMMARY")}
               tableTitle={tr("Salary, revenue earned & net profit")}
               items={employeePerformanceData.map((item) => ({ ...item, name: item.name }))}
@@ -4981,9 +5195,9 @@ export default function App() {
             </>
           ) : (
             <section className="panel">
-              <h2>Settings</h2>
+              <h2>{tr("Settings")}</h2>
               <p className="muted">
-                Your dashboard is connected to the Django API.
+                {tr("Your dashboard is connected to the Django API.")}
               </p>
             </section>
           )}
