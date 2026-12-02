@@ -1999,3 +1999,35 @@ class StorageMovement(models.Model):
 
     def __str__(self):
         return f'{self.product} {self.signed_quantity:+}'
+
+
+# Additional evidence for a visit. Existing single-photo fields remain intact.
+class VisitAttachment(models.Model):
+    inspection = models.ForeignKey(HouseInspection, null=True, blank=True, on_delete=models.CASCADE, related_name="attachments")
+    water_reading = models.ForeignKey(HouseWaterReading, null=True, blank=True, on_delete=models.CASCADE, related_name="attachments")
+    tank_reading = models.ForeignKey(HouseWaterTankReading, null=True, blank=True, on_delete=models.CASCADE, related_name="attachments")
+    file = models.FileField(upload_to="checks/attachments/%Y/%m/", max_length=255, validators=[FileExtensionValidator(["jpg", "jpeg", "png", "webp", "heic", "heif", "mp4", "mov", "webm"])])
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [models.CheckConstraint(
+            condition=(
+                models.Q(inspection__isnull=False, water_reading__isnull=True, tank_reading__isnull=True)
+                | models.Q(inspection__isnull=True, water_reading__isnull=False, tank_reading__isnull=True)
+                | models.Q(inspection__isnull=True, water_reading__isnull=True, tank_reading__isnull=False)
+            ), name="visit_attachment_exactly_one_parent"
+        )]
+
+    def clean(self):
+        super().clean()
+        if sum(value is not None for value in (self.inspection_id, self.water_reading_id, self.tank_reading_id)) != 1:
+            raise ValidationError("An attachment must belong to exactly one visit record.")
+        if self.file:
+            extension = os.path.splitext(self.file.name)[1].lower()
+            limit = 50 if extension in {".mp4", ".mov", ".webm"} else 10
+            if self.file.size > limit * 1024 * 1024:
+                raise ValidationError({"file": f"File exceeds the {limit} MiB limit."})
+
+    def __str__(self):
+        return os.path.basename(self.file.name)

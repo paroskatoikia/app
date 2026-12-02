@@ -288,10 +288,78 @@ class CustomerPaymentSerializer(ModelCleanSerializer):
         fields = "__all__"
 
 
-from .models import HouseInspection
+from .models import HouseInspection, VisitAttachment
+from django.db import transaction
+from pathlib import Path
+
+
+class VisitAttachmentSerializer(serializers.ModelSerializer):
+    media_type = serializers.SerializerMethodField()
+
+    class Meta:
+        model = VisitAttachment
+        fields = ("id", "file", "media_type", "created_at")
+        read_only_fields = fields
+
+    def get_media_type(self, obj):
+        return "video" if Path(obj.file.name).suffix.lower() in {".mp4", ".mov", ".webm"} else "photo"
+
+
+def validate_visit_uploads(files):
+    if len(files) > 20:
+        raise serializers.ValidationError("Maximum 20 attachments per record.")
+    for upload in files:
+        extension = Path(upload.name).suffix.lower()
+        if extension not in {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".mp4", ".mov", ".webm"}:
+            raise serializers.ValidationError("Unsupported attachment format.")
+        limit = 50 if extension in {".mp4", ".mov", ".webm"} else 10
+        if not upload.size or upload.size > limit * 1024 * 1024:
+            raise serializers.ValidationError(f"Each file must be nonempty and at most {limit} MiB.")
+    return files
 
 
 class HouseInspectionSerializer(serializers.ModelSerializer):
+    attachments = VisitAttachmentSerializer(many=True, read_only=True)
+    attachment_files = serializers.ListField(
+        child=serializers.FileField(), write_only=True, required=False, max_length=20
+    )
+
+    def validate_attachment_files(self, value):
+        return validate_visit_uploads(value)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.instance is not None and attrs.get("attachment_files"):
+            raise serializers.ValidationError({"attachment_files": "Attachments may only be uploaded when creating a check."})
+        return attrs
+
+    def create(self, validated_data):
+        uploads = validated_data.pop("attachment_files", [])
+        saved_files = []
+        try:
+            with transaction.atomic():
+                inspection = super().create(validated_data)
+                if inspection.photo and validated_data.get("photo"):
+                    saved_files.append((inspection.photo.storage, inspection.photo.name))
+                for upload in uploads:
+                    attachment = VisitAttachment(inspection=inspection, file=upload)
+                    attachment.full_clean()
+                    attachment.file.save(upload.name, upload, save=False)
+                    saved_files.append((attachment.file.storage, attachment.file.name))
+                    attachment.save()
+                return inspection
+        except Exception:
+            for storage, name in saved_files:
+                try:
+                    storage.delete(name)
+                except Exception:
+                    pass  # Best-effort cleanup; storage is not transactional.
+            raise
+
+    def update(self, instance, validated_data):
+        validated_data.pop("attachment_files", None)
+        return super().update(instance, validated_data)
+
     house_name = serializers.CharField(
         source="house.name",
         read_only=True,
@@ -304,10 +372,22 @@ class HouseInspectionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = HouseInspection
-        fields = "__all__"
+        fields = ("id", "house", "house_name", "inspection_date", "condition", "condition_display", "checked_by", "notes", "photo", "created_at", "attachments", "attachment_files")
         read_only_fields = [
             "created_at",
         ]
+
+    def get_fields(self):
+        fields = super().get_fields()
+        from .permissions import is_technician
+        request = self.context.get("request")
+        if request is not None and is_technician(request.user):
+            fields["house"].queryset = House.objects.filter(
+                is_company_property=False, customer__isnull=False
+            )
+            fields["checked_by"].read_only = True
+            fields["checked_by"].required = False
+        return fields
 
     def validate_inspection_date(self, value):
         from django.utils import timezone

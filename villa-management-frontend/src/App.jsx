@@ -209,6 +209,9 @@ const greek = {
   "Customer statistics": "Στατιστικά πελατών",
   "Supplier statistics": "Στατιστικά προμηθευτών",
   "Salary": "Μισθός",
+  "Hourly Wage": "Ωρομίσθιο",
+  "Social Security Contributions / month": "Ασφαλιστικές εισφορές / μήνα",
+  "Total Revenue": "Συνολικά έσοδα",
   "IKA / month": "ΙΚΑ / μήνα",
   "Salary type": "Τύπος αμοιβής",
   "Service type": "Τύπος υπηρεσίας",
@@ -421,6 +424,38 @@ const emptyData = {
   servicePrices: [], departmentCosts: [], companyGas: [], ika: [], ikaGifts: [],
   suppliers: [], supplierPayments: [], customerPayments: [],
 };
+
+
+function VisitFilePreview({file, disabled, onRemove}) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+  const video = /\.(mp4|mov|webm)$/i.test(file.name);
+  return <div style={{minWidth:0,border:"1px solid #dfe7ea",padding:8,borderRadius:8,display:"grid",gap:6}}>
+    {url && (video ? <video src={url} controls preload="metadata" playsInline style={{width:"100%",maxHeight:160}}/> : <img src={url} alt={file.name} style={{width:"100%",maxHeight:160,objectFit:"contain"}}/>)}
+    <small style={{overflowWrap:"anywhere"}}>{file.name} · {(file.size/1048576).toFixed(1)} MiB</small>
+    <button type="button" className="refresh-button" disabled={disabled} onClick={onRemove}>{uiLanguage === "el" ? "Αφαίρεση" : "Remove"}</button>
+  </div>;
+}
+
+function VisitMediaHistory({record}) {
+  const files = [...(record.photo ? [{id:"legacy",file:record.photo,media_type:"photo"}] : []), ...(Array.isArray(record.attachments) ? record.attachments : [])];
+  const links = files.flatMap((item,index) => {
+    if (!item.file) return [];
+    try {
+      const url = new URL(item.file, new URL(API_URL, window.location.origin).origin + "/");
+      if (!["http:","https:"].includes(url.protocol)) return [];
+      return [{url:url.href,video:item.media_type === "video",key:`${item.id}-${index}`}];
+    } catch { return []; }
+  });
+  if (!links.length) return "—";
+  return <details><summary style={{cursor:"pointer"}}>{links.length} {uiLanguage === "el" ? "αρχεία" : "files"}</summary>
+    <div style={{display:"grid",gap:8,paddingTop:8}}>{links.map((item,index) => <a key={item.key} href={item.url} target="_blank" rel="noopener noreferrer" className="text-teal-700 underline">{item.video ? (uiLanguage === "el" ? "Βίντεο" : "Video") : (uiLanguage === "el" ? "Φωτογραφία" : "Photo")} {index+1} ↗</a>)}</div>
+  </details>;
+}
 
 function getArray(payload) {
   if (Array.isArray(payload)) return payload;
@@ -809,6 +844,7 @@ function buildEmployeePerformance(employees, workEntries, departments, ikaRecord
           employee.name || `Employee #${employee.id}`,
         department: departmentName,
         salaryType,
+        hourlyWage: salaryField == null || salaryField === "" ? null : number(salaryField) / (salaryType === "monthly" ? 208 : salaryType === "daily" ? 8 : 1),
         salaryDisplay: salaryField === null || salaryField === undefined
           ? "—"
           : `${money(salaryField)} ${salaryUnit}`,
@@ -2323,8 +2359,8 @@ function InvoiceAnalytics({ data, onRefresh, paymentsReady, ownership }) {
 }
 
 // Form-only presentation styles. No changes to App.css or index.css are required.
-const operationLabelStyle = { display: "flex", flexDirection: "column", gap: 8, fontSize: 13, fontWeight: 600, color: "#4b5c50", minWidth: 0 };
-const operationInputStyle = { width: "100%", boxSizing: "border-box", minHeight: 44, padding: "11px 13px", border: "1px solid #d8ded5", borderRadius: 9, background: "#ffffff", color: "#36493b", fontSize: 13, fontFamily: "inherit", outlineColor: "#718477" };
+const operationLabelStyle = { display: "grid", gap: 7, fontSize: 13, fontWeight: 600, color: "#344054", minWidth: 0 };
+const operationInputStyle = {width:"100%",boxSizing:"border-box",padding:"11px 12px",border:"1px solid #d0d5dd",borderRadius:7,background:"white",color:"#172b3a",font:"inherit",minHeight:44};
 const operationHelpStyle = { fontSize: 11, lineHeight: 1.5, fontWeight: 400, color: "#788279" };
 
 // Operational pages use the same panel, search and pagination components as the dashboard.
@@ -2435,10 +2471,11 @@ function openWeeklyFieldProgram({ rows, isWater, generatedAt, printWindow }) {
   printWindow.setTimeout(() => { try { printWindow.print(); } catch (_) { /* use visible button */ } }, 400);
 }
 
-function WeeklyOperationsPage({ kind, token, villas }) {
+function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianUsername = "" }) {
   const isWater = kind === "water";
   const title = isWater ? "Water Measurements" : "House Checks";
   const [records, setRecords] = useState([]);
+  const villas = technicianUsername ? records.map(row => ({ id: row.house_id, name: row.house_name })) : businessVillas;
   const [tanks, setTanks] = useState([]);
   const [inspectionHistory, setInspectionHistory] = useState([]);
   const [waterHistory, setWaterHistory] = useState([]);
@@ -2460,7 +2497,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
   const [selectedHouse, setSelectedHouse] = useState("");
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
-    checked_by: "", condition: "good", notes: "", water_notes: "",
+    checked_by: technicianUsername, condition: "good", notes: "", water_notes: "",
     method: "municipal", meter_litres: "", tank: "", visual_level: "full",
   });
   const PAGE_SIZE = 10;
@@ -2469,11 +2506,28 @@ function WeeklyOperationsPage({ kind, token, villas }) {
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   };
   const [checkedAt, setCheckedAt] = useState(nowValue);
-  const [photo,setPhoto]=useState(null);
-  const [photoPreview,setPhotoPreview]=useState('');
-  useEffect(()=>{if(!photo){setPhotoPreview('');return;}const url=URL.createObjectURL(photo);setPhotoPreview(url);return ()=>URL.revokeObjectURL(url);},[photo]);
-  useEffect(()=>{setPhoto(null)},[isWater,selectedHouse]);
-  const photoBody=values=>{const body=new FormData();Object.entries(values).forEach(([k,v])=>body.append(k,v));if(photo)body.append('photo',photo);return body;};
+  const [attachments, setAttachments] = useState([]);
+  useEffect(() => { setAttachments([]); }, [isWater, selectedHouse]);
+  function addAttachments(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!files.length) return;
+    if (attachments.length + files.length > 20) { setError("Maximum 20 attachments per record."); return; }
+    for (const file of files) {
+      const ext = file.name.split(".").pop().toLowerCase();
+      const video = ["mp4", "mov", "webm"].includes(ext);
+      if (!video && !["jpg", "jpeg", "png", "webp", "heic", "heif"].includes(ext)) { setError(`Unsupported file: ${file.name}`); return; }
+      if (!file.size || file.size > (video ? 50 : 10) * 1024 * 1024) { setError(`Invalid file size: ${file.name} (maximum ${video ? 50 : 10} MiB).`); return; }
+    }
+    setError("");
+    setAttachments(previous => [...previous, ...files]);
+  }
+  const photoBody = values => {
+    const body = new FormData();
+    Object.entries(values).forEach(([k,v]) => body.append(k,v));
+    attachments.forEach((file, index) => body.append(`attachment_files[${index}]`, file));
+    return body;
+  };
 
   async function request(path, options = {}) {
     const response = await fetch(path.startsWith(`${API_URL}/`) ? path : `${API_URL}${path}`, {
@@ -2578,7 +2632,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
   const field = isWater ? "water_missing" : "house_missing";
   const dateField = isWater ? "last_water_check" : "last_house_check";
   const dueField = isWater ? "next_water_due" : "next_house_due";
-  const missing = records.filter((item) => item[field]);
+  const missing = records.filter((item) => item[field]).sort((a,b) => String(a[dateField] || "").localeCompare(String(b[dateField] || "")) || String(a.house_name).localeCompare(String(b.house_name)));
   const checked = records.filter((item) => !item[field]);
   const matches = (item, search) => [item.house_name, item.customer_name, item.area]
     .join(" ").toLowerCase().includes(search.trim().toLowerCase());
@@ -2662,7 +2716,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
           }) });
         }
       }
-      setPhoto(null);
+      setAttachments([]);
       setCheckedAt(nowValue());
       setForm((prev) => ({ ...prev, notes: "", water_notes: "", meter_litres: "" }));
       await load();
@@ -2734,16 +2788,11 @@ function WeeklyOperationsPage({ kind, token, villas }) {
     {loading && <p className="muted">{tr("Loading inspection status...")}</p>}
     {statusTable(missingFiltered, needsSearch, setNeedsSearch, missingSafePage, setNeedsPage, true)}
     {statusTable(checkedFiltered, checkedSearch, setCheckedSearch, checkedSafePage, setCheckedPage, false)}
-    <section id="weekly-record-form" style={{marginTop:24,border:"1px solid #dbe5e7",borderRadius:16,overflow:"hidden",background:"#f8fafb",boxShadow:"0 12px 36px #123b4612"}}>
+    <section id="weekly-record-form" style={{maxWidth:1080,margin:"24px auto 0",border:"1px solid #dbe5e7",borderRadius:16,overflow:"hidden",background:"#f8fafb",boxShadow:"0 12px 36px #123b4612"}}>
       <EntryHeader title={isWater?"Add Measurement":"Add House Check"} Icon={isWater?Droplets:ClipboardCheck}/>
-      <form onSubmit={submit} style={{ display: "grid", gap: 24,padding:"clamp(16px,3vw,30px)" }}>
-        <div style={{ border: "1px solid #dfe7ea", borderRadius: 15, padding: "22px", background: "#fff" }}>
-          <div style={{ marginBottom: 19 }}>
-            <p className="eyebrow" style={{ marginBottom: 5 }}>01 / PROPERTY & VISIT</p>
-            <h3 style={{ margin: 0, fontSize: 17, color: "#3e5143" }}>Visit information</h3>
-            <p className="muted" style={{ margin: "5px 0 0", fontSize: 12 }}>Identify the villa, visit time and responsible team member.</p>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 18 }}>
+      <form onSubmit={submit} style={{ padding:"clamp(16px,3vw,30px)" }}>
+        <div style={{ border: "1px solid #dfe7ea", borderRadius: 12, padding: "24px", background: "#fff" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,260px),1fr))", gap: 20 }}>
             <label style={operationLabelStyle}>{tr("Villa")} <span style={{ color: "#b55d53" }}>*</span>
               <select className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60" required value={selectedHouse} onChange={(e) => { setSelectedHouse(e.target.value); setForm((prev) => ({ ...prev, tank: "" })); }}>
                 <option value="">{tr("Select a villa")}</option>{villas.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
@@ -2753,39 +2802,18 @@ function WeeklyOperationsPage({ kind, token, villas }) {
               <input required lang="en-GB" type="datetime-local" value={checkedAt} max={nowValue()} onChange={(e) => setCheckedAt(e.target.value)} style={operationInputStyle}/>
             </label>
             <label style={operationLabelStyle}>{tr("Checked by")} <span style={{ color: "#b55d53" }}>*</span>
-              <input required value={form.checked_by} onChange={(e) => setForm((p) => ({ ...p, checked_by: e.target.value }))} placeholder="Full name of inspector" style={operationInputStyle}/>
+              <input required readOnly={Boolean(technicianUsername)} value={form.checked_by} onChange={(e) => setForm((p) => ({ ...p, checked_by: e.target.value }))} placeholder="Full name of inspector" style={operationInputStyle}/>
             </label>
-          </div>
-        </div>
-        <div style={{ border: "1px solid #dfe7ea", borderRadius: 15, padding: 22, background: "#fff" }}>
-          <div style={{ marginBottom: 18 }}>
-            <p className="eyebrow" style={{ marginBottom: 5 }}>02 / {isWater ? "MEASUREMENT" : "PROPERTY CONDITION"}</p>
-            <h3 style={{ margin: 0, fontSize: 17, color: "#3e5143" }}>{isWater ? "Water measurement details" : "Inspection assessment"}</h3>
-            <p className="muted" style={{ margin: "5px 0 0", fontSize: 12 }}>{isWater ? "Choose which water sources were measured during the visit." : "Select the overall property condition observed during the visit."}</p>
-          </div>
-          {!isWater ? <>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12 }}>
-              {[
-                { value: "good", label: "Good condition", help: "No issues found", color: "#527b5b", background: "#eef5ee" },
-                { value: "attention", label: "Needs attention", help: "Follow-up required", color: "#a37a35", background: "#faf4e7" },
-                { value: "urgent", label: "Urgent issue", help: "Immediate action", color: "#ad5751", background: "#fcf0ee" },
-              ].map((choice) => <label key={choice.value} style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: 16, border: `1.5px solid ${form.condition === choice.value ? choice.color : "#e5e5df"}`, borderRadius: 12, background: form.condition === choice.value ? choice.background : "#ffffff", cursor: "pointer", minHeight: 90 }}>
-                <input type="radio" name="house-condition" value={choice.value} checked={form.condition === choice.value} onChange={(e) => setForm((p) => ({ ...p, condition: e.target.value }))} style={{ accentColor: choice.color, marginTop: 3 }}/>
-                <span style={{ display: "grid", gap: 6 }}><strong style={{ color: "#3d4c40", fontSize: 13 }}>{choice.label}</strong><span style={{ color: "#788279", fontSize: 12 }}>{choice.help}</span></span>
-              </label>)}
-            </div>
-          </> : <>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12, marginBottom: 20 }}>
-              {[
-                { value: "municipal", label: "Municipal meter", help: "Record meter litres" },
-                { value: "tank", label: "Water tank", help: "Record visual level" },
-                { value: "both", label: "Both sources", help: "Complete both readings" },
-              ].map((choice) => <label key={choice.value} style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: 16, border: `1.5px solid ${form.method === choice.value ? "#718477" : "#e5e5df"}`, borderRadius: 12, background: form.method === choice.value ? "#eef3ed" : "#ffffff", cursor: "pointer", minHeight: 88 }}>
-                <input type="radio" name="water-method" value={choice.value} checked={form.method === choice.value} onChange={(e) => setForm((p) => ({ ...p, method: e.target.value }))} style={{ accentColor: "#54745e", marginTop: 3 }}/>
-                <span style={{ display: "grid", gap: 6 }}><strong style={{ color: "#3d4c40", fontSize: 13 }}>{choice.label}</strong><span style={{ color: "#788279", fontSize: 12 }}>{choice.help}</span></span>
-              </label>)}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 18 }}>
+            {!isWater ? <label style={operationLabelStyle}>{tr("Property condition")} *
+              <select className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm" value={form.condition} onChange={e=>setForm(p=>({...p,condition:e.target.value}))} required>
+                <option value="good">{tr("Good condition")}</option><option value="attention">{tr("Needs attention")}</option><option value="urgent">{tr("Urgent issue")}</option>
+              </select>
+            </label> : <>
+              <label style={operationLabelStyle}>{tr("Measurement type")} *
+                <select className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm" value={form.method} onChange={e=>setForm(p=>({...p,method:e.target.value}))} required>
+                  <option value="municipal">{tr("Municipal meter")}</option><option value="tank">{tr("Water tank")}</option><option value="both">{tr("Both sources")}</option>
+                </select>
+              </label>
               {(form.method === "municipal" || form.method === "both") && <label style={operationLabelStyle}>Municipal meter reading (litres) <span style={{ color: "#b55d53" }}>*</span>
                 <input type="number" required min="0" step="0.01" value={form.meter_litres} onChange={(e) => setForm((p) => ({ ...p, meter_litres: e.target.value }))} placeholder="e.g. 12500" style={operationInputStyle}/>
                 <span style={operationHelpStyle}>Enter the cumulative meter value, not consumption since last visit.</span>
@@ -2803,21 +2831,29 @@ function WeeklyOperationsPage({ kind, token, villas }) {
                   </select>
                 </label>
               </>}
-            </div>
           </>}
-        </div>
-        <div style={{ border: "1px solid #dfe7ea", borderRadius: 15, padding: 22, background: "#fff" }}>
-          <p className="eyebrow" style={{ marginBottom: 5 }}>03 / ADDITIONAL INFORMATION</p>
-          <h3 style={{ margin: "0 0 16px", fontSize: 17, color: "#3e5143" }}>Notes & observations</h3>
-          <label style={operationLabelStyle}>{isWater ? "Water measurement notes" : "Inspection notes"} <span style={{ color: "#8b938c", fontWeight: 400 }}>(optional)</span>
-            <textarea value={isWater ? form.water_notes : form.notes} onChange={(e) => setForm((p) => ({ ...p, [isWater ? "water_notes" : "notes"]: e.target.value }))} rows={4} placeholder={isWater ? "Water supply observations, leaks, pressure concerns, or follow-up actions..." : "Describe the condition of the villa, maintenance issues, or recommended follow-up actions..."} style={{ ...operationInputStyle, resize: "vertical", minHeight: 112 }}/>
+          <label style={{...operationLabelStyle,gridColumn:"1 / -1"}}>{isWater ? "Water measurement notes" : "Inspection notes"} <span style={{ color: "#8b938c", fontWeight: 400 }}>(optional)</span>
+            <textarea value={isWater ? form.water_notes : form.notes} onChange={(e) => setForm((p) => ({ ...p, [isWater ? "water_notes" : "notes"]: e.target.value }))} rows={4} placeholder={isWater ? "Water supply observations, leaks, pressure concerns, or follow-up actions..." : "Describe the condition of the villa, maintenance issues, or recommended follow-up actions..."} style={{ ...operationInputStyle, resize: "vertical", minHeight: 90 }}/>
           </label>
+          <div style={{gridColumn:"1 / -1",display:"grid",gap:10}}>
+            <strong>{uiLanguage === "el" ? "Φωτογραφίες και βίντεο (προαιρετικά)" : "Photos and videos (optional)"} · {attachments.length}/20</strong>
+            <div style={{display:"grid",gap:10,padding:16,border:"1px dashed #80aaa4",borderRadius:10,background:"#f0f8f7"}}>
+              <UploadCloud size={30}/>
+              <label>{uiLanguage === "el" ? "Επιλογή αρχείων" : "Choose files"}<input style={operationInputStyle} type="file" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.mp4,.mov,.webm" disabled={saving} onChange={addAttachments}/></label>
+              <label>{uiLanguage === "el" ? "Λήψη φωτογραφίας" : "Take photo"}<input style={operationInputStyle} type="file" accept="image/*" capture="environment" disabled={saving} onChange={addAttachments}/></label>
+              <label>{uiLanguage === "el" ? "Λήψη βίντεο" : "Record video"}<input style={operationInputStyle} type="file" accept="video/*" capture="environment" disabled={saving} onChange={addAttachments}/></label>
+              <small>10 MiB / photo · 50 MiB / video</small>
+              {isWater && form.method === "both" && <small>Attachments will be saved with both readings.</small>}
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}>
+              {attachments.map((file,index) => <VisitFilePreview key={`${file.name}-${file.lastModified}-${index}`} file={file} disabled={saving} onRemove={() => setAttachments(previous => previous.filter((_,i) => i !== index))}/>)}
+            </div>
+          </div>
+          </div>
         </div>
-        <div className="rounded-xl border border-teal-200 bg-white p-5 grid gap-3"><h3>{uiLanguage==='el'?'Φωτογραφία (προαιρετική)':'Photo (optional)'}</h3><input key={photo?'selected':'empty'} type="file" accept="image/*" onChange={e=>setPhoto(e.target.files?.[0]||null)}/>{photoPreview&&<><img src={photoPreview} alt="Preview" className="max-h-64 rounded-lg object-contain"/><button type="button" className="refresh-button" onClick={()=>setPhoto(null)}>{uiLanguage==='el'?'Αφαίρεση φωτογραφίας':'Remove photo'}</button></>}</div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap", padding: "18px 20px", background: "#f5f6f0", border: "1px solid #e6e9df", borderRadius: 14 }}>
-          <span className="muted" style={{ fontSize: 12 }}>Fields marked <strong style={{ color: "#b55d53" }}>*</strong> are required. Records are saved to your Django database.</span>
-          <button type="submit" className="primary-button" disabled={saving} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9, minWidth: 175, padding: "12px 20px", borderRadius: 10 }}>
-            {saving ? <RefreshCw size={17}/> : <ClipboardCheck size={17}/>} {saving ? "Saving record..." : isWater ? "Save measurement" : "Save house check"}
+        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 8, paddingTop: 20, borderTop: "1px solid #dfe7ea" }}>
+          <button type="submit" className="primary-button" disabled={saving} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9, background: "#24564e", color: "white", padding: "11px 22px", borderRadius: 7 }}>
+            {saving ? <RefreshCw size={17}/> : <CheckCircle2 size={18}/>} {saving ? "Saving record..." : isWater ? "Save measurement" : "Save house check"}
           </button>
         </div>
       </form>
@@ -2838,7 +2874,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
       </div>
       {historyError && <div className="warning-banner" role="alert"><CircleAlert size={18}/>{historyError}</div>}
       {!historyError && (visibleHistory.length ? <div className="table-scroll"><table>
-        <thead><tr><th>{tr("Measurement date")}</th><th>{tr("Villa")}</th><th>{tr("Source")}</th><th>{tr("Reading / level")}</th><th>{tr("Checked by")}</th><th>{tr("Notes")}</th><th>{uiLanguage==='el'?'Φωτογραφία':'Photo'}</th></tr></thead>
+        <thead><tr><th>{tr("Measurement date")}</th><th>{tr("Villa")}</th><th>{tr("Source")}</th><th>{tr("Reading / level")}</th><th>{tr("Checked by")}</th><th>{tr("Notes")}</th><th>{uiLanguage==='el'?'Αρχεία':'Attachments'}</th></tr></thead>
         <tbody>{visibleHistory.map((item) => {
           const villaName = villas.find((villa) => String(villa.id) === String(item.house_id))?.name || (item.house_id ? `Villa #${item.house_id}` : "—");
           const dt = new Date(item.date);
@@ -2850,7 +2886,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
           return <tr key={`${item.source_type}-${item.id}`}>
             <td>{displayDate}</td><td><strong>{villaName}</strong></td><td>{source}</td><td>{reading}</td>
             <td>{item.checked_by || "—"}</td>
-            <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td><td>{item.photo?<a href={item.photo} target="_blank" rel="noreferrer" className="text-teal-700 underline">{uiLanguage==='el'?'Προβολή':'View photo'}</a>:"—"}</td>
+            <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td><td><VisitMediaHistory record={item}/></td>
           </tr>;
         })}</tbody>
       </table></div> : <div className="empty-state">{loading ? "Loading measurement history..." : historySearch ? "No measurements match your search." : "No water measurements have been recorded yet."}</div>)}
@@ -2879,7 +2915,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
         <div className="table-scroll">
           <table>
             <thead><tr>
-              <th>{tr("Inspection date")}</th><th>{tr("Villa")}</th><th>{tr("Checked by")}</th><th>{tr("Condition")}</th><th>{tr("Notes")}</th><th>{uiLanguage==='el'?'Φωτογραφία':'Photo'}</th>
+              <th>{tr("Inspection date")}</th><th>{tr("Villa")}</th><th>{tr("Checked by")}</th><th>{tr("Condition")}</th><th>{tr("Notes")}</th><th>{uiLanguage==='el'?'Αρχεία':'Attachments'}</th>
             </tr></thead>
             <tbody>{visibleHistory.map((item) => {
               const villaName = item.house_name || villas.find((villa) => String(villa.id) === String(item.house))?.name || `Villa #${item.house}`;
@@ -2894,7 +2930,7 @@ function WeeklyOperationsPage({ kind, token, villas }) {
                 <td><strong>{villaName}</strong></td>
                 <td>{item.checked_by || "—"}</td>
                 <td><span style={{ color: conditionColor, fontWeight: 600 }}>{conditionLabel}</span></td>
-                <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td><td>{item.photo?<a href={item.photo} target="_blank" rel="noreferrer" className="text-teal-700 underline">{uiLanguage==='el'?'Προβολή':'View photo'}</a>:"—"}</td>
+                <td style={{ maxWidth: 380, whiteSpace: "normal", overflowWrap: "anywhere" }}>{item.notes || "—"}</td><td><VisitMediaHistory record={item}/></td>
               </tr>;
             })}</tbody>
           </table>
@@ -3168,7 +3204,27 @@ export default function App() {
     () => localStorage.getItem("pk_access_token")
   );
 
-  const [activePage, setActivePage] = useState("overview");
+  const [identity, setIdentity] = useState(null);
+  const [identityError, setIdentityError] = useState("");
+  const [identityRetry, setIdentityRetry] = useState(0);
+  const verified = identity?.token === token && Boolean(token);
+  const technician = verified && identity.role === "technician";
+  const [requestedPage, setActivePage] = useState("overview");
+  const activePage = technician && !["houseChecks", "waterMeasurements"].includes(requestedPage) ? "houseChecks" : requestedPage;
+  const [weeklyRefresh, setWeeklyRefresh] = useState(0);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    setIdentityError("");
+    apiRequest("/auth/me/", {}, token).then(user => {
+      if (cancelled) return;
+      if (!["technician", "business"].includes(user?.role) || !user.username) throw new Error("Invalid account role response.");
+      setData(emptyData); setEndpointErrors([]); setEntryPage(null);
+      setActivePage(user.role === "technician" ? "houseChecks" : "overview");
+      setIdentity({ ...user, token });
+    }).catch(err => { if (!cancelled) setIdentityError(err.message || "Unable to verify account."); });
+    return () => { cancelled = true; };
+  }, [token, identityRetry]);
   const [storageVisit, setStorageVisit] = useState(0);
   const [entryPage,setEntryPage]=useState(null);
   const [data, setData] = useState(emptyData);
@@ -3304,12 +3360,16 @@ export default function App() {
     localStorage.removeItem("pk_refresh_token");
 
     setToken(null);
+    setIdentity(null);
+    setIdentityError("");
+    setEntryPage(null);
+    setActivePage("overview");
     setData(emptyData);
     setEndpointErrors([]);
   }
 
   async function exportBusinessOverview() {
-    if (!token || overviewExporting) return;
+    if (!verified || technician || overviewExporting) return;
     setOverviewExporting(true);
     setError("");
     try {
@@ -3337,7 +3397,7 @@ export default function App() {
   }
 
   async function loadDashboard() {
-    if (!token) return;
+    if (!verified || technician) return;
 
     setLoading(true);
     setError("");
@@ -3385,11 +3445,11 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (token) loadDashboard();
+    if (verified && !technician) loadDashboard();
 
     // loadDashboard is intentionally triggered when the login token changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [token, verified, technician]);
 
   // Financial calculations.
   const totals = useMemo(() => {
@@ -3739,6 +3799,13 @@ export default function App() {
     );
   }
 
+  if (!verified) {
+    return <main className="main-area" style={{padding:24}}><section className="panel" style={{padding:24}}>
+      <h2>{identityError || "Verifying account..."}</h2>
+      {identityError && <button className="refresh-button" onClick={() => setIdentityRetry(v => v + 1)}>{tr("Refresh")}</button>}
+      <button className="refresh-button" onClick={logout}>{tr("Sign out")}</button>
+    </section></main>;
+  }
   const currentPage = activePage === "storage" ? { title: "Storage Manager" } : activePage === "companyGas" ? { title: "Company Gas" } : activePage === "houseChecks"
     ? { title: "House Checks" }
     : activePage === "waterMeasurements"
@@ -3759,7 +3826,7 @@ export default function App() {
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
           <button type="button" className="brand-home" title={tr("Overview")} aria-label={`PAROS KATOIKIA — ${tr("Overview")}`} aria-current={activePage === "overview" && !entryPage ? "page" : undefined} onClick={() => {
-            setEntryPage(null); setActivePage("overview"); setSidebarOpen(false);
+            setEntryPage(null); setActivePage(technician ? "houseChecks" : "overview"); setSidebarOpen(false);
           }}>
             <span className="brand-mark">PK</span>
             <span className="brand-home-text">
@@ -3779,7 +3846,7 @@ export default function App() {
 
 
         <nav className="side-nav">
-          {navigation.map(({ id, label, icon: Icon, group }) => (
+          {(technician ? navigation.filter(item => ["houseChecks", "waterMeasurements"].includes(item.id)) : navigation).map(({ id, label, icon: Icon, group }) => (
             <div key={id}>{group && <div className="nav-caption">{tr(group)}</div>}<button
               key={id}
               title={tr(label)} aria-label={tr(label)} aria-current={activePage === id ? "page" : undefined} className={`nav-item ${activePage === id ? "active" : ""}`}
@@ -3829,7 +3896,7 @@ export default function App() {
 
             <button
               className="icon-button"
-              onClick={loadDashboard}
+              onClick={technician ? () => setWeeklyRefresh(v => v + 1) : loadDashboard}
               title="Refresh data"
             >
               <RefreshCw size={18} />
@@ -3841,7 +3908,7 @@ export default function App() {
           </div>
         </header>
 
-        <EntryContext.Provider value={setEntryPage}><div className="page-content">
+        <EntryContext.Provider value={technician ? null : setEntryPage}><div className="page-content">
           {error && (
             <div className="error-banner">
               <CircleAlert size={18} />
@@ -3872,7 +3939,7 @@ export default function App() {
             </div>
           )}
 
-          {entryPage ? <RecordEntry key={entryPage} page={entryPage} data={data} apiRequest={apiRequest} onClose={()=>setEntryPage(null)} onSaved={loadDashboard}/> : activePage === "storage" ? (
+          {!technician && entryPage ? <RecordEntry key={entryPage} page={entryPage} data={data} apiRequest={apiRequest} onClose={()=>setEntryPage(null)} onSaved={loadDashboard}/> : activePage === "storage" ? (
             <StorageManager key={storageVisit} data={data} apiRequest={apiRequest} onRefresh={loadDashboard}/>
           ) : activePage === "companyGas" ? (
             <CompanyGasPage token={token} employees={data.employees} />
@@ -3880,6 +3947,8 @@ export default function App() {
             <ImportantJobsPage token={token} customers={data.customers} />
           ) : activePage === "houseChecks" || activePage === "waterMeasurements" ? (
             <WeeklyOperationsPage
+              key={`${token}-${activePage}-${weeklyRefresh}`}
+              technicianUsername={technician ? identity.username : ""}
               kind={activePage === "waterMeasurements" ? "water" : "house"}
               token={token}
               villas={data.villas}
@@ -4749,18 +4818,14 @@ export default function App() {
               items={employeePerformanceData.map((item) => ({ ...item, name: item.name }))}
               tableColumns={[
                 { label: "Employee", key: "name" },
-                { label: "Department", key: "department" },
-                { label: "Salary type", key: "salaryType" },
-                { label: "Salary", key: "salaryDisplay" },
-                ...[["IKA / month", "ika"], ["IKA Gift / month", "ikaGifts"]].map(([label, key]) => ({label, render: item => endpointErrors.some(error => error.key === key) ? "—" : money(data[key].filter(record => String(relationId(record.employee)) === String(item.id) && record.period?.slice(0,7) === getTodayLocalDate().slice(0,7)).reduce((sum, record) => sum + number(record.amount), 0))})),
-                { label: "Direct work revenue", render: (item) => money(item.revenue - item.subscriptionRevenue) },
-                { label: "Subscription revenue", render: (item) => endpointErrors.some(error => ["programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? "—" : money(item.subscriptionRevenue) },
-                { label: "Revenue earned", render: (item) => endpointErrors.some(error => ["programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? "—" : money(item.revenue) },
+                { label: "Hourly Wage", render: item => item.hourlyWage == null ? "—" : money(item.hourlyWage) },
+                { label: "Social Security Contributions / month", render: item => endpointErrors.some(error => ["ika", "ikaGifts"].includes(error.key)) ? "—" : money(["ika", "ikaGifts"].reduce((total, key) => total + data[key].filter(record => String(relationId(record.employee)) === String(item.id) && record.period?.slice(0,7) === getTodayLocalDate().slice(0,7)).reduce((sum, record) => sum + number(record.amount), 0), 0)) },
+                { label: "Total Revenue", render: (item) => endpointErrors.some(error => ["programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? "—" : money(item.revenue) },
                 { label: "Net profit", render: (item) => endpointErrors.some((error) => ["ika", "ikaGifts", "companyGas", "programs", "services", "departments", "villas", "workEntries"].includes(error.key)) ? "—" : money(item.grossProfit) },
               ]}
               searchPlaceholder={tr("Search employees, departments or salary type...")}
               chartSearchPlaceholder={tr("Search employee charts...")}
-              revenueLabel={tr("Revenue earned")}
+              revenueLabel={tr("Total Revenue")}
               expenseLabel={tr("Salary cost + IKA + gifts + fuel")}
               grossLabel={tr("Net profit")}
               onRefresh={loadDashboard}

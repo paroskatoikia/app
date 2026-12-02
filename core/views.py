@@ -6,8 +6,9 @@ from rest_framework.exceptions import ValidationError as APIValidationError
 
 # Create your views here.
 from rest_framework import viewsets, mixins
-from rest_framework.permissions import IsAuthenticated
+from .permissions import BusinessAccess, TechnicianReadAccess, TechnicianEntryAccess, is_technician
 from rest_framework.decorators import action
+from rest_framework.parsers import JSONParser, FormParser, MultiPartParser
 
 
 from .models import (
@@ -42,7 +43,7 @@ from .serializers import (
 
 
 class BaseModelViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [BusinessAccess]
 
     def perform_create(self, serializer):
         try:
@@ -237,7 +238,7 @@ class WorkEntryViewSet(BaseModelViewSet):
 
 
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
+from .permissions import BusinessAccess, TechnicianReadAccess, TechnicianEntryAccess, is_technician
 
 from .models import Supplier, SupplierPayment, CustomerPayment
 
@@ -251,7 +252,7 @@ from .serializers import (
 class SupplierViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     queryset = Supplier.objects.all().order_by("name")
     serializer_class = SupplierSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [BusinessAccess]
 
 
 class SupplierPaymentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
@@ -272,7 +273,7 @@ class SupplierPaymentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelView
         .order_by("-payment_date", "-id")
     )
     serializer_class = SupplierPaymentSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [BusinessAccess]
     filterset_fields = {"supplier": ["exact"], "invoice": ["exact", "isnull"], "payment_date": ["exact"]}
     search_fields = ["supplier__name", "invoice__invoice_number", "reference", "notes"]
     ordering_fields = ["payment_date", "amount"]
@@ -296,7 +297,7 @@ class CustomerPaymentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelView
         .order_by("-payment_date", "-id")
     )
     serializer_class = CustomerPaymentSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [BusinessAccess]
     filterset_fields = {"customer": ["exact"], "invoice": ["exact", "isnull"], "payment_date": ["exact"]}
     search_fields = ["customer__name", "invoice__invoice_number", "reference", "notes"]
     ordering_fields = ["payment_date", "amount"]
@@ -327,7 +328,7 @@ class DepartmentCostViewSet(BaseModelViewSet):
 
 
 class VillaFinancialSummaryViewSet(viewsets.ReadOnlyModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [BusinessAccess]
     queryset = VillaFinancialSummary.objects.select_related("house").all()
     serializer_class = VillaFinancialSummarySerializer
     filterset_fields = ["house", "period_type", "period_start"]
@@ -335,7 +336,7 @@ class VillaFinancialSummaryViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class DepartmentFinancialSummaryViewSet(viewsets.ReadOnlyModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [BusinessAccess]
     queryset = DepartmentFinancialSummary.objects.select_related(
         "department",
         "house",
@@ -367,7 +368,28 @@ from .serializers import HouseInspectionSerializer
 
 
 class HouseInspectionViewSet(BaseModelViewSet):
-    queryset = HouseInspection.objects.select_related("house").all()
+    permission_classes = [TechnicianEntryAccess]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if is_technician(self.request.user):
+            qs = qs.filter(house__is_company_property=False, house__customer__isnull=False)
+        return qs
+
+    def perform_create(self, serializer):
+        if is_technician(self.request.user):
+            house = serializer.validated_data['house']
+            if house.is_company_property or not house.customer_id:
+                raise APIValidationError({'house': 'Select a customer villa.'})
+            try:
+                serializer.save(checked_by=self.request.user.get_username())
+            except ModelValidationError as exc:
+                raise APIValidationError(getattr(exc, "message_dict", exc.messages))
+        else:
+            super().perform_create(serializer)
+
+    queryset = HouseInspection.objects.select_related("house").prefetch_related("attachments").all()
     serializer_class = HouseInspectionSerializer
 
     filterset_fields = ["house", "condition"]
@@ -376,7 +398,7 @@ class HouseInspectionViewSet(BaseModelViewSet):
 
 
 class WeeklyChecksView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [TechnicianReadAccess]
 
     def get(self, request):
         now = timezone.now()
@@ -386,13 +408,13 @@ class WeeklyChecksView(APIView):
         houses = House.objects.select_related("customer").filter(is_company_property=False, customer__isnull=False)
 
         municipal_dates = dict(
-            HouseWaterReading.objects.values("house_id")
+            HouseWaterReading.objects.filter(reading_date__lte=now).values("house_id")
             .annotate(last_date=Max("reading_date"))
             .values_list("house_id", "last_date")
         )
 
         tank_dates = dict(
-            HouseWaterTankReading.objects.values("tank__house_id")
+            HouseWaterTankReading.objects.filter(reading_date__lte=now).values("tank__house_id")
             .annotate(last_date=Max("reading_date"))
             .values_list("tank__house_id", "last_date")
         )
@@ -444,7 +466,7 @@ class WeeklyChecksView(APIView):
             results.append({
                 "house_id": house.id,
                 "house_name": house.name,
-                "customer_name": house.customer.name,
+                "customer_name": "" if is_technician(request.user) else house.customer.name,
                 "area": house.area,
                 "last_water_check": (
                     last_water.isoformat() if last_water else None
@@ -474,6 +496,7 @@ class WeeklyChecksView(APIView):
         results.sort(
             key=lambda item: (
                 status_order[item["status"]],
+                min(item["last_house_check"] or "", item["last_water_check"] or ""),
                 item["house_name"].lower(),
             )
         )
@@ -515,7 +538,7 @@ class ImportantJobReminderViewSet(
 
     serializer_class = ImportantJobReminderSerializer
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [BusinessAccess, IsAdminUser]
 
     def get_queryset(self):
 
@@ -614,7 +637,7 @@ class CompanyGasViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 
     serializer_class = CompanyGasSerializer
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [BusinessAccess, IsAdminUser]
 
     queryset = Company_Gas.objects.select_related(
         "employee",
@@ -678,7 +701,7 @@ from .models import IKA, IkaGift
 from .serializers import IKASerializer, IkaGiftSerializer
 
 class IKAViewSet(BaseModelViewSet):
-    permission_classes = [IsAdminUser]
+    permission_classes = [BusinessAccess, IsAdminUser]
     queryset = IKA.objects.filter(period__isnull=False).select_related("employee")
     serializer_class = IKASerializer
     filterset_fields = ["employee", "period"]
@@ -686,3 +709,4 @@ class IKAViewSet(BaseModelViewSet):
 class IkaGiftViewSet(IKAViewSet):
     queryset = IkaGift.objects.filter(period__isnull=False).select_related("employee")
     serializer_class = IkaGiftSerializer
+

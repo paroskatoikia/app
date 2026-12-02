@@ -3,7 +3,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from django.db import transaction, IntegrityError
 from django.core.exceptions import ValidationError
 from rest_framework.views import APIView
-from rest_framework.permissions import IsAuthenticated
+from .permissions import BusinessAccess
 from rest_framework.response import Response
 from .models import StorageProduct, StorageReceipt, StorageMovement, Supplier
 from .material_billing import money, average_purchase_cost
@@ -12,7 +12,7 @@ from django.utils import timezone
 
 
 class StorageManagerView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [BusinessAccess]
 
     def get(self, request):
         try:

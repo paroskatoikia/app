@@ -40,6 +40,7 @@ from .models import (
     DepartmentFinancialSummary,
     HouseInfo,
     HouseTechnician,
+    VisitAttachment,
     HouseWaterReading,
     HouseWaterTank,
     HouseWaterTankReading,
@@ -1134,8 +1135,38 @@ class HouseTechnicianAdmin(admin.ModelAdmin):
 # WATER: MUNICIPAL METER AND SOURCE SWITCHES
 # ==================================================
 
+class VisitAttachmentInline(admin.TabularInline):
+    model = VisitAttachment
+    fields = ("file", "created_at")
+    readonly_fields = ("file", "created_at")
+    extra = 0
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class InspectionAttachmentInline(VisitAttachmentInline):
+    fk_name = "inspection"
+
+
+class WaterReadingAttachmentInline(VisitAttachmentInline):
+    fk_name = "water_reading"
+
+
+class TankReadingAttachmentInline(VisitAttachmentInline):
+    fk_name = "tank_reading"
+
+
 @admin.register(HouseWaterReading)
 class HouseWaterReadingAdmin(admin.ModelAdmin):
+    inlines = [WaterReadingAttachmentInline]
     list_display = ("house", "reading_date", "meter_litres", "consumed_since_previous", "daily_average", "checked_by")
     list_filter = ("house", "reading_date")
     search_fields = ("house__name", "checked_by", "notes")
@@ -1198,6 +1229,7 @@ class HouseWaterTankAdmin(admin.ModelAdmin):
 
 @admin.register(HouseWaterTankReading)
 class HouseWaterTankReadingAdmin(admin.ModelAdmin):
+    inlines = [TankReadingAttachmentInline]
     list_display = ("tank", "reading_date", "visual_level", "estimated_remaining", "checked_by")
     list_filter = ("visual_level", "reading_date")
     search_fields = ("tank__house__name", "tank__name", "checked_by")
@@ -1356,6 +1388,7 @@ from .models import HouseInspection
 
 @admin.register(HouseInspection)
 class HouseInspectionAdmin(admin.ModelAdmin):
+    inlines = [InspectionAttachmentInline]
     list_display = (
         "house",
         "inspection_date",
