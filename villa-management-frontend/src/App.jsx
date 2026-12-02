@@ -2568,19 +2568,53 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
   const [checkedAt, setCheckedAt] = useState(nowValue);
   const [attachments, setAttachments] = useState([]);
   useEffect(() => { setAttachments([]); }, [isWater, selectedHouse]);
-  function addAttachments(event) {
-    const files = Array.from(event.target.files || []);
-    event.target.value = "";
-    if (!files.length) return;
-    if (attachments.length + files.length > 20) { setError("Maximum 20 attachments per record."); return; }
-    for (const file of files) {
-      const ext = file.name.split(".").pop().toLowerCase();
-      const video = ["mp4", "mov", "webm"].includes(ext);
-      if (!video && !["jpg", "jpeg", "png", "webp", "heic", "heif"].includes(ext)) { setError(`Unsupported file: ${file.name}`); return; }
-      if (!file.size || file.size > (video ? 50 : 10) * 1024 * 1024) { setError(`Invalid file size: ${file.name} (maximum ${video ? 50 : 10} MiB).`); return; }
-    }
+  const [preparing, setPreparing] = useState(false);
+  async function addAttachments(event) {
+    const input = event.currentTarget;
+    const files = Array.from(input.files || []);
+    if (!files.length || preparing || saving) return;
+    if (attachments.length + files.length > 20) { setError("Maximum 20 attachments per record."); input.value = ""; return; }
+    setPreparing(true);
     setError("");
-    setAttachments(previous => [...previous, ...files]);
+    const feedback = toast.loading(uiLanguage === "el" ? "Προετοιμασία αρχείων…" : "Preparing attachments…");
+    try {
+      const prepared = [];
+      for (const file of files) {
+        const ext = file.name.split(".").pop().toLowerCase();
+        const video = ["mp4", "mov", "webm"].includes(ext);
+        const types = {jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",heic:"image/heic",heif:"image/heif",mp4:"video/mp4",mov:"video/quicktime",webm:"video/webm"};
+        if (!types[ext]) throw new Error(`Unsupported file: ${file.name}`);
+        if (!file.size || file.size > (video ? 50 : 40) * 1048576) throw new Error(`Invalid file size: ${file.name} (maximum ${video ? 50 : 40} MiB before preparation).`);
+        let bytes;
+        try { bytes = await file.arrayBuffer(); } catch { throw new Error(uiLanguage === "el" ? `Αδυναμία ανάγνωσης αρχείου: ${file.name}` : `Cannot read ${file.name}. Download it to your phone and select it again.`); }
+        let blob = new Blob([bytes], {type: types[ext]});
+        let outputExt = ext;
+        if (!video && !["heic", "heif"].includes(ext)) {
+          const url = URL.createObjectURL(blob);
+          try {
+            const image = new Image();
+            await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+            const scale = Math.min(1, 1920 / Math.max(image.naturalWidth, image.naturalHeight));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const jpeg = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.85));
+            if (jpeg && jpeg.size && (jpeg.size < blob.size || scale < 1)) { blob = jpeg; outputExt = "jpg"; }
+            canvas.width = canvas.height = 1;
+          } catch { /* Keep the locally copied original if decoding is unavailable. */ }
+          finally { URL.revokeObjectURL(url); }
+        }
+        if (blob.size > (video ? 50 : 10) * 1048576) throw new Error(`File too large after preparation: ${file.name}`);
+        const unique = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        prepared.push(new File([blob], `visit-${unique}.${outputExt}`, {type: blob.type, lastModified: file.lastModified}));
+      }
+      setAttachments(previous => [...previous, ...prepared]);
+      toast.success(uiLanguage === "el" ? "Τα αρχεία είναι έτοιμα" : "Attachments ready", {id: feedback});
+    } catch (err) { setError(err.message); saveFeedbackError(feedback, err); }
+    finally { input.value = ""; setPreparing(false); }
   }
   const photoBody = values => {
     const body = new FormData();
@@ -2750,7 +2784,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
 
   async function submit(event) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || preparing) return;
     setError(""); setNotice("");
     if (!selectedHouse || !localIso) { setError("Select a villa and valid date."); saveFeedbackError(undefined, tr("Select a villa and valid date.")); return; }
     if (new Date(localIso).getTime() > Date.now()) { setError("Check date cannot be in the future."); saveFeedbackError(undefined, tr("Check date cannot be in the future.")); return; }
@@ -2814,7 +2848,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
           {isMissing ? (item[dateField] ? tr("Overdue") : tr("Never checked")) : tr("Checked")}
         </span></td>
         <td><button type="button" className="refresh-button" onClick={() => {
-          setSelectedHouse(String(item.house_id)); setCheckedAt(nowValue());
+          if (preparing || saving) return; setSelectedHouse(String(item.house_id)); setCheckedAt(nowValue());
           document.getElementById("weekly-record-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
         }}>{tr("Record check")}</button></td>
       </tr>)}</tbody></table></div> : <div className="empty-state">{isMissing ? (!query.trim() ? nextCheckText : tr("No houses match your search.")) : tr("No houses match your search.")}</div>}
@@ -2858,7 +2892,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
         <div style={{ border: "1px solid #dfe7ea", borderRadius: 12, padding: "24px", background: "#fff" }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,260px),1fr))", gap: 20 }}>
             <label style={operationLabelStyle}>{tr("Villa")} <span style={{ color: "#b55d53" }}>*</span>
-              <select className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60" required value={selectedHouse} onChange={(e) => { setSelectedHouse(e.target.value); setForm((prev) => ({ ...prev, tank: "" })); }}>
+              <select className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60" disabled={saving || preparing} required value={selectedHouse} onChange={(e) => { setSelectedHouse(e.target.value); setForm((prev) => ({ ...prev, tank: "" })); }}>
                 <option value="">{tr("Select a villa")}</option>{villas.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
               </select>
             </label>
@@ -2903,20 +2937,22 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
             <strong>{uiLanguage === "el" ? "Φωτογραφίες και βίντεο (προαιρετικά)" : "Photos and videos (optional)"} · {attachments.length}/20</strong>
             <div style={{display:"grid",gap:10,padding:16,border:"1px dashed #80aaa4",borderRadius:10,background:"#f0f8f7"}}>
               <UploadCloud size={30}/>
-              <label>{uiLanguage === "el" ? "Επιλογή αρχείων" : "Choose files"}<input style={operationInputStyle} type="file" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.mp4,.mov,.webm" disabled={saving} onChange={addAttachments}/></label>
-              <label>{uiLanguage === "el" ? "Λήψη φωτογραφίας" : "Take photo"}<input style={operationInputStyle} type="file" accept="image/*" capture="environment" disabled={saving} onChange={addAttachments}/></label>
-              <label>{uiLanguage === "el" ? "Λήψη βίντεο" : "Record video"}<input style={operationInputStyle} type="file" accept="video/*" capture="environment" disabled={saving} onChange={addAttachments}/></label>
+              <label>{uiLanguage === "el" ? "Επιλογή φωτογραφιών" : "Choose from gallery"}<input style={operationInputStyle} type="file" multiple accept="image/*,.heic,.heif" disabled={saving || preparing} onChange={addAttachments}/></label>
+              <label>{uiLanguage === "el" ? "Λήψη φωτογραφίας" : "Take photo"}<input style={operationInputStyle} type="file" accept="image/*" capture="environment" disabled={saving || preparing} onChange={addAttachments}/></label>
+              <label>{uiLanguage === "el" ? "Λήψη βίντεο" : "Record video"}<input style={operationInputStyle} type="file" accept="video/*" capture="environment" disabled={saving || preparing} onChange={addAttachments}/></label>
+              <label>{uiLanguage === "el" ? "Επιλογή βίντεο" : "Choose videos"}<input style={operationInputStyle} type="file" multiple accept="video/*" disabled={saving || preparing} onChange={addAttachments}/></label>
+              {preparing && <small role="status">{uiLanguage === "el" ? "Προετοιμασία αρχείων…" : "Preparing attachments…"}</small>}
               <small>{tr("10 MiB / photo · 50 MiB / video")}</small>
               {isWater && form.method === "both" && <small>{tr("Attachments will be saved with both readings.")}</small>}
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}>
-              {attachments.map((file,index) => <VisitFilePreview key={`${file.name}-${file.lastModified}-${index}`} file={file} disabled={saving} onRemove={() => setAttachments(previous => previous.filter((_,i) => i !== index))}/>)}
+              {attachments.map((file,index) => <VisitFilePreview key={`${file.name}-${file.lastModified}-${index}`} file={file} disabled={saving || preparing} onRemove={() => setAttachments(previous => previous.filter((_,i) => i !== index))}/>)}
             </div>
           </div>
           </div>
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 8, paddingTop: 20, borderTop: "1px solid #dfe7ea" }}>
-          <button type="submit" className="primary-button" disabled={saving} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9, background: "#24564e", color: "white", padding: "11px 22px", borderRadius: 7 }}>
+          <button type="submit" className="primary-button" disabled={saving || preparing} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9, background: "#24564e", color: "white", padding: "11px 22px", borderRadius: 7 }}>
             {saving ? <RefreshCw size={17}/> : <CheckCircle2 size={18}/>} {saving ? tr("Saving record...") : isWater ? tr("Save measurement") : tr("Save house check")}
           </button>
         </div>
