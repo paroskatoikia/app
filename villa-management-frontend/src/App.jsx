@@ -397,6 +397,17 @@ const greek = {
   "Villa Management": "Διαχείριση κατοικιών"
 };
 function tr(value) { return uiLanguage === "el" && typeof value === "string" ? (greek[value] || value) : value; }
+function saveFeedbackStart() {
+  return toast.loading(uiLanguage === "el" ? "Αποθήκευση σε εξέλιξη…" : "Saving your record…", {description: uiLanguage === "el" ? "Παρακαλώ περιμένετε." : "Please wait while your data is submitted."});
+}
+function saveFeedbackSuccess(id) {
+  toast.success(uiLanguage === "el" ? "Η καταχώριση αποθηκεύτηκε επιτυχώς!" : "Record saved successfully!", {id, duration: 4500});
+  requestAnimationFrame(() => window.scrollTo({top: 0, behavior: "smooth"}));
+}
+function saveFeedbackError(id, error) {
+  toast.error(uiLanguage === "el" ? "Η αποθήκευση απέτυχε" : "Unable to save record", {id, duration: 12000, description: String(error?.message || error || (uiLanguage === "el" ? "Άγνωστο σφάλμα" : "Unknown error"))});
+}
+
 const addModels = {
   villas: ["house", "Add Villa"], customers: ["customer", "Add Customer"],
   suppliers: ["supplier", "Add Supplier"], employees: ["employee", "Add Employee"],
@@ -2077,7 +2088,7 @@ function RecordEntry({page,data,apiRequest,onClose,onSaved}) {
  const isInvoice=endpoint==="/invoices/";
  function visible(x,row){if(isInvoice&&x.key==="ownership"&&page!=="invoices")return false;if(isInvoice&&["house","customer_ui"].includes(x.key))return row.ownership==="customer";if(page==="villas"&&x.key==="customer")return !row.is_company_property;if(page==="employees"&&["hourly_rate","daily_rate","monthly_salary"].includes(x.key))return x.key===({hourly:"hourly_rate",daily:"daily_rate",monthly:"monthly_salary"}[row.salary_type]);return true;}
  function change(i,key,value){setRows(old=>old.map((r,j)=>j!==i?r:{...r,[key]:value,...(key==="customer_ui"||key==="ownership"?{house:""}:{}),...(key==="is_company_property"?{customer:""}:{})}));}
- async function submit(e){e.preventDefault();if(busy)return;setBusy(true);setError("");try{const payload=rows.map(row=>{const result={};for(const x of fields){if(x.key==="customer_ui"||(!visible(x,row)&&x.key!=="ownership"))continue;const v=row[x.key];if(v!==""&&v!==null)result[x.key]=v;}if(isInvoice&&row.ownership==="company")result.house=null;if(page==="villas"&&row.is_company_property)result.customer=null;if(endpoint.includes("work-entries"))result.ownership="customer";return result;});let body;if(page==="groupedWork")body=JSON.stringify(payload);else if(fields.some(x=>x.type==="file")){body=new FormData();for(const [k,v] of Object.entries(payload[0]))if(v!==null)body.append(k,v);}else body=JSON.stringify(payload[0]);await apiRequest(endpoint,{method:"POST",body});toast.success(uiLanguage === "el" ? "Η καταχώριση αποθηκεύτηκε" : "Record saved");onClose();await onSaved();}catch(e){setError(e.message);}finally{setBusy(false);}}
+ async function submit(e){e.preventDefault();if(busy)return;setBusy(true);setError("");const feedback=saveFeedbackStart();try{const payload=rows.map(row=>{const result={};for(const x of fields){if(x.key==="customer_ui"||(!visible(x,row)&&x.key!=="ownership"))continue;const v=row[x.key];if(v!==""&&v!==null)result[x.key]=v;}if(isInvoice&&row.ownership==="company")result.house=null;if(page==="villas"&&row.is_company_property)result.customer=null;if(endpoint.includes("work-entries"))result.ownership="customer";return result;});let body;if(page==="groupedWork")body=JSON.stringify(payload);else if(fields.some(x=>x.type==="file")){body=new FormData();for(const [k,v] of Object.entries(payload[0]))if(v!==null)body.append(k,v);}else body=JSON.stringify(payload[0]);await apiRequest(endpoint,{method:"POST",body});onClose();saveFeedbackSuccess(feedback);await onSaved();}catch(e){setError(e.message);saveFeedbackError(feedback,e);}finally{setBusy(false);}}
  const control={width:"100%",boxSizing:"border-box",padding:"11px 12px",border:"1px solid #d0d5dd",borderRadius:7,background:"white",color:"#172b3a",font:"inherit",minHeight:44};
  const label={display:"grid",gap:7,fontSize:13,fontWeight:600,color:"#344054",minWidth:0};
  return <section style={{maxWidth:1080,margin:"0 auto",display:"grid",gap:16}}><div><button className="refresh-button" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {tr("Back")}</button></div><div style={{border:"1px solid #dbe5e7",borderRadius:16,overflow:"hidden",background:"#f8fafb",boxShadow:"0 12px 36px #123b4612"}}><EntryHeader title={addModels[page]?.[1]||"Add record"}/><form onSubmit={submit} style={{padding:"clamp(16px,3vw,30px)"}}><fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>{rows.map((row,i)=><section key={i} style={{padding:24,background:"white",border:"1px solid #dfe7ea",borderRadius:12,marginBottom:16}}>{page==="groupedWork"&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:16}}><strong>{tr("Work entry")} {i+1}</strong>{rows.length>1&&<button type="button" className="refresh-button" onClick={()=>setRows(r=>r.filter((_,j)=>j!==i))}>{tr("Remove")}</button>}</div>}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:20}}>{fields.filter(x=>visible(x,row)).map(x=>{let options=x.options||[];if(isInvoice&&x.key==="house")options=opts(villas.filter(v=>String(relationId(v.customer))===row.customer_ui));return <label key={x.key} style={{...label,...(["textarea","file"].includes(x.type)?{gridColumn:"1 / -1"}:{})}}>{tr(x.label)}{x.required?" *":""}{x.type==="select"?<select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}><option value="">{tr("Select")}</option>{options.map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</select>:x.type==="textarea"?<textarea style={{...control,minHeight:90}} required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>:x.type==="checkbox"?<input type="checkbox" checked={!!row[x.key]} onChange={e=>change(i,x.key,e.target.checked)}/>:x.type==="file"?<div style={{display:"grid",justifyItems:"center",gap:10,padding:28,border:"1px dashed #80aaa4",borderRadius:10,background:"#f0f8f7",color:"#24564e"}}><UploadCloud size={38}/>{tr("Choose receipt")}<input type="file" accept={page==="companyGas"?".pdf":".pdf,image/*"} style={control} onChange={e=>change(i,x.key,e.target.files[0]||null)}/></div>:<input style={control} lang="en-GB" type={x.type} required={x.required} min={x.type==="number"?0:undefined} step={x.type==="number"?"0.01":undefined} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>}</label>})}</div></section>)}{page==="groupedWork"&&<button type="button" className="refresh-button" disabled={rows.length>=50} onClick={()=>setRows(r=>[...r,blank()])}>+ {tr("Add row")}</button>}{(error)&&<p role="alert" style={{padding:16,background:"#fee2e2",color:"#991b1b",borderRadius:10}}>{error}</p>}<div style={{display:"flex",justifyContent:"flex-end",gap:12,marginTop:24,paddingTop:20,borderTop:"1px solid #dfe7ea"}}><button type="button" className="refresh-button" onClick={onClose}>{tr("Cancel")}</button><button type="submit" className="primary-button" disabled={busy} style={{background:"#24564e",color:"white",padding:"11px 22px",borderRadius:7}}><CheckCircle2 size={18}/> {tr(busy?"Saving...":"Save record")}</button></div></fieldset></form></div></section>;
@@ -2101,9 +2112,9 @@ function PaymentEntryForm({kind,data,ready,apiRequest,onRefresh,onClose}) {
   const selected=options.find(i=>String(i.id)===invoice);
   const valid=ready && party && date && Number.isFinite(Number(amount)) && cents(amount)>0 && (mode!=="invoice" || (selected && cents(amount)<=selected.remaining));
   async function submit(e){
-    e.preventDefault(); if(!valid||busy)return; setBusy(true);setError("");
+    e.preventDefault(); if(!valid||busy)return; setBusy(true);setError("");const feedback=saveFeedbackStart();
     const body=new FormData();body.append(supplier?"supplier":"customer",party);body.append("payment_date",date);body.append("amount",amount);body.append("notes",notes);if(mode==="invoice")body.append("invoice",invoice);if(receipt)body.append("receipt",receipt);
-    try{await apiRequest(supplier?"/supplier-payments/":"/customer-payments/",{method:"POST",body});toast.success(uiLanguage === "el" ? "Η πληρωμή αποθηκεύτηκε" : "Payment saved");onClose();await onRefresh();}catch(e){setError(e.message);await onRefresh();}finally{setBusy(false);}
+    try{await apiRequest(supplier?"/supplier-payments/":"/customer-payments/",{method:"POST",body});onClose();saveFeedbackSuccess(feedback);await onRefresh();}catch(e){setError(e.message);saveFeedbackError(feedback,e);}finally{setBusy(false);}
   }
   const field={display:"grid",gap:7,fontWeight:600,fontSize:13,color:"#344054",minWidth:0};
   const control={width:"100%",boxSizing:"border-box",padding:"11px 12px",border:"1px solid #d0d5dd",borderRadius:7,background:"#fff",color:"#172b3a",font:"inherit",fontWeight:400,minHeight:44};
@@ -2739,10 +2750,12 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
 
   async function submit(event) {
     event.preventDefault();
+    if (saving) return;
     setError(""); setNotice("");
-    if (!selectedHouse || !localIso) { setError("Select a villa and valid date."); return; }
-    if (new Date(localIso).getTime() > Date.now()) { setError("Check date cannot be in the future."); return; }
+    if (!selectedHouse || !localIso) { setError("Select a villa and valid date."); saveFeedbackError(undefined, tr("Select a villa and valid date.")); return; }
+    if (new Date(localIso).getTime() > Date.now()) { setError("Check date cannot be in the future."); saveFeedbackError(undefined, tr("Check date cannot be in the future.")); return; }
     setSaving(true);
+    const feedback = saveFeedbackStart();
     try {
       if (!isWater) {
         await request("/house-inspections/", { method: "POST", body: photoBody({
@@ -2769,9 +2782,11 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
       setCheckedAt(nowValue());
       setForm((prev) => ({ ...prev, notes: "", water_notes: "", meter_litres: "" }));
       await load();
-      setNotice(`${title} saved successfully. The villa lists have been refreshed.`);
+      setNotice(uiLanguage === "el" ? "Η καταχώριση αποθηκεύτηκε επιτυχώς." : "Record saved successfully.");
+      saveFeedbackSuccess(feedback);
     } catch (err) {
       setError(err.message || "Could not save the check.");
+      saveFeedbackError(feedback, err);
     } finally {
       setSaving(false);
     }
@@ -3042,12 +3057,15 @@ function ImportantJobsPage({ token, customers }) {
   const chart = JOB_LEVELS.map(l => ({ ...l, value: pending.filter(j => j.importance === l.key).length }));
   const visible = (tab === 'pending' ? pending : completed).filter(j => `${j.customer_name} ${j.description}`.toLowerCase().includes(search.toLowerCase())).sort((a,b) => tab === 'pending' ? levelFor(b).score - levelFor(a).score || a.deadline.localeCompare(b.deadline) || a.id-b.id : String(b.completed_at || '').localeCompare(String(a.completed_at || '')));
   async function mutate(path, body, method='POST') {
+    if (busy) return;
     setBusy(true); setError('');
+    const feedback = saveFeedbackStart();
     try {
       const saved = await request(path, { method, ...(body ? {body:JSON.stringify(body)} : {}) });
       setJobs(old => [...old.filter(j => j.id !== saved.id), saved]);
       setEditing(null); setRevision(v => v+1);
-    } catch(err) { setError(err.message); }
+      saveFeedbackSuccess(feedback);
+    } catch(err) { setError(err.message); saveFeedbackError(feedback,err); }
     finally { setBusy(false); }
   }
   const field = {padding:'10px', border:'1px solid #d9e2d9', borderRadius:8, width:'100%', boxSizing:'border-box'};
@@ -3180,7 +3198,7 @@ function StorageManager({data, apiRequest, onRefresh}) {
   const input=(value,change,type='text')=><input className={control} lang="en-GB" type={type} step={type==='number'?'any':undefined} value={value} onChange={e=>change(e.target.value)}/>;
   const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
   const changeTab=v=>{setDate(today());setTab(v);setCat('');setSearch('');setInventoryPage(1);setRows([blank()]);setError('')};
-  const save=async payload=>{setBusy(true);setError('');try{await apiRequest('/storage/',{method:'POST',body:JSON.stringify(payload)});if(payload.action!=='selling_price')changeTab('Storage Overview');setName('');setNotes('');await load();await onRefresh();toast.success(t('Saved','Αποθηκεύτηκε'))}catch(e){setError(e.message)}finally{setBusy(false)}};
+  const save=async payload=>{if(busy)return;setBusy(true);setError('');const feedback=saveFeedbackStart();try{await apiRequest('/storage/',{method:'POST',body:JSON.stringify(payload)});if(payload.action!=='selling_price')changeTab('Storage Overview');setName('');setNotes('');await load();await onRefresh();saveFeedbackSuccess(feedback)}catch(e){setError(e.message);saveFeedbackError(feedback,e)}finally{setBusy(false)}};
   if(!db)return <div className="panel p-5">{error||t('Loading storage...','Φόρτωση αποθήκης...')} <button className={btn} onClick={load}>{t('Retry','Επανάληψη')}</button></div>;
   const categories=db.categories.map(([v,l])=>[v,t(cats[v]||v,l)]), unitOptions=db.units.map(([v,l])=>[v,t(units[v]||v,l)]);
   const product=id=>db.products.find(p=>String(p.id)===String(id));
@@ -3887,7 +3905,7 @@ export default function App() {
 
   return (
     <div className={`app-shell mobile-tables-${mobileTableMode} ${sidebarCompact ? "compact" : ""}`} >
-      <Toaster position="bottom-right" richColors closeButton />
+      <Toaster position="top-center" richColors closeButton />
       {sidebarOpen && (
         <button
           className="mobile-overlay"
