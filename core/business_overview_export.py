@@ -2,12 +2,16 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
+from tempfile import TemporaryFile
+from shutil import copyfileobj
+import logging
+from botocore.exceptions import BotoCoreError, ClientError
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 from xml.sax.saxutils import escape
 
 from django.conf import settings
-from django.http import HttpResponse
+from django.http import HttpResponse, FileResponse
 from django.utils import timezone
 
 from reportlab.lib import colors
@@ -24,6 +28,8 @@ from .models import (
     Customer, House, Employee, Department, Supplier,
     WorkEntry, VillaProgram, Invoice,
     CustomerPayment, SupplierPayment, Ownership, IKA, IkaGift, Company_Gas, DepartmentCost,
+    HouseInspection, HouseWaterReading, HouseWaterTankReading,
+    HouseWaterDelivery, HouseWaterBill, HouseElectricityBill,
 )
 
 from .customer_statement_export import _build_pdf, _display_date
@@ -383,6 +389,71 @@ def add_attachment(archive, folder, invoice):
             f"{folder}/MISSING_{invoice.pk}.txt",
             f"Attachment unavailable for invoice {invoice.invoice_number}",
         )
+
+
+def archive_file(archive, folder, field, stem):
+    if not field:
+        return
+    suffix = Path(field.name.replace("\\", "/")).suffix.lower()
+    suffix = suffix if suffix[1:].isalnum() and len(suffix) <= 12 else ""
+    destination = f"{folder}/{stem}{suffix}"
+    # Finish reading before creating a ZIP entry, so failed reads never
+    # leave a truncated attachment masquerading as a successful download.
+    try:
+        with TemporaryFile() as temporary:
+            with field.open("rb") as source:
+                copyfileobj(source, temporary, 1024 * 1024)
+            temporary.seek(0)
+            with archive.open(destination, "w", force_zip64=True) as target:
+                copyfileobj(temporary, target, 1024 * 1024)
+    except (OSError, ValueError, BotoCoreError, ClientError):
+        logging.getLogger(__name__).exception("Business export attachment failed: %s", field.name)
+        archive.writestr(destination + ".MISSING.txt", "Attachment could not be retrieved from storage. Retry the export or contact your administrator.")
+
+
+def archive_date(value):
+    if hasattr(value, "hour") and timezone.is_aware(value):
+        value = timezone.localtime(value)
+    return value.strftime("%Y-%m-%d")
+
+
+def add_customer_files(archive, folder, villas, invoices, today):
+    villa_ids = [villa.pk for villa in villas]
+    for subfolder in ("Invoices", "Checks/House_Checks", "Checks/Measurements"):
+        archive.writestr(f"{folder}/{subfolder}/", b"")
+    for invoice in invoices:
+        stem = f"{safe(invoice.house.name)}_{archive_date(invoice.invoice_date)}_Invoice_{safe(invoice.invoice_number)}_{invoice.pk}"
+        archive_file(archive, f"{folder}/Invoices", invoice.attachment, stem)
+    for model, relation, date_field, activity, subfolder in (
+        (HouseInspection, "house", "inspection_date", "HouseCheck", "House_Checks"),
+        (HouseWaterReading, "house", "reading_date", "WaterMeter", "Measurements"),
+        (HouseWaterTankReading, "tank__house", "reading_date", "WaterTank", "Measurements"),
+    ):
+        records = model.objects.filter(**{relation + "_id__in": villa_ids, date_field + "__date__lte": today}).select_related(relation).prefetch_related("attachments").order_by(date_field, "pk")
+        for record in records.iterator(chunk_size=100):
+            villa = record.tank.house if relation == "tank__house" else record.house
+            fields = [record.photo] + [item.file for item in record.attachments.all()]
+            seen = set()
+            sequence = 0
+            for field in fields:
+                if not field or field.name in seen:
+                    continue
+                seen.add(field.name)
+                sequence += 1
+                stem = f"{safe(villa.name)}_{archive_date(getattr(record, date_field))}_{activity}_{record.pk}_{sequence:03d}"
+                archive_file(archive, f"{folder}/Checks/{subfolder}", field, stem)
+    for model, relation, activity in (
+        (HouseWaterDelivery, "tank__house", "WaterDelivery"),
+        (HouseWaterBill, "house", "WaterBill"),
+        (HouseElectricityBill, "house", "ElectricityBill"),
+    ):
+        for record in model.objects.filter(**{relation + "_id__in": villa_ids}).select_related(relation).iterator(chunk_size=100):
+            villa = record.tank.house if relation == "tank__house" else record.house
+            day = record.delivery_date if relation == "tank__house" else (record.invoice_date or record.billing_to)
+            if day > today:
+                continue
+            stem = f"{safe(villa.name)}_{archive_date(day)}_{activity}_{record.pk}"
+            archive_file(archive, f"{folder}/Invoices", record.invoice_pdf, stem)
 
 
 def program_months(program, today):
@@ -902,7 +973,7 @@ def export_business_overview():
         ),
     ]
 
-    output = BytesIO()
+    output = TemporaryFile()
     root = f"Business_Overview_{today:%Y-%m-%d}"
 
     with ZipFile(output, "w", ZIP_DEFLATED, allowZip64=True) as archive:
@@ -1097,12 +1168,7 @@ def export_business_overview():
                 ],
             )
 
-            for invoice in customer_invoices[cid]:
-                add_attachment(
-                    archive,
-                    f"{folder}/Invoices",
-                    invoice,
-                )
+            add_customer_files(archive, folder, owned_villas, customer_invoices[cid], today)
 
         pdf_table(
             archive,
@@ -1440,10 +1506,8 @@ def export_business_overview():
             ),
         )
 
-    response = HttpResponse(
-        output.getvalue(),
-        content_type="application/zip",
-    )
+    output.seek(0)
+    response = FileResponse(output, content_type="application/zip")
 
     response["Content-Disposition"] = (
         f'attachment; filename="{root}.zip"'
