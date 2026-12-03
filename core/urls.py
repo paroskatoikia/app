@@ -19,6 +19,7 @@ from .weekly_checks_api import (
 )
 from .business_overview_export import export_business_overview
 from .storage_api import StorageManagerView
+from .projections import ProjectionBaselineView
 
 
 class BusinessOverviewExportView(APIView):
@@ -78,6 +79,7 @@ router.register('ika', IKAViewSet, basename='ika')
 router.register('ika-gifts', IkaGiftViewSet, basename='ika-gift')
 
 urlpatterns = [
+    path("projections/baseline/", ProjectionBaselineView.as_view(), name="projection-baseline"),
     path('business-export/', BusinessOverviewExportView.as_view(), name='business-overview-export'),
     path('weekly-checks/', WeeklyChecksView.as_view(), name='weekly-checks'),
     path('storage/', RestrictedStorageManagerView.as_view(), name='storage-manager'),

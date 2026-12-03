@@ -167,6 +167,20 @@ from rest_framework import status
 
 
 class WorkEntryViewSet(BaseModelViewSet):
+    @action(detail=False, methods=["get"], url_path="daily-report", permission_classes=[BusinessAccess])
+    def daily_report(self, request):
+        from datetime import date
+        from django.utils import timezone
+        from rest_framework.response import Response
+        from .daily_report import daily_report
+        try:
+            day = date.fromisoformat(request.query_params.get("date", timezone.localdate().isoformat()))
+        except ValueError:
+            raise APIValidationError("Invalid report date.")
+        if day > timezone.localdate():
+            raise APIValidationError("Report date cannot be in the future.")
+        return Response(daily_report(day))
+
     @action(detail=False, methods=["post"])
     def batch(self, request):
         from .signals import batch_financial_refresh

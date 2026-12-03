@@ -1,0 +1,30 @@
+from decimal import Decimal
+from datetime import date
+from django.db.models import Q
+from django.utils import timezone
+from .models import WorkEntry, Invoice, Company_Gas, DepartmentCost, StorageMovement, StorageReceipt
+from .services import money
+from .material_billing import customer_movements, material_total
+
+
+def daily_report(day):
+    def destination(h):
+        return {'customer': str(h.customer) if h and h.customer_id and not h.is_company_property else 'Εταιρεία', 'villa': h.name if h else '—'}
+    work = []
+    for w in WorkEntry.objects.filter(work_date=day).select_related('house__customer','employee','service__department').order_by('house__customer__name','house__name','service__department__name','pk'):
+        work.append(dict(destination(w.house), employee=str(w.employee), department=str(w.service.department), service=str(w.service), description=w.description, hours=w.hours, revenue=w.customer_charge if w.ownership=='customer' else Decimal(0), cost=w.employee_cost, additional_notes=w.additional_charges_notes))
+    invoices=[]
+    for i in Invoice.objects.filter(invoice_date=day).select_related('house__customer','supplier','department').order_by('ownership','pk'):
+        invoices.append(dict(destination(i.house), number=i.invoice_number, supplier=str(i.supplier), department=str(i.department), description=i.description, amount=i.amount, ownership=i.ownership, stock=StorageReceipt.objects.filter(invoice=i).exists()))
+    gas=[dict(employee=str(g.employee), department=str(g.employee.department), kind=g.get_gas_type_display(), amount=g.price_total, notes=g.notes) for g in Company_Gas.objects.filter(date=day).select_related('employee__department')]
+    other=[dict(destination(c.house), department=str(c.department), description=c.description, notes=c.notes, amount=c.amount) for c in DepartmentCost.objects.filter(cost_date=day).select_related('house__customer','department')]
+    moves=[]
+    for m in StorageMovement.objects.filter(Q(movement_date=day)|Q(movement_date__isnull=True,created_at__date=day)).select_related('house__customer','product','employee'):
+        moves.append(dict(destination(m.house), product=m.product.name, unit=m.product.get_unit_display(), employee=str(m.employee) if m.employee else '—', kind=m.movement_type, quantity=m.quantity, cost=money(m.quantity*m.purchase_unit_cost) if m.purchase_unit_cost is not None else None, revenue=money(m.quantity*m.selling_price) if m.movement_type=='issue' and m.selling_price is not None and m.house and m.house.customer_id and not m.house.is_company_property else None, notes=m.notes))
+    receipts=[dict(product=r.product.name, quantity=r.quantity*r.units_per_package, unit=r.product.get_unit_display(), supplier=str(r.supplier) if r.supplier else '—', invoice=r.invoice.invoice_number if r.invoice else '—', amount=r.net_total, notes=r.notes) for r in StorageReceipt.objects.filter(delivery_date=day).select_related('product','supplier','invoice')]
+    def total(rows,key): return money(sum((r[key] or Decimal(0) for r in rows),Decimal(0)))
+    revenue=total(work,'revenue'); wages=total(work,'cost'); material=material_total(None,day,day)
+    issued=[m for m in moves if m['kind']=='issue']; material_cost=total(issued,'cost')
+    company=[i for i in invoices if i['ownership']=='company']; nonstock=total([i for i in company if not i['stock']],'amount')
+    fuel=total(gas,'amount'); expenses=total(other,'amount'); gross=money(revenue+material-wages-material_cost)
+    return dict(day=day.isoformat(),work=work,invoices=invoices,gas=gas,other=other,moves=moves,receipts=receipts,summary=dict(revenue=revenue,wages=wages,material=material,material_cost=material_cost,fuel=fuel,other=expenses,company_invoices=total(company,'amount'),stock_invoices=total([i for i in company if i['stock']],'amount'),nonstock=nonstock,customer_invoices=total([i for i in invoices if i['ownership']=='customer'],'amount'),gross=gross,result=money(gross-fuel-expenses-nonstock),unknown_cost=sum(m['cost'] is None for m in issued)))

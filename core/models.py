@@ -2035,3 +2035,12 @@ class VisitAttachment(models.Model):
     def __str__(self):
         return os.path.basename(self.file.name)
 
+
+class PendingFinancialRefresh(models.Model):
+    # Append-only requests: a concurrent save cannot be erased by a running refresh.
+    period = models.DateField(null=True, blank=True)
+    house_key = models.BigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["pk"]

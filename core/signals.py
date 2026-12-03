@@ -9,6 +9,7 @@ from django.db.models.signals import pre_save, post_save, post_delete
 from django.dispatch import receiver
 
 from .models import (
+    PendingFinancialRefresh,
     House,
     Department,
     Employee,
@@ -37,57 +38,7 @@ from .services import (
 # --------------------------------------------------
 
 def refresh_period(house_id, department_id, work_date):
-    """
-    Refresh the monthly and yearly summaries affected by one dated record.
-
-    WorkEntry snapshots are deliberately not recalculated here.
-    Summaries use the saved historical employee/customer amounts.
-    """
-
-    if not work_date:
-        return
-
-    house = None
-
-    if house_id:
-        house = House.objects.filter(pk=house_id).first()
-
-        if house:
-            refresh_villa_month(house, work_date.year, work_date.month)
-            refresh_villa_year(house, work_date.year, rebuild=False)
-
-    if department_id:
-        department = Department.objects.filter(pk=department_id).first()
-
-        if department:
-            # Department-wide summary (all villas combined).
-            refresh_department_month(
-                department,
-                work_date.year,
-                work_date.month,
-                house=None,
-            )
-
-            refresh_department_year(
-                department,
-                work_date.year,
-                house=None, rebuild=False,
-            )
-
-            # Department summary for this specific villa.
-            if house_id and house:
-                refresh_department_month(
-                    department,
-                    work_date.year,
-                    work_date.month,
-                    house=house,
-                )
-
-                refresh_department_year(
-                    department,
-                    work_date.year,
-                    house=house, rebuild=False,
-                )
+    refresh_company_gas_period(work_date)
 
 
 def refresh_work_entry_related_periods(work_entry):
@@ -103,11 +54,9 @@ def refresh_work_entry_related_periods(work_entry):
 # --------------------------------------------------
 
 def _refresh_program_summaries(house_ids):
-    for house in House.objects.filter(pk__in=house_ids):
-        rebuild_villa_financial_summaries(house)
-    for department in Department.objects.all():
-        if department.name.strip().lower() in PROGRAM_DEPARTMENTS:
-            rebuild_department_financial_summaries(department)
+    PendingFinancialRefresh.objects.bulk_create([
+        PendingFinancialRefresh(house_key=house_id) for house_id in set(house_ids) if house_id
+    ])
 
 
 @receiver(pre_save, sender=VillaProgram)
@@ -126,7 +75,7 @@ def update_villa_program_finances(sender, instance, **kwargs):
 def delete_villa_program_finances(sender, instance, **kwargs):
     if not kwargs.get("raw", False):
         house_id = instance.house_id
-        transaction.on_commit(lambda: _refresh_program_summaries({house_id}), using=kwargs.get("using", "default"))
+        _refresh_program_summaries({house_id})
 
 
 # --------------------------------------------------
@@ -382,30 +331,13 @@ _pending_months = ContextVar("financial_pending_months", default=None)
 
 @contextmanager
 def batch_financial_refresh():
-    if _pending_months.get() is not None:
+    with transaction.atomic():
         yield
-        return
-    pending = set()
-    token = _pending_months.set(pending)
-    try:
-        with transaction.atomic():
-            yield
-            for period in sorted(pending):
-                _refresh_month(period)
-    finally:
-        _pending_months.reset(token)
 
 
 def refresh_company_gas_period(expense_date):
-    if not expense_date:
-        return
-    period = expense_date.replace(day=1)
-    pending = _pending_months.get()
-    if pending is not None:
-        pending.add(period)
-    else:
-        with transaction.atomic():
-            _refresh_month(period)
+    if expense_date:
+        PendingFinancialRefresh.objects.create(period=expense_date.replace(day=1))
 
 
 def _refresh_month(period):
@@ -420,6 +352,17 @@ def _refresh_month(period):
     pairs.update(DepartmentCost.objects.filter(cost_date__range=(start, end)).values_list("house_id", "department_id"))
     pairs.update(allocations)
     pairs.update(DepartmentFinancialSummary.objects.filter(period_type="monthly", period_start=start).values_list("house_id", "department_id"))
+    from .material_billing import customer_movements
+    pairs.update((h, None) for h in customer_movements(start=start, cutoff=end).values_list("house_id", flat=True))
+    program_departments = {}
+    for department in Department.objects.all():
+        kind = PROGRAM_DEPARTMENTS.get(department.name.strip().lower())
+        if kind:
+            program_departments.setdefault(kind, []).append(department.pk)
+    for program in VillaProgram.objects.filter(house__is_company_property=False, house__customer__isnull=False).select_related("house"):
+        if (program.start_date or timezone.localdate(program.house.created_at)) <= end and (not program.end_date or program.end_date >= start):
+            pairs.add((program.house_id, None))
+            pairs.update((program.house_id, d) for d in program_departments.get(program.program_type, []))
     house_ids = {h for h, d in pairs if h is not None}
     house_ids.update(VillaFinancialSummary.objects.filter(period_type="monthly", period_start=start).values_list("house_id", flat=True))
     pairs.update((None, d) for h, d in list(pairs) if d is not None)
@@ -518,12 +461,8 @@ def _material_values(instance):
 
 
 def refresh_material_periods(periods):
-    with transaction.atomic():
-        for house_id, period in sorted(set(periods) - {None}):
-            house = House.objects.filter(pk=house_id).first()
-            if house is not None:
-                refresh_villa_month(house, period.year, period.month)
-                refresh_villa_year(house, period.year, rebuild=False)
+    for period in {item[1] for item in periods if item is not None}:
+        refresh_company_gas_period(period)
 
 
 @receiver(pre_save, sender=StorageMovement)
@@ -568,4 +507,4 @@ def update_department_cost_finances(sender, instance, **kwargs):
 def delete_department_cost_finances(sender, instance, **kwargs):
     if not kwargs.get("raw", False):
         house_id, department_id, day = instance.house_id, instance.department_id, instance.cost_date
-        transaction.on_commit(lambda: refresh_period(house_id, department_id, day), using=kwargs.get("using", "default"))
+        refresh_period(house_id, department_id, day)
