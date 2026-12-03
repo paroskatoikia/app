@@ -564,6 +564,7 @@ class VillaProgram(models.Model):
         ("bp", "Basic Property Management "),
         ("gardening", "Gardening Maintenance "),
         ("pool", "Pool Maintenance"),
+        ("photovoltaic", "Photovoltaic Park Management"),
     ]
 
     house = models.ForeignKey(
@@ -2044,3 +2045,4 @@ class PendingFinancialRefresh(models.Model):
 
     class Meta:
         ordering = ["pk"]
+
