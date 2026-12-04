@@ -3554,7 +3554,30 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily}) {
  const sum=(rows,key)=>rows.reduce((a,r)=>a+Number(r[key]??0),0);
  band('ΜΕΡΟΣ Β  /  ΗΜΕΡΗΣΙΟΣ ΑΠΟΛΟΓΙΣΜΟΣ');paragraph(`Δραστηριότητα: ${gd(d.day)} • Οι προτεραιότητες αφορούν την τρέχουσα κατάσταση (${gd(today)}).`,18);
  heading('3. Εργασίες προσωπικού');const customers=new Map();for(const w of d.work){if(!customers.has(w.customer))customers.set(w.customer,[]);customers.get(w.customer).push(w);}
- let firstCustomer=true;for(const [customer,work] of customers){const gap=firstCustomer?0:40;space(130+gap);if(y>145)y+=gap;firstCustomer=false;paragraph(customer,22,teal,true);table(['Εργαζόμενος','Υπηρεσία','Ώρες'],[250,578,120],work.map(w=>[w.employee||'—',`${w.service||'—'}\n${w.villa&&w.villa!==customer?'Κατοικία: '+w.villa+'\n':''}${w.description||'—'}${w.additional_notes?'\n'+w.additional_notes:''}`,n(w.hours)]),[['ΣΥΝΟΛΟ','',n(sum(work,'hours'))]],true);}
+ function reportServiceDetails(w,customer){
+  const clean=v=>String(v??'').trim().replace(/\s+/g,' ');
+  const key=v=>clean(v).toLowerCase();
+  const department=clean(w.department);
+  function stripDepartment(v){
+   let value=clean(v);
+   while(department&&key(value).startsWith(key(department))){
+    const rest=value.slice(department.length);
+    if(!rest||!/^\s|^[-–—:/]/.test(rest))break;
+    const next=rest.replace(/^[\s\-–—:/]+/,'');
+    if(!next)break;
+    value=next;
+   }
+   return value;
+  }
+  const service=stripDepartment(w.service)||'—';
+  const description=clean(w.description);
+  const parts=[service];
+  if(w.villa&&w.villa!==customer)parts.push('Κατοικία: '+w.villa);
+  if(description&&description!=='—'&&![key(service),key(department),key(w.service)].includes(key(description))&&key(stripDepartment(description))!==key(service))parts.push(String(w.description).trim());
+  if(w.additional_notes)parts.push(String(w.additional_notes).trim());
+  return parts.join('\n');
+ }
+ let firstCustomer=true;for(const [customer,work] of customers){const gap=firstCustomer?0:40;space(130+gap);if(y>145)y+=gap;firstCustomer=false;paragraph(customer,22,teal,true);table(['Εργαζόμενος','Υπηρεσία','Ώρες'],[250,578,120],work.map(w=>[w.employee||'—',reportServiceDetails(w,customer),n(w.hours)]),[['ΣΥΝΟΛΟ','',n(sum(work,'hours'))]],true);}
  if(!d.work.length)paragraph('Δεν υπάρχουν καταχωρημένες εργασίες.');
  }
  // Encode each canvas as a JPEG image on an A4 PDF page; offsets are byte-accurate.
