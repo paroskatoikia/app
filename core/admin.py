@@ -1242,6 +1242,120 @@ class TankReadingAttachmentInline(VisitAttachmentInline):
 
 @admin.register(HouseWaterReading)
 class HouseWaterReadingAdmin(admin.ModelAdmin):
+    def changelist_view(self, request, extra_context=None):
+        from django.urls import reverse
+        response = super().changelist_view(request, extra_context)
+        if getattr(response, 'context_data', None) and request.user.is_superuser:
+            response.context_data['title'] = format_html('{} — <a href="{}">Bulk import CSV</a>', response.context_data['title'], reverse('admin:core_water_csv'))
+        return response
+
+    def get_urls(self):
+        from django.urls import path
+        return [path('bulk-import/', self.admin_site.admin_view(self.bulk_import), name='core_water_csv')] + super().get_urls()
+
+    def bulk_import(self, request):
+        import csv, io
+        from datetime import datetime, time
+        from zoneinfo import ZoneInfo
+        from django.core import signing
+        from django.core.exceptions import PermissionDenied
+        from django.template import engines
+        from django.template.response import TemplateResponse
+        from django.db import transaction, IntegrityError
+        from django.urls import reverse
+        if not request.user.is_superuser or not self.has_add_permission(request):
+            raise PermissionDenied
+        class UploadForm(forms.Form):
+            csv_file = forms.FileField()
+        form = UploadForm(request.POST or None, request.FILES or None)
+        rows, results, token, error, done = [], [], '', '', False
+        confirm = request.POST.get('confirm') == 'yes'
+        salt = 'core.water_csv.v1'
+        if request.method == 'POST':
+            try:
+                if confirm:
+                    payload = signing.loads(request.POST.get('token', ''), salt=salt, max_age=1800)
+                    if payload['user'] != request.user.pk:
+                        raise ValueError('Preview belongs to another user.')
+                    rows = payload['rows']
+                elif form.is_valid():
+                    upload = form.cleaned_data['csv_file']
+                    if upload.size > 500000:
+                        raise ValueError('CSV exceeds 500 KB.')
+                    reader = csv.DictReader(io.StringIO(upload.read().decode('utf-8-sig')))
+                    required = {'company','area','villa_name','customer_name','meter_number','reading_date','reading','status'}
+                    if not required.issubset(reader.fieldnames or []):
+                        raise ValueError('CSV headers do not match the required format.')
+                    rows = [{k: (r.get(k) or '').strip() for k in required} for r in reader]
+                    if not rows or len(rows) > 1000:
+                        raise ValueError('Upload 1 to 1000 rows.')
+                if rows:
+                    tz = ZoneInfo('Europe/Athens')
+                    houses = list(House.objects.filter(is_company_property=False, customer__isnull=False).select_related('customer'))
+                    seen = set()
+                    with transaction.atomic():
+                        if confirm:
+                            list(House.objects.select_for_update().filter(pk__in=[h.pk for h in houses]).order_by('pk').values_list('pk', flat=True))
+                        pending = []
+                        for row in rows:
+                            result = dict(row)
+                            results.append(result)
+                            result['outcome'] = 'Skipped: flagged or unmatched'
+                            if row['status'].lower() != 'ready':
+                                continue
+                            matches = [h for h in houses if h.name == row['villa_name'] and h.area == row['area'] and h.customer.name == row['customer_name'] and h.customer.company_name.casefold() == row['company'].casefold()]
+                            if len(matches) != 1:
+                                result['outcome'] = 'Skipped: villa missing or ambiguous'
+                                continue
+                            h = matches[0]
+                            registered = HouseInfo.objects.filter(house=h).values_list('water_meter_number', flat=True).first()
+                            if registered and registered.strip() != row['meter_number']:
+                                result['outcome'] = 'Skipped: meter mismatch'
+                                continue
+                            try:
+                                day = date.fromisoformat(row['reading_date'])
+                                value = forms.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal('0')).clean(row['reading'])
+                                if day > timezone.localdate():
+                                    raise ValueError('Future date')
+                            except (ValueError, ValidationError):
+                                result['outcome'] = 'Skipped: invalid date or reading'
+                                continue
+                            key = (h.pk, day)
+                            if key in seen:
+                                result['outcome'] = 'Skipped: repeated CSV date'
+                                continue
+                            seen.add(key)
+                            existing = list(HouseWaterReading.objects.filter(house=h, reading_date__date=day).values_list('meter_litres', flat=True))
+                            if existing:
+                                result['outcome'] = 'Already exists' if all(v == value for v in existing) else 'Skipped: existing date conflict'
+                                continue
+                            obj = HouseWaterReading(house=h, reading_date=datetime.combine(day, time(0), tzinfo=tz), meter_litres=value, notes='CSV import; original meter number '+row['meter_number']+'; time unknown; raw reading without conversion.')
+                            obj.full_clean(validate_unique=False, validate_constraints=False)
+                            pending.append(obj)
+                            result['outcome'] = 'Imported' if confirm else 'Ready to import'
+                        if confirm:
+                            for obj in pending:
+                                obj.save()
+                            done = True
+                    if not confirm:
+                        token = signing.dumps({'user':request.user.pk,'rows':rows}, salt=salt, compress=True)
+            except (ValueError, UnicodeError, csv.Error, signing.BadSignature, ValidationError, IntegrityError) as exc:
+                error = 'Import stopped. No readings saved. ' + str(exc)
+                results, token = [], ''
+        template = engines['django'].from_string('''
+        {% extends "admin/base_site.html" %}{% block content %}
+        <p><a href="{{ back }}">Back to water readings</a></p>
+        <p>Raw meter values are saved without conversion in the existing litres field. Only rows marked ready are eligible. Dates use midnight Athens time because the original time is unknown.</p>
+        {% if error %}<p class="errornote">{{ error }}</p>{% endif %}
+        {% if done %}<h2>Import complete: {{ count }} saved</h2>{% endif %}
+        <form method="post" enctype="multipart/form-data">{% csrf_token %}{{ form.as_p }}<input type="submit" value="Preview CSV"></form>
+        {% if results %}<h2>{{ count }} eligible / imported readings</h2>
+        <table><thead><tr><th>Villa</th><th>Customer</th><th>Date</th><th>Meter</th><th>Reading</th><th>Result</th></tr></thead><tbody>
+        {% for r in results %}<tr><td>{{ r.villa_name }}</td><td>{{ r.customer_name }}</td><td>{{ r.reading_date }}</td><td>{{ r.meter_number }}</td><td>{{ r.reading }}</td><td>{{ r.outcome }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+        {% if token and count %}<form method="post">{% csrf_token %}<input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="confirm" value="yes"><input type="submit" value="Confirm import of eligible readings"></form>{% endif %}
+        {% endblock %}''')
+        return TemplateResponse(request, template, {**self.admin_site.each_context(request), 'title':'Bulk import water measurements', 'form':form,'results':results,'token':token,'error':error,'done':done,'count':sum(r['outcome'] in ('Imported','Ready to import') for r in results),'back':reverse('admin:core_housewaterreading_changelist')})
+
     inlines = [WaterReadingAttachmentInline]
     list_display = ("house", "reading_date", "meter_litres", "consumed_since_previous", "daily_average", "checked_by")
     list_filter = ("house", "reading_date")
