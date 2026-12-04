@@ -3580,7 +3580,7 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily}) {
   if(w.additional_notes)parts.push({value:String(w.additional_notes).trim(),bold:false});
   return parts;
  }
- let firstEmployee=true;for(const {name,work} of Array.from(employees.values()).sort((a,b)=>a.name.localeCompare(b.name,'el'))){const gap=firstEmployee?0:40;space(130+gap);if(y>145)y+=gap;firstEmployee=false;paragraph(name,22,teal,true);table(['Πελάτης / Κατοικία','Υπηρεσία','Ώρες'],[280,548,120],work.map(w=>[[{value:w.customer||'—',bold:false},...(w.villa&&w.villa!==w.customer?[{value:'Κατοικία: '+w.villa,bold:true}]:w.villa?[{value:w.villa,bold:true}]:[])].filter((part,i,arr)=>!(i===0&&arr.length>1&&w.villa===w.customer)),reportServiceDetails(w,w.customer,false),n(w.hours)]),[['ΣΥΝΟΛΟ','',n(sum(work,'hours'))]],true);}
+ let firstEmployee=true;for(const {name,work} of Array.from(employees.values()).sort((a,b)=>a.name.localeCompare(b.name,'el'))){const gap=firstEmployee?0:40;space(130+gap);if(y>145)y+=gap;firstEmployee=false;paragraph(name,22,teal,true);table(['Πελάτης / Κατοικία','Υπηρεσία','Ώρες'],[280,548,120],work.map(w=>[[{value:w.customer||'—',bold:false},{value:'Κατοικία: '+(w.villa||'—'),bold:true}],reportServiceDetails(w,w.customer,false),n(w.hours)]),[['ΣΥΝΟΛΟ','',n(sum(work,'hours'))]],true);}
  if(!d.work.length)paragraph('Δεν υπάρχουν καταχωρημένες εργασίες.');
  const serviceTotals=new Map();
  for(const w of d.work){
