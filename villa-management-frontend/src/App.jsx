@@ -3582,6 +3582,18 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily}) {
  }
  let firstCustomer=true;for(const [customer,work] of customers){const gap=firstCustomer?0:40;space(130+gap);if(y>145)y+=gap;firstCustomer=false;paragraph(customer,22,teal,true);table(['Εργαζόμενος','Υπηρεσία','Ώρες'],[250,578,120],work.map(w=>[w.employee||'—',reportServiceDetails(w,customer),n(w.hours)]),[['ΣΥΝΟΛΟ','',n(sum(work,'hours'))]],true);}
  if(!d.work.length)paragraph('Δεν υπάρχουν καταχωρημένες εργασίες.');
+ const serviceTotals=new Map();
+ for(const w of d.work){
+  const name=reportServiceDetails(w,w.customer)[0].value;
+  const key=name.toLowerCase();
+  const entry=serviceTotals.get(key)||{name,hours:0};
+  entry.hours+=Number(w.hours??0);
+  serviceTotals.set(key,entry);
+ }
+ space(155);if(y>145)y+=24;
+ heading('4. Συνολικές ώρες ανά υπηρεσία');
+ table(['Υπηρεσία','Σύνολο ωρών'],[708,240],Array.from(serviceTotals.values()).sort((a,b)=>a.name.localeCompare(b.name,'el')).map(r=>[r.name,n(r.hours)]),[['ΓΕΝΙΚΟ ΣΥΝΟΛΟ',n(sum(d.work,'hours'))]],true);
+
  }
  // Encode each canvas as a JPEG image on an A4 PDF page; offsets are byte-accurate.
  const enc=new TextEncoder(), chunks=[], offsets=[0];let pos=0;function add(v){const b=typeof v==='string'?enc.encode(v):v;chunks.push(b);pos+=b.length;}function obj(n,v){offsets[n]=pos;add(`${n} 0 obj\n`);add(v);add('\nendobj\n');}add('%PDF-1.4\n');obj(1,'<< /Type /Catalog /Pages 2 0 R >>');obj(2,`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_,i)=>`${3+i*3} 0 R`).join(' ')}] >>`);for(let i=0;i<pages.length;i++){const n=3+i*3;const jpeg=Uint8Array.from(atob(pages[i].toDataURL('image/jpeg',.92).split(',')[1]),c=>c.charCodeAt(0));obj(n,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${n+1} 0 R >> >> /Contents ${n+2} 0 R >>`);offsets[n+1]=pos;add(`${n+1} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`);add(jpeg);add('\nendstream\nendobj\n');const stream='q 595.28 0 0 841.89 0 0 cm /Im0 Do Q\n';obj(n+2,`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);}const start=pos;add(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);for(const off of offsets.slice(1))add(`${String(off).padStart(10,'0')} 00000 n \n`);add(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`);return new File(chunks,`PAROS-KATOIKIA-Operations-${today}.pdf`,{type:'application/pdf'});
