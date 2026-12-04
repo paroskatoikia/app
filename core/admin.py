@@ -2019,3 +2019,45 @@ class StorageMovementAdmin(PostedStorageAdmin):
     @admin.display(description="Distribution date", ordering="movement_date")
     def distribution_date(self, obj):
         return obj.movement_date or timezone.localtime(obj.created_at).date()
+
+
+
+from .models import SpecialProject
+
+
+@admin.register(SpecialProject)
+class SpecialProjectAdmin(admin.ModelAdmin):
+    list_display = ('project_number', 'title', 'house', 'customer_name',
+                    'billing_method', 'offer_amount', 'hourly_charge', 'status', 'start_date', 'completion_date')
+    list_filter = ('status', 'billing_method', 'house__customer__company_name')
+    search_fields = ('title', 'house__name', 'house__customer__name', 'description')
+    autocomplete_fields = ('house',)
+    list_select_related = ('house', 'house__customer')
+    readonly_fields = ('project_number', 'customer_name', 'work_type', 'created_at', 'updated_at')
+    fieldsets = (
+        ('Project information', {'fields': ('project_number', 'house', 'customer_name', 'work_type', 'title', 'description', 'status')}),
+        ('Offer (excluding VAT)', {'fields': ('billing_method', 'offer_amount', 'hourly_charge'),
+          'description': 'Fixed price: enter offer amount only. Hours and materials: enter hourly charge only. Stage 1 does not post customer charges.'}),
+        ('Schedule', {'fields': ('start_date', 'expected_completion_date', 'completion_date')}),
+        ('Notes and history', {'fields': ('notes', 'created_at', 'updated_at')}),
+    )
+
+    class Media:
+        js = ('core/special_project_billing.js',)
+
+    @admin.display(description="Work type")
+    def work_type(self, obj):
+        return SpecialProject.WORK_TYPE
+
+    @admin.display(description='Customer', ordering='house__customer__name')
+    def customer_name(self, obj):
+        return obj.house.customer.name if obj and obj.house_id and obj.house.customer_id else '—'
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj and obj.status not in (SpecialProject.Status.DRAFT, SpecialProject.Status.SENT):
+            return (*fields, 'house', 'billing_method', *(() if obj.billing_method == SpecialProject.BillingMethod.ACTUAL and obj.hourly_charge is None else ('offer_amount', 'hourly_charge')))
+        return fields
+
+    def has_delete_permission(self, request, obj=None):
+        return False

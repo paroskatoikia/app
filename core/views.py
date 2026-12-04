@@ -751,4 +751,17 @@ class IkaGiftViewSet(IKAViewSet):
     queryset = IkaGift.objects.filter(period__isnull=False).select_related("employee")
     serializer_class = IkaGiftSerializer
 
+from .models import SpecialProject
+from .serializers import SpecialProjectSerializer
 
+class SpecialProjectViewSet(BaseModelViewSet):
+    queryset = SpecialProject.objects.select_related("house", "house__customer").all()
+    serializer_class = SpecialProjectSerializer
+    http_method_names = ["get", "post", "patch", "head", "options"]
+    filterset_fields = ["house", "status", "billing_method"]
+    search_fields = ["title", "house__name", "house__customer__name"]
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        self.get_queryset().select_for_update().get(pk=self.get_object().pk)
+        return super().update(request, *args, **kwargs)

@@ -567,4 +567,31 @@ class IkaGiftSerializer(MonthlyExpenseSerializer):
     class Meta(IKASerializer.Meta):
         model = IkaGift
 
+from .models import SpecialProject
 
+class SpecialProjectSerializer(ModelCleanSerializer):
+    project_number = serializers.CharField(read_only=True)
+    house_name = serializers.CharField(source="house.name", read_only=True)
+    customer_name = serializers.CharField(source="house.customer.name", read_only=True)
+    completed = serializers.BooleanField(required=False)
+
+    class Meta:
+        model = SpecialProject
+        fields = ("id", "project_number", "house", "house_name", "customer_name", "title", "description", "billing_method", "offer_amount", "hourly_charge", "completed", "start_date", "expected_completion_date", "completion_date", "notes", "created_at", "updated_at")
+        read_only_fields = ("created_at", "updated_at", "completion_date")
+
+    def to_representation(self, instance):
+        # The existing status column is retained for migration compatibility.
+        instance.completed = instance.status == SpecialProject.Status.COMPLETED
+        return super().to_representation(instance)
+
+    def validate(self, attrs):
+        from django.utils import timezone
+        completed = attrs.pop("completed", self.instance is not None and self.instance.status == SpecialProject.Status.COMPLETED)
+        if self.instance:
+            for field in ("house", "billing_method", "offer_amount", "hourly_charge"):
+                if field in attrs and attrs[field] != getattr(self.instance, field):
+                    raise serializers.ValidationError({field: "Agreed project terms cannot be changed."})
+        attrs["status"] = SpecialProject.Status.COMPLETED if completed else SpecialProject.Status.ACCEPTED
+        attrs["completion_date"] = (self.instance.completion_date if self.instance and self.instance.status == SpecialProject.Status.COMPLETED and self.instance.completion_date else timezone.localdate()) if completed else None
+        return super().validate(attrs)

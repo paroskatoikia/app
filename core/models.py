@@ -2046,3 +2046,76 @@ class PendingFinancialRefresh(models.Model):
     class Meta:
         ordering = ["pk"]
 
+
+
+
+class SpecialProject(models.Model):
+    """Independent customer project; quotation data only until billing integration."""
+
+    WORK_TYPE = "Construction Work"
+
+    class BillingMethod(models.TextChoices):
+        FIXED = 'fixed', 'Fixed-price offer'
+        ACTUAL = 'actual', 'Actual hours and materials'
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', 'Draft'
+        SENT = 'sent', 'Offer sent'
+        ACCEPTED = 'accepted', 'Accepted'
+        IN_PROGRESS = 'in_progress', 'In progress'
+        COMPLETED = 'completed', 'Completed'
+        REJECTED = 'rejected', 'Rejected'
+        CANCELLED = 'cancelled', 'Cancelled'
+
+    house = models.ForeignKey(House, on_delete=models.PROTECT, related_name='special_projects',
+        limit_choices_to={'is_company_property': False, 'customer__isnull': False})
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    billing_method = models.CharField(max_length=10, choices=BillingMethod.choices, default=BillingMethod.FIXED)
+    offer_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True,
+        validators=MONEY_VALIDATORS, help_text='Excluding VAT. Not posted to customer balances in Stage 1.')
+    hourly_charge = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True,
+        validators=MONEY_VALIDATORS, help_text='Customer charge per employee hour, excluding VAT.')
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    start_date = models.DateField(null=True, blank=True)
+    expected_completion_date = models.DateField(null=True, blank=True)
+    completion_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        verbose_name = 'Special Project'
+        verbose_name_plural = 'Special Projects & Offers'
+
+    @property
+    def project_number(self):
+        return f'SP-{self.pk:06d}' if self.pk else 'Assigned on save'
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.house_id and (self.house.is_company_property or not self.house.customer_id):
+            errors['house'] = 'Select a customer villa.'
+        if self.billing_method == self.BillingMethod.FIXED:
+            if self.offer_amount is None:
+                errors['offer_amount'] = 'Enter the fixed-price offer amount.'
+            if self.hourly_charge is not None:
+                errors['hourly_charge'] = 'Leave hourly charge blank for fixed-price projects.'
+        elif self.billing_method == self.BillingMethod.ACTUAL:
+            if self.hourly_charge is None:
+                errors['hourly_charge'] = 'Enter the customer charge per employee hour.'
+            if self.offer_amount is not None:
+                errors['offer_amount'] = 'Leave offer amount blank for hours and materials projects.'
+        for field in ('expected_completion_date', 'completion_date'):
+            value = getattr(self, field)
+            if self.start_date and value and value < self.start_date:
+                errors[field] = 'Date cannot precede the start date.'
+        if self.status == self.Status.COMPLETED and not self.completion_date:
+            errors['completion_date'] = 'Enter the actual completion date.'
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return f'{self.project_number} - {self.title}'

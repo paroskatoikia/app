@@ -12,7 +12,7 @@ from .views import (
     VillaFinancialSummaryViewSet, DepartmentFinancialSummaryViewSet,
     SupplierViewSet, SupplierPaymentViewSet, CustomerPaymentViewSet,
     HouseInspectionViewSet, WeeklyChecksView, ImportantJobReminderViewSet,
-    CompanyGasViewSet, IKAViewSet, IkaGiftViewSet,
+    CompanyGasViewSet, IKAViewSet, IkaGiftViewSet, SpecialProjectViewSet,
 )
 from .weekly_checks_api import (
     HouseWaterReadingViewSet, HouseWaterTankViewSet, HouseWaterTankReadingViewSet,
@@ -21,37 +21,23 @@ from .business_overview_export import export_business_overview
 from .storage_api import StorageManagerView
 from .projections import ProjectionBaselineView
 
-
 class BusinessOverviewExportView(APIView):
     permission_classes = [BusinessAccess]
-
     def get(self, request):
         return export_business_overview()
-
 
 class RestrictedStorageManagerView(StorageManagerView):
     permission_classes = [BusinessAccess, *StorageManagerView.permission_classes]
 
-
 class CurrentUserView(APIView):
     permission_classes = [IsAuthenticated]
-
     def get(self, request):
-        return Response({
-            'username': request.user.get_username(),
-            'role': 'technician' if is_technician(request.user) else 'business',
-        })
-
+        return Response({'username': request.user.get_username(), 'role': 'technician' if is_technician(request.user) else 'business'})
 
 class BusinessRouter(DefaultRouter):
     def get_api_root_view(self, api_urls=None):
         view = super().get_api_root_view(api_urls)
-        # The API index is not needed by restricted operational users.
-        return self.APIRootView.as_view(
-            api_root_dict=view.initkwargs['api_root_dict'],
-            permission_classes=[BusinessAccess],
-        )
-
+        return self.APIRootView.as_view(api_root_dict=view.initkwargs['api_root_dict'], permission_classes=[BusinessAccess])
 
 router = BusinessRouter()
 router.register('customers', CustomerViewSet, basename='customer')
@@ -77,9 +63,9 @@ router.register('important-job-reminders', ImportantJobReminderViewSet, basename
 router.register('company-gas', CompanyGasViewSet, basename='company-gas')
 router.register('ika', IKAViewSet, basename='ika')
 router.register('ika-gifts', IkaGiftViewSet, basename='ika-gift')
-
+router.register('special-projects', SpecialProjectViewSet, basename='special-project')
 urlpatterns = [
-    path("projections/baseline/", ProjectionBaselineView.as_view(), name="projection-baseline"),
+    path('projections/baseline/', ProjectionBaselineView.as_view(), name='projection-baseline'),
     path('business-export/', BusinessOverviewExportView.as_view(), name='business-overview-export'),
     path('weekly-checks/', WeeklyChecksView.as_view(), name='weekly-checks'),
     path('storage/', RestrictedStorageManagerView.as_view(), name='storage-manager'),
