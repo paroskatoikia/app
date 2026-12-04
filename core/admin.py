@@ -1255,6 +1255,10 @@ class HouseWaterReadingAdmin(admin.ModelAdmin):
 
     def bulk_import(self, request):
         import csv, io
+        import unicodedata
+        def normalize(value):
+            value = unicodedata.normalize('NFKD', str(value or '').casefold())
+            return ''.join(c for c in value if not unicodedata.combining(c) and not c.isspace())
         from datetime import datetime, time
         from zoneinfo import ZoneInfo
         from django.core import signing
@@ -1303,7 +1307,13 @@ class HouseWaterReadingAdmin(admin.ModelAdmin):
                             result['outcome'] = 'Skipped: flagged or unmatched'
                             if row['status'].lower() != 'ready':
                                 continue
-                            matches = [h for h in houses if h.name == row['villa_name'] and h.area == row['area'] and h.customer.name == row['customer_name'] and h.customer.company_name.casefold() == row['company'].casefold()]
+                            matches = [h for h in houses if normalize(h.name) == normalize(row['villa_name']) and normalize(h.area) == normalize(row['area']) and normalize(h.customer.name) == normalize(row['customer_name']) and normalize(h.customer.company_name) == normalize(row['company'])]
+                            if not matches:
+                                candidates = [h for h in houses if normalize(h.name) == normalize(row['villa_name']) and normalize(h.customer.name) == normalize(row['customer_name'])]
+                                if len(candidates) == 1:
+                                    candidate = candidates[0]
+                                    result['outcome'] = 'Skipped: company or area differs (database: ' + str(candidate.customer.company_name) + ' / ' + str(candidate.area) + ')'
+                                    continue
                             if len(matches) != 1:
                                 result['outcome'] = 'Skipped: villa missing or ambiguous'
                                 continue
