@@ -609,7 +609,7 @@ class VillaAdmin(nested_admin.NestedModelAdmin):
         "monthly_program_revenue",
     )
 
-    list_filter = ("area", "is_company_property")
+    list_filter = ("customer__company_name", "area", "is_company_property")
 
     search_fields = (
         "name",
@@ -625,7 +625,7 @@ class VillaAdmin(nested_admin.NestedModelAdmin):
         VillaFinancialSummaryInline,
     ]
 
-    actions = ["recalculate_finances"]
+    actions = ["recalculate_finances", "copy_service_prices"]
 
     fieldsets = (
         (
@@ -641,6 +641,82 @@ class VillaAdmin(nested_admin.NestedModelAdmin):
             },
         ),
     )
+
+    @admin.action(description="Copy service prices from another villa", permissions=["change"])
+    def copy_service_prices(self, request, queryset):
+        from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+        from django.core.exceptions import PermissionDenied
+        from django.db import transaction
+        from django.template.response import TemplateResponse
+        from django.template import engines
+
+        if not all(request.user.has_perm(f"core.{permission}_villaserviceprice")
+                   for permission in ("view", "add")):
+            raise PermissionDenied
+
+        targets = queryset.filter(is_company_property=False, customer__isnull=False)
+        companies = list(targets.order_by().values_list("customer__company_name", flat=True).distinct())
+        if len(companies) != 1 or not companies[0].strip():
+            self.message_user(request, "Select villas belonging to one non-empty company name.", messages.ERROR)
+            return
+        if targets.count() != queryset.count():
+            self.message_user(request, "Select customer villas only.", messages.ERROR)
+            return
+
+        class CopyPricesForm(forms.Form):
+            source = forms.ModelChoiceField(
+                label="Copy prices from",
+                queryset=House.objects.filter(customer__company_name=companies[0],
+                    is_company_property=False, service_prices__isnull=False).distinct().order_by("name"),
+            )
+
+        confirmed = request.POST.get("confirm_copy") == "yes"
+        form = CopyPricesForm(request.POST if confirmed else None)
+        if confirmed and form.is_valid():
+            source = form.cleaned_data["source"]
+            with transaction.atomic():
+                prices = list(source.service_prices.values_list("service_id", "hourly_price"))
+                if not prices:
+                    self.message_user(request, "Source villa has no service prices.", messages.ERROR)
+                    return
+                created = skipped = 0
+                destination_ids = list(targets.exclude(pk=source.pk).values_list("pk", flat=True))
+                for house_id in destination_ids:
+                    for service_id, price in prices:
+                        _, added = VillaServicePrice.objects.get_or_create(
+                            house_id=house_id, service_id=service_id,
+                            defaults={"hourly_price": price},
+                        )
+                        created += int(added)
+                        skipped += int(not added)
+            self.message_user(request, f"Created {created} service prices across {len(destination_ids)} destination villas. Kept {skipped} existing prices.", messages.SUCCESS)
+            return
+
+        template = engines["django"].from_string("""
+            {% extends 'admin/base_site.html' %}
+            {% block content %}
+            <h1>Copy service prices — {{ company }}</h1>
+            <p>All service prices from the source villa will be copied to the selected villas.
+            Existing prices will not be overwritten. The source villa is skipped.</p>
+            <form method="post">{% csrf_token %}
+                {{ form.as_p }}
+                <h2>Selected villas ({{ villas|length }})</h2>
+                <ul>{% for villa in villas %}<li>{{ villa.name }} — {{ villa.customer.name }}</li>
+                <input type="hidden" name="{{ checkbox_name }}" value="{{ villa.pk }}">
+                {% endfor %}</ul>
+                <input type="hidden" name="action" value="copy_service_prices">
+                <input type="hidden" name="confirm_copy" value="yes">
+                <input type="submit" value="Confirm copy">
+                <a href="{{ request.get_full_path }}">Cancel</a>
+            </form>
+            {% endblock %}
+        """)
+        return TemplateResponse(request, template, {
+            **self.admin_site.each_context(request),
+            "title": "Copy service prices", "company": companies[0],
+            "form": form, "villas": list(targets.select_related("customer")),
+            "checkbox_name": ACTION_CHECKBOX_NAME, "opts": self.model._meta,
+        })
 
     @admin.display(description="Monthly Program Revenue (€)")
     def monthly_program_revenue(self, obj):
