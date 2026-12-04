@@ -3543,7 +3543,7 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily}) {
  function paragraph(s,size=19,color=muted,bold=false,x=M){for(const l of lines(s,W-M-x,size,bold)){space(size+6);text(l,x,y+size,size,color,bold);y+=size+6;}y+=6;}
  function heading(s,intro=''){space(100);y+=12;rect(M,y,5,30,teal);text(s,M+14,y+23,24,ink,true);y+=35;if(intro)paragraph(intro,18);}
  function band(s){space(45);rect(M,y,W-2*M,36,'#183c40');text(s,M+12,y+25,20,'#fff',true);y+=43;}
- function table(headers,widths,rows,totals=[],boxed=false){const size=18,lh=24;let stripe=0;function grid(top,height){if(!boxed)return;const color='#9ca9a6',weight=1.5;let x=M;rect(M,top,W-2*M,weight,color);rect(M,top+height-weight,W-2*M,weight,color);rect(x,top,weight,height,color);for(const width of widths){x+=width;rect(x-weight,top,weight,height,color);}}function head(){rect(M,y,W-2*M,32,'#e4eeec');let x=M;headers.forEach((v,i)=>{text(v,x+8,y+22,16,ink,true);x+=widths[i];});grid(y,32);y+=32;}space(80);head();for(const [idx,cells] of [...rows,...totals].entries()){const isTotal=idx>=rows.length;const wrapped=cells.map((v,i)=>lines(v??'—',widths[i]-16,size,isTotal));let offset=0;const count=Math.max(...wrapped.map(v=>v.length));if(isTotal&&y+count*lh+12>H-85){page();head();}while(offset<count){let capacity=Math.floor((H-85-y-12)/lh);if(capacity<1){page();head();capacity=Math.floor((H-85-y-12)/lh);}const take=Math.min(count-offset,capacity),height=take*lh+12;rect(M,y,W-2*M,height,isTotal?'#e4eeec':stripe%2?'#f5f8f7':'#ffffff');let x=M;wrapped.forEach((v,i)=>{v.slice(offset,offset+take).forEach((l,j)=>text(l,x+8,y+22+j*lh,size,isTotal?teal:ink,isTotal));x+=widths[i];});grid(y,height);y+=height;if(!boxed)rect(M,y,W-2*M,1,'#dce7e5');offset+=take;if(offset<count){page();head();}}stripe++;}y+=9;}
+ function table(headers,widths,rows,totals=[],boxed=false){const size=18,lh=24;let stripe=0;function grid(top,height){if(!boxed)return;const color='#9ca9a6',weight=1.5;let x=M;rect(M,top,W-2*M,weight,color);rect(M,top+height-weight,W-2*M,weight,color);rect(x,top,weight,height,color);for(const width of widths){x+=width;rect(x-weight,top,weight,height,color);}}function head(){rect(M,y,W-2*M,32,'#e4eeec');let x=M;headers.forEach((v,i)=>{text(v,x+8,y+22,16,ink,true);x+=widths[i];});grid(y,32);y+=32;}space(80);head();for(const [idx,cells] of [...rows,...totals].entries()){const isTotal=idx>=rows.length;const wrapped=cells.map((v,i)=>(Array.isArray(v)?v:[{value:v??'—',bold:isTotal}]).flatMap(part=>lines(part.value,widths[i]-16,size,isTotal||part.bold).map(value=>({value,bold:isTotal||part.bold}))));let offset=0;const count=Math.max(...wrapped.map(v=>v.length));if(isTotal&&y+count*lh+12>H-85){page();head();}while(offset<count){let capacity=Math.floor((H-85-y-12)/lh);if(capacity<1){page();head();capacity=Math.floor((H-85-y-12)/lh);}const take=Math.min(count-offset,capacity),height=take*lh+12;rect(M,y,W-2*M,height,isTotal?'#e4eeec':stripe%2?'#f5f8f7':'#ffffff');let x=M;wrapped.forEach((v,i)=>{v.slice(offset,offset+take).forEach((l,j)=>text(l.value,x+8,y+22+j*lh,size,isTotal?teal:ink,l.bold));x+=widths[i];});grid(y,height);y+=height;if(!boxed)rect(M,y,W-2*M,1,'#dce7e5');offset+=take;if(offset<count){page();head();}}stripe++;}y+=9;}
  const gdash=v=>v||'—';
  page();band('ΜΕΡΟΣ Α  /  ΠΡΟΤΕΡΑΙΟΤΗΤΕΣ & ΕΚΚΡΕΜΟΤΗΤΕΣ');
  paragraph((technician?'':`Εργασίες: ${urgent.length}  •  Εκπρόθεσμες: ${urgent.filter(j=>Number(j.days_remaining)<0).length}  •  `)+`Ευρήματα: ${problems.length}`,20,teal,true);
@@ -3569,13 +3569,16 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily}) {
    }
    return value;
   }
-  const service=stripDepartment(w.service)||'—';
+  // Daily report labels are returned as "Department - Service".
+  const rawService=clean(w.service);
+  const separator=rawService.match(/\s+[-–—]\s+/);
+  const service=(separator ? rawService.slice(separator.index+separator[0].length).trim() : stripDepartment(rawService))||'—';
   const description=clean(w.description);
-  const parts=[service];
-  if(w.villa&&w.villa!==customer)parts.push('Κατοικία: '+w.villa);
-  if(description&&description!=='—'&&![key(service),key(department),key(w.service)].includes(key(description))&&key(stripDepartment(description))!==key(service))parts.push(String(w.description).trim());
-  if(w.additional_notes)parts.push(String(w.additional_notes).trim());
-  return parts.join('\n');
+  const parts=[{value:service,bold:false}];
+  if(w.villa&&w.villa!==customer)parts.push({value:'Κατοικία: '+w.villa,bold:true});
+  if(description&&description!=='—'&&![key(service),key(department),key(w.service)].includes(key(description))&&key(stripDepartment(description))!==key(service))parts.push({value:String(w.description).trim(),bold:false});
+  if(w.additional_notes)parts.push({value:String(w.additional_notes).trim(),bold:false});
+  return parts;
  }
  let firstCustomer=true;for(const [customer,work] of customers){const gap=firstCustomer?0:40;space(130+gap);if(y>145)y+=gap;firstCustomer=false;paragraph(customer,22,teal,true);table(['Εργαζόμενος','Υπηρεσία','Ώρες'],[250,578,120],work.map(w=>[w.employee||'—',reportServiceDetails(w,customer),n(w.hours)]),[['ΣΥΝΟΛΟ','',n(sum(work,'hours'))]],true);}
  if(!d.work.length)paragraph('Δεν υπάρχουν καταχωρημένες εργασίες.');
