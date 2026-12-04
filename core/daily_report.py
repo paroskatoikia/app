@@ -11,8 +11,8 @@ def daily_report(day):
     def destination(h):
         return {'customer': str(h.customer) if h and h.customer_id and not h.is_company_property else 'Εταιρεία', 'villa': h.name if h else '—'}
     work = []
-    for w in WorkEntry.objects.filter(work_date=day).select_related('house__customer','employee','service__department').order_by('house__customer__name','house__name','service__department__name','pk'):
-        work.append(dict(destination(w.house), employee=str(w.employee), department=str(w.service.department), service=str(w.service), description=w.description, hours=w.hours, revenue=w.customer_charge if w.ownership=='customer' else Decimal(0), cost=w.employee_cost, additional_notes=w.additional_charges_notes))
+    for w in WorkEntry.objects.filter(work_date=day).select_related('house__customer','employee','service__department','special_project').order_by('house__customer__name','house__name','service__department__name','pk'):
+        work.append(dict(destination(w.house), employee=str(w.employee), employee_id=w.employee_id, department=str(w.service.department), service=str(w.service), special_project_id=w.special_project_id, project_title=w.special_project.title if w.special_project_id else '', description=w.description, hours=w.hours, revenue=w.customer_charge if w.ownership=='customer' else Decimal(0), cost=w.employee_cost, additional_notes=w.additional_charges_notes))
     invoices=[]
     for i in Invoice.objects.filter(invoice_date=day).select_related('house__customer','supplier','department').order_by('ownership','pk'):
         invoices.append(dict(destination(i.house), number=i.invoice_number, supplier=str(i.supplier), department=str(i.department), description=i.description, amount=i.amount, ownership=i.ownership, stock=StorageReceipt.objects.filter(invoice=i).exists()))

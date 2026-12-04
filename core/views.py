@@ -189,7 +189,7 @@ class WorkEntryViewSet(BaseModelViewSet):
         serializer = self.get_serializer(data=request.data, many=True)
         serializer.is_valid(raise_exception=True)
         try:
-            with batch_financial_refresh():
+            with transaction.atomic(), batch_financial_refresh():
                 serializer.save()
         except ModelValidationError as exc:
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
@@ -201,6 +201,7 @@ class WorkEntryViewSet(BaseModelViewSet):
         "house",
         "service",
         "service__department",
+        "special_project",
     ).all()
 
     serializer_class = WorkEntrySerializer
@@ -213,6 +214,7 @@ class WorkEntryViewSet(BaseModelViewSet):
         "service",
         "service__department",
         "work_date",
+        "special_project",
     ]
 
     search_fields = [

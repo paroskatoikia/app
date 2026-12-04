@@ -138,6 +138,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
 
 
 class WorkEntrySerializer(ModelCleanSerializer):
+    special_project_title = serializers.CharField(source="special_project.title", read_only=True, default=None)
     ownership = serializers.ChoiceField(choices=(("company", "Company"), ("customer", "Customer")))
     ownership_display = serializers.CharField(source="get_ownership_display", read_only=True)
     employee_name = serializers.SerializerMethodField()
@@ -169,6 +170,7 @@ class WorkEntrySerializer(ModelCleanSerializer):
     class Meta:
         model = WorkEntry
         fields = "__all__"
+        extra_kwargs = {"service": {"required": False}}
         read_only_fields = [
             "employee_salary_type_snapshot",
             "employee_rate_snapshot",
@@ -177,6 +179,12 @@ class WorkEntrySerializer(ModelCleanSerializer):
             "customer_charge",
             "created_at",
         ]
+
+    def validate(self, attrs):
+        project = attrs.get("special_project", getattr(self.instance, "special_project", None))
+        if not project and not attrs.get("service", getattr(self.instance, "service", None)):
+            raise serializers.ValidationError({"service": "Select a service."})
+        return super().validate(attrs)
 
     def get_employee_name(self, obj):
         return str(obj.employee)

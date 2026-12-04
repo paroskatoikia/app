@@ -831,6 +831,11 @@ class WorkEntry(models.Model):
         ServiceCategory, on_delete=models.PROTECT, related_name="work_entries"
     )
 
+    special_project = models.ForeignKey(
+        "SpecialProject", on_delete=models.PROTECT, related_name="work_entries",
+        null=True, blank=True,
+    )
+
     work_date = models.DateField()
 
     hours = models.DecimalField(
@@ -902,11 +907,32 @@ class WorkEntry(models.Model):
     def clean(self):
         super().clean()
         validate_ownership(self)
+        previous = type(self).objects.filter(pk=self.pk).first() if self.pk else None
+        if previous and previous.special_project_id != self.special_project_id:
+            raise ValidationError({"special_project": "The original project link cannot be changed."})
+        if self.special_project_id:
+            project = self.special_project
+            if self.ownership != Ownership.CUSTOMER or self.house_id != project.house_id:
+                raise ValidationError({"special_project": "Select a project belonging to this villa."})
+            if not previous and project.status not in ("accepted", "in_progress"):
+                raise ValidationError({"special_project": "Select an active project."})
+            if project.billing_method == "fixed" and self.additional_charges:
+                raise ValidationError({"additional_charges": "Fixed-price project work cannot add customer charges."})
+        elif self.service_id and self.service.name == "Construction Work":
+            raise ValidationError({"service": "Select a construction project for this service."})
         if self.ownership == Ownership.COMPANY and self.additional_charges:
             raise ValidationError({"additional_charges": "Record internal purchases as company expenses."})
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
+        if self.special_project_id:
+            self.special_project = SpecialProject.objects.select_for_update().get(pk=self.special_project_id)
         self.clean()
+        if self.special_project_id:
+            self.service, _ = ServiceCategory.objects.get_or_create(
+                department_id=self.employee.department_id, name="Construction Work",
+                defaults={"description": "Project work allocated to the employee's department."},
+            )
         is_new = self._state.adding
 
         if is_new:
@@ -921,9 +947,10 @@ class WorkEntry(models.Model):
             ).first()
 
             self.customer_hourly_rate_snapshot = (
-                villa_price.hourly_price
-                if villa_price
-                else Decimal("0.00")
+                (self.special_project.hourly_charge or Decimal("0.00"))
+                if self.special_project_id and self.special_project.billing_method == "actual"
+                else Decimal("0.00") if self.special_project_id
+                else villa_price.hourly_price if villa_price else Decimal("0.00")
             )
 
         # Recalculate using the frozen rates, not today's prices.
