@@ -14,6 +14,7 @@ from .views import (
     HouseInspectionViewSet, WeeklyChecksView, ImportantJobReminderViewSet,
     CompanyGasViewSet, IKAViewSet, IkaGiftViewSet, SpecialProjectViewSet,
 )
+from .views import ExtraCheckViewSet
 from .weekly_checks_api import (
     HouseWaterReadingViewSet, HouseWaterTankViewSet, HouseWaterTankReadingViewSet,
 )
@@ -48,6 +49,7 @@ router.register('services', ServiceCategoryViewSet, basename='service')
 router.register('service-prices', VillaServicePriceViewSet, basename='service-price')
 router.register('employees', EmployeeViewSet, basename='employee')
 router.register('work-entries', WorkEntryViewSet, basename='work-entry')
+router.register('extra-checks', ExtraCheckViewSet, basename='extra-check')
 router.register('invoices', InvoiceViewSet, basename='invoice')
 router.register('department-costs', DepartmentCostViewSet, basename='department-cost')
 router.register('villa-financial-summaries', VillaFinancialSummaryViewSet, basename='villa-financial-summary')

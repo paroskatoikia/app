@@ -16,6 +16,7 @@ from .models import (
     ServiceCategory,
     VillaServicePrice,
     WorkEntry,
+    ExtraCheck,
     Invoice,
     VillaProgram,
     StorageMovement, DepartmentCost,
@@ -350,6 +351,7 @@ def _refresh_month(period):
     pairs = set(work.values_list("house_id", "service__department_id"))
     pairs.update(invoices.values_list("house_id", "department_id"))
     pairs.update(DepartmentCost.objects.filter(cost_date__range=(start, end)).values_list("house_id", "department_id"))
+    pairs.update((h, None) for h in ExtraCheck.objects.filter(check_date__range=(start, end)).values_list("house_id", flat=True))
     pairs.update(allocations)
     pairs.update(DepartmentFinancialSummary.objects.filter(period_type="monthly", period_start=start).values_list("house_id", "department_id"))
     from .material_billing import customer_movements
@@ -508,3 +510,32 @@ def delete_department_cost_finances(sender, instance, **kwargs):
     if not kwargs.get("raw", False):
         house_id, department_id, day = instance.house_id, instance.department_id, instance.cost_date
         refresh_period(house_id, department_id, day)
+
+
+# EXTRA CHECK FLAT FEES
+@receiver(pre_save, sender=ExtraCheck)
+def remember_old_extra_check(sender, instance, **kwargs):
+    if not kwargs.get("raw", False):
+        instance._old_extra_check = sender.objects.filter(pk=instance.pk).values(
+            "house_id", "check_date", "flat_fee"
+        ).first() if instance.pk else None
+
+
+@receiver(post_save, sender=ExtraCheck)
+def update_extra_check_finances(sender, instance, **kwargs):
+    if kwargs.get("raw", False):
+        return
+    old = getattr(instance, "_old_extra_check", None)
+    current = {"house_id": instance.house_id, "check_date": instance.check_date, "flat_fee": instance.flat_fee}
+    if old == current:
+        return
+    periods = {instance.check_date.replace(day=1)}
+    if old:
+        periods.add(old["check_date"].replace(day=1))
+    for period in periods:
+        refresh_company_gas_period(period)
+
+
+@receiver(post_delete, sender=ExtraCheck)
+def delete_extra_check_finances(sender, instance, **kwargs):
+    refresh_company_gas_period(instance.check_date)

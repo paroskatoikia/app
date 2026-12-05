@@ -181,6 +181,40 @@ class WorkEntryViewSet(BaseModelViewSet):
             raise APIValidationError("Report date cannot be in the future.")
         return Response(daily_report(day))
 
+    @action(detail=False, methods=["post"], url_path="extra-check")
+    def create_extra_check(self, request):
+        """Create one flat-fee check and all its employee entries atomically."""
+        from .signals import batch_financial_refresh
+        if not isinstance(request.data, dict):
+            raise APIValidationError("Submit a check and its work entries.")
+        check_data = request.data.get("check")
+        entries = request.data.get("entries")
+        if not isinstance(check_data, dict) or not isinstance(entries, list) or not 1 <= len(entries) <= 50:
+            raise APIValidationError("Submit a check and between 1 and 50 work entries.")
+        if any(not isinstance(row, dict) for row in entries):
+            raise APIValidationError("Invalid work entry.")
+        check_serializer = ExtraCheckSerializer(data=check_data, context=self.get_serializer_context())
+        check_serializer.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic(), batch_financial_refresh():
+                check = check_serializer.save()
+                rows = []
+                for row in entries:
+                    data = dict(row)
+                    data.pop("service", None)
+                    data.update(extra_check=check.pk, special_project=None, house=check.house_id,
+                                work_date=check.check_date.isoformat(), ownership="customer", additional_charges="0.00")
+                    rows.append(data)
+                serializer = self.get_serializer(data=rows, many=True)
+                serializer.is_valid(raise_exception=True)
+                employees = [row["employee"].pk for row in serializer.validated_data]
+                if len(employees) != len(set(employees)):
+                    raise APIValidationError("Each employee may appear only once per check submission.")
+                serializer.save()
+        except ModelValidationError as exc:
+            raise APIValidationError(getattr(exc, "message_dict", exc.messages))
+        return Response({"check": check_serializer.data, "entries": serializer.data}, status=201)
+
     @action(detail=False, methods=["post"])
     def batch(self, request):
         from .signals import batch_financial_refresh
@@ -202,6 +236,7 @@ class WorkEntryViewSet(BaseModelViewSet):
         "service",
         "service__department",
         "special_project",
+        "extra_check",
     ).all()
 
     serializer_class = WorkEntrySerializer
@@ -215,6 +250,7 @@ class WorkEntryViewSet(BaseModelViewSet):
         "service__department",
         "work_date",
         "special_project",
+        "extra_check",
     ]
 
     search_fields = [
@@ -222,6 +258,8 @@ class WorkEntryViewSet(BaseModelViewSet):
         "employee__last_name",
         "house__name",
         "service__name",
+        "special_project__title",
+        "extra_check__title",
         "description",
     ]
 
@@ -762,6 +800,24 @@ class SpecialProjectViewSet(BaseModelViewSet):
     http_method_names = ["get", "post", "patch", "head", "options"]
     filterset_fields = ["house", "status", "billing_method"]
     search_fields = ["title", "house__name", "house__customer__name"]
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        self.get_queryset().select_for_update().get(pk=self.get_object().pk)
+        return super().update(request, *args, **kwargs)
+
+
+from .models import ExtraCheck
+from .serializers import ExtraCheckSerializer
+
+
+class ExtraCheckViewSet(BaseModelViewSet):
+    queryset = ExtraCheck.objects.select_related("house", "house__customer").all()
+    serializer_class = ExtraCheckSerializer
+    http_method_names = ["get", "post", "patch", "head", "options"]
+    filterset_fields = ["house", "house__customer", "check_date"]
+    search_fields = ["title", "description", "house__name", "house__customer__name"]
+    ordering_fields = ["check_date", "flat_fee", "created_at"]
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):

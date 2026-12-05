@@ -2,7 +2,7 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from django.db.models import Sum, Min, Q
+from django.db.models import Sum, Min, Q, OuterRef, Subquery
 from django.utils import timezone
 from .material_billing import material_total, customer_movements
 
@@ -14,6 +14,7 @@ from .models import (
     DepartmentCost,
     Department,
     WorkEntry,
+    ExtraCheck,
     Invoice,
     VillaProgram,
     VillaFinancialSummary,
@@ -30,6 +31,21 @@ def money(value):
         CENT,
         rounding=ROUND_HALF_UP,
     )
+
+
+def extra_check_total(house_ids=None, start=None, end=None, *, department=None):
+    """Count each visit fee once; attribute to the first linked work entry's department."""
+    checks = ExtraCheck.objects.filter(house__is_company_property=False, house__customer__isnull=False)
+    if house_ids is not None:
+        checks = checks.filter(house_id__in=house_ids)
+    if start is not None:
+        checks = checks.filter(check_date__gte=start)
+    if end is not None:
+        checks = checks.filter(check_date__lte=end)
+    if department is not None:
+        first_entry = WorkEntry.objects.filter(extra_check_id=OuterRef("pk")).order_by("pk")
+        checks = checks.annotate(fee_department=Subquery(first_entry.values("service__department_id")[:1])).filter(fee_department=department.pk)
+    return money(checks.aggregate(total=Sum("flat_fee"))["total"])
 
 
 # --------------------------------------------------
@@ -237,7 +253,7 @@ def refresh_villa_month(house, year, month, *, allocations=None):
         expenses=Sum("amount"),
     )
 
-    work_revenue = money(work["revenue"])
+    work_revenue = money(work["revenue"]) + extra_check_total([house.pk], period_start, period_end)
     employee_cost = money(work["employee_cost"])
     invoice_expenses = money(invoices["expenses"])
 
@@ -394,7 +410,7 @@ def rebuild_villa_financial_summaries(house):
         movement_day = movement.movement_date or timezone.localtime(movement.created_at).date()
         first_month = min(first_month, movement_day.replace(day=1))
 
-    for model, field in ((WorkEntry, "work_date"), (Invoice, "invoice_date"), (DepartmentCost, "cost_date")):
+    for model, field in ((WorkEntry, "work_date"), (Invoice, "invoice_date"), (DepartmentCost, "cost_date"), (ExtraCheck, "check_date")):
         earliest = model.objects.filter(house=house).aggregate(v=Min(field))["v"]
         if earliest:
             first_month = min(first_month, earliest.replace(day=1))
@@ -465,7 +481,7 @@ def refresh_department_month(
         expenses=Sum("amount"),
     )
 
-    work_revenue = money(work["revenue"])
+    work_revenue = money(work["revenue"]) + extra_check_total([house.pk] if house is not None else None, period_start, period_end, department=department)
     employee_cost = money(work["employee_cost"])
     invoice_expenses = money(invoices["expenses"])
 

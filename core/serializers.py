@@ -33,6 +33,7 @@ from .models import (
     VillaServicePrice,
     Employee,
     WorkEntry,
+    ExtraCheck,
     Invoice,
     DepartmentCost,
     VillaFinancialSummary,
@@ -137,7 +138,18 @@ class EmployeeSerializer(serializers.ModelSerializer):
         return str(obj)
 
 
+class ExtraCheckSerializer(ModelCleanSerializer):
+    house_name = serializers.CharField(source="house.name", read_only=True)
+    customer_name = serializers.CharField(source="house.customer.name", read_only=True)
+
+    class Meta:
+        model = ExtraCheck
+        fields = ("id", "house", "house_name", "customer_name", "check_date", "title", "description", "flat_fee", "created_at")
+        read_only_fields = ("created_at",)
+
+
 class WorkEntrySerializer(ModelCleanSerializer):
+    extra_check_title = serializers.CharField(source="extra_check.title", read_only=True, default=None)
     special_project_title = serializers.CharField(source="special_project.title", read_only=True, default=None)
     ownership = serializers.ChoiceField(choices=(("company", "Company"), ("customer", "Customer")))
     ownership_display = serializers.CharField(source="get_ownership_display", read_only=True)
@@ -182,7 +194,10 @@ class WorkEntrySerializer(ModelCleanSerializer):
 
     def validate(self, attrs):
         project = attrs.get("special_project", getattr(self.instance, "special_project", None))
-        if not project and not attrs.get("service", getattr(self.instance, "service", None)):
+        check = attrs.get("extra_check", getattr(self.instance, "extra_check", None))
+        if project and check:
+            raise serializers.ValidationError({"extra_check": "Select only one special work type."})
+        if not project and not check and not attrs.get("service", getattr(self.instance, "service", None)):
             raise serializers.ValidationError({"service": "Select a service."})
         return super().validate(attrs)
 

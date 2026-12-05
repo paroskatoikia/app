@@ -29,10 +29,11 @@ from reportlab.platypus import (
 from reportlab.lib.pagesizes import A4
 from .models import (
     House, WorkEntry, Invoice, VillaProgram, CustomerPayment,
-    HouseInspection, HouseWaterReading, HouseWaterTankReading,
+    HouseInspection, HouseWaterReading, HouseWaterTankReading, ExtraCheck,
 )
 
 from .material_billing import material_groups, material_total
+from .services import extra_check_total
 
 D = lambda value: Decimal(str(value or '0'))
 EURO = lambda value: f"{D(value):,.2f} EUR"
@@ -79,8 +80,13 @@ def _vat_parts(value):
 
 def _work_rows(w):
     """Keep each purchase row attached to its parent work entry."""
-    rows = [(w.work_date.isoformat(), w.house.name, w.service.name,
-             f'{D(w.hours):,.0f} hours', w.description or '—', EURO(w.customer_charge))]
+    label = w.service.name
+    if w.special_project_id:
+        label = "Construction Work - " + w.special_project.title
+    if w.extra_check_id:
+        return [(w.work_date.isoformat(), w.house.name, "Additional charges", "", w.additional_charges_notes or "Materials / purchases", EURO(w.additional_charges))]
+    rows = [(w.work_date.isoformat(), w.house.name, label,
+             ('Included' if w.special_project_id and w.special_project.billing_method == 'fixed' else f'{D(w.hours):,.2f} hours'.replace('.00 hours', ' hours')), w.description or '—', EURO(w.customer_charge))]
     if D(w.additional_charges) != 0:
         rows.append(('', '', 'Additional charges', '',
                      w.additional_charges_notes or 'Materials / purchases',
@@ -90,7 +96,7 @@ def _work_rows(w):
 
 def _activity_groups(works, activities):
     """Display daily villa supplies once, below the last work entry that day."""
-    groups = [_work_rows(w) for w in works]
+    groups = [_work_rows(w) for w in works if not w.extra_check_id or D(w.additional_charges) != 0]
     groups.sort(key=lambda g: (g[0][0], g[0][1], g[0][2]))
     work_groups = {}
     for group in groups:
@@ -170,6 +176,13 @@ def _month_count(program, today):
         return 0
     return (end.year - program.start_date.year) * 12 + end.month - program.start_date.month + 1
 
+
+def _extra_check_rows(villa_ids, start, cutoff):
+    return [(c.check_date.isoformat(), c.house.name, "Extra Check - " + c.title, "Flat fee", ("Details: " + c.description) if c.description else "—", EURO(c.flat_fee))
+            for c in ExtraCheck.objects.filter(house_id__in=villa_ids, check_date__range=(start, cutoff)).select_related("house").order_by("check_date", "pk")]
+
+def _extra_row_total(rows):
+    return sum((D(r[-1].replace(" EUR", "").replace(",", "")) for r in rows if r[2].startswith("Extra Check - ") and r[3] == "Flat fee"), D(0))
 
 def _customer_check_activity(villa_ids, start, cutoff):
     """Report-only activity rows; never create WorkEntry or add billable charges.
@@ -417,6 +430,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     program_total = sum((value for _, value in program_items), Decimal('0'))
     paid = sum((D(p.amount) for p in payments), Decimal('0'))
     # Supplier invoices are pass-through amounts: do not apply VAT again.
+    work_total += _extra_row_total(check_activities or [])
     taxable_charges = work_total + program_total
     net_charges, vat_charges, gross_taxable_charges = _vat_parts(taxable_charges)
     gross_charges = gross_taxable_charges + additional_total + invoice_total
@@ -466,7 +480,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         for w in works:
             villa_totals[w.house.name] += D(w.customer_charge) + D(w.additional_charges)
         for r in (check_activities or []):
-            if r[4] == 'Materials':
+            if r[4] == 'Materials' or (r[2].startswith('Extra Check - ') and r[3] == 'Flat fee'):
                 villa_totals[r[1]] += D(r[-1].replace(' EUR', '').replace(',', ''))
         for i in invoices:
             villa_totals[i.house.name] += D(i.amount)
@@ -609,7 +623,7 @@ def export_customer_statement(customer, month=None, output_format="zip"):
 
     works = list(WorkEntry.objects.filter(
         ownership="customer", house_id__in=villa_ids, work_date__gte=start, work_date__lte=cutoff
-    ).select_related('house', 'service__department').order_by('work_date', 'pk'))
+    ).select_related('house', 'service__department', 'special_project', 'extra_check').order_by('work_date', 'pk'))
     invoices = list(Invoice.objects.filter(
         ownership="customer", house_id__in=villa_ids, invoice_date__gte=start, invoice_date__lte=cutoff
     ).select_related('house', 'department', 'supplier').order_by('invoice_date', 'pk'))
@@ -656,6 +670,7 @@ def export_customer_statement(customer, month=None, output_format="zip"):
                 program, start - timedelta(days=1))
     historical_taxable_charges = (
         sum((D(v) for v in old_work), Decimal('0')) + old_programs
+        + extra_check_total(villa_ids, end=start - timedelta(days=1))
     )
     historical_invoice_total = sum((D(v) for v in old_invoices), Decimal('0'))
     opening_balance = (
@@ -666,7 +681,7 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     )
 
     invoice_opening = historical_invoice_total - old_invoice
-    service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)))[2] + sum((D(w.additional_charges) for w in works), D(0))
+    service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)) + extra_check_total(villa_ids, start, cutoff))[2] + sum((D(w.additional_charges) for w in works), D(0))
     service_charges += material_total(villa_ids, start, cutoff)
     invoice_charges = sum((D(i.amount) for i in invoices), D(0))
     service_closing = opening_balance + service_charges - service_paid
@@ -680,7 +695,7 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     labels = dict(StorageProduct.Category.choices)
     english = dict(paper='Paper products', cleaning='Cleaning products', disinfectant='Disinfectants', laundry='Laundry products', hygiene='Personal hygiene', bags='Garbage bags', accessories='Cleaning accessories', equipment='Cleaning equipment', pool='Pool chemicals', pool_equipment='Pool equipment', garden='Garden supplies', maintenance='Maintenance materials', other='Other materials')
     material_rows = [(r[0], r[1], english.get(r[2], labels.get(r[2], r[2])), '', 'Materials', r[5]) for r in material_rows]
-    check_activities = _customer_check_activity(villa_ids, start, cutoff) + material_rows
+    check_activities = _customer_check_activity(villa_ids, start, cutoff) + material_rows + _extra_check_rows(villa_ids, start, cutoff)
     if output_format == 'excel':
         sheets = _statement_sheets(customer, start, opening_balance, works, invoices,
                                    active_programs, payments, check_activities, villas=villas, split=split)
@@ -731,7 +746,7 @@ def _statement_sheets(customer, start, opening, works, invoices, programs, payme
     extra = sum((D(w.additional_charges) for w in works), D(0)) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in checks if r[4] == 'Materials'), D(0))
     fees = sum((D(p.price) for p in programs), D(0))
     paid = sum((D(p.amount) for p in payments), D(0))
-    net, vat, gross = _vat_parts(work + fees)
+    net, vat, gross = _vat_parts(work + fees + _extra_row_total(checks))
     def amount(v): return float(_money(v))
     rows = [[start.strftime('%m/%Y'), p.house.name, 'MONTHLY FEE: ' + p.get_program_type_display(), 'Monthly', 'Recurring monthly fee', amount(p.price)] for p in sorted(programs, key=lambda p: (p.house.name, str(p.program_type)))]
     groups = _activity_groups(works, checks)

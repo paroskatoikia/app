@@ -2061,3 +2061,67 @@ class SpecialProjectAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+from .models import ExtraCheck
+
+
+class ExtraCheckWorkInline(admin.TabularInline):
+    model = WorkEntry
+    fk_name = "extra_check"
+    fields = ("employee", "work_date", "hours", "description", "employee_cost")
+    readonly_fields = fields
+    extra = 0
+    can_delete = False
+    show_change_link = True
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ExtraCheck)
+class ExtraCheckAdmin(admin.ModelAdmin):
+    list_display = ("check_date", "customer_name", "house", "title", "flat_fee", "employee_count", "total_hours")
+    list_filter = ("check_date", "house__customer__company_name", "house")
+    search_fields = ("title", "description", "house__name", "house__customer__name")
+    autocomplete_fields = ("house",)
+    list_select_related = ("house", "house__customer")
+    date_hierarchy = "check_date"
+    readonly_fields = ("customer_name", "created_at", "employee_count", "total_hours")
+    fieldsets = (
+        ("Check information", {"fields": ("house", "customer_name", "check_date", "title", "description")}),
+        ("Customer charge", {"fields": ("flat_fee",), "description": "One flat fee for the entire check. Zero is allowed."}),
+        ("Work history", {"fields": ("employee_count", "total_hours", "created_at")}),
+    )
+    inlines = (ExtraCheckWorkInline,)
+
+    def get_queryset(self, request):
+        from django.db.models import Count
+        return super().get_queryset(request).annotate(
+            check_employee_count=Count("work_entries__employee", distinct=True),
+            check_total_hours=Sum("work_entries__hours"),
+        )
+
+    @admin.display(description="Customer", ordering="house__customer__name")
+    def customer_name(self, obj):
+        return obj.house.customer.name if obj and obj.house_id and obj.house.customer_id else "—"
+
+    @admin.display(description="Employees", ordering="check_employee_count")
+    def employee_count(self, obj):
+        return getattr(obj, "check_employee_count", 0)
+
+    @admin.display(description="Total hours", ordering="check_total_hours")
+    def total_hours(self, obj):
+        return getattr(obj, "check_total_hours", None) or Decimal("0.00")
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj and obj.work_entries.exists():
+            return (*fields, "house", "check_date")
+        return fields
+
+    def has_delete_permission(self, request, obj=None):
+        return False

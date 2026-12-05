@@ -836,6 +836,11 @@ class WorkEntry(models.Model):
         null=True, blank=True,
     )
 
+    extra_check = models.ForeignKey(
+        "ExtraCheck", on_delete=models.PROTECT, related_name="work_entries",
+        null=True, blank=True,
+    )
+
     work_date = models.DateField()
 
     hours = models.DecimalField(
@@ -902,7 +907,7 @@ class WorkEntry(models.Model):
 
     class Meta:
         ordering = ["-work_date"]
-        constraints = [models.CheckConstraint(condition=(models.Q(ownership="company", house__isnull=True) | models.Q(ownership="customer", house__isnull=False)), name="work_entry_ownership_house")]
+        constraints = [models.CheckConstraint(condition=(models.Q(ownership="company", house__isnull=True) | models.Q(ownership="customer", house__isnull=False)), name="work_entry_ownership_house"), models.CheckConstraint(condition=models.Q(special_project__isnull=True) | models.Q(extra_check__isnull=True), name="work_entry_one_special_type")]
 
     def clean(self):
         super().clean()
@@ -910,6 +915,20 @@ class WorkEntry(models.Model):
         previous = type(self).objects.filter(pk=self.pk).first() if self.pk else None
         if previous and previous.special_project_id != self.special_project_id:
             raise ValidationError({"special_project": "The original project link cannot be changed."})
+        if previous and previous.extra_check_id != self.extra_check_id:
+            raise ValidationError({"extra_check": "The original check link cannot be changed."})
+        if self.extra_check_id:
+            check = self.extra_check
+            if self.special_project_id:
+                raise ValidationError({"extra_check": "Select only one special work type."})
+            if self.ownership != Ownership.CUSTOMER or self.house_id != check.house_id:
+                raise ValidationError({"extra_check": "Select a check belonging to this villa."})
+            if self.work_date != check.check_date:
+                raise ValidationError({"work_date": "Use the date of the extra check."})
+            if self.additional_charges:
+                raise ValidationError({"additional_charges": "The extra check fee is recorded separately."})
+        elif self.service_id and self.service.name == "Extra Check":
+            raise ValidationError({"service": "Select an extra check for this service."})
         if self.special_project_id:
             project = self.special_project
             if self.ownership != Ownership.CUSTOMER or self.house_id != project.house_id:
@@ -927,7 +946,14 @@ class WorkEntry(models.Model):
     def save(self, *args, **kwargs):
         if self.special_project_id:
             self.special_project = SpecialProject.objects.select_for_update().get(pk=self.special_project_id)
+        if self.extra_check_id:
+            self.extra_check = ExtraCheck.objects.select_for_update().get(pk=self.extra_check_id)
         self.clean()
+        if self.extra_check_id:
+            self.service, _ = ServiceCategory.objects.get_or_create(
+                department_id=self.employee.department_id, name="Extra Check",
+                defaults={"description": "Extra check allocated to the employee's department."},
+            )
         if self.special_project_id:
             self.service, _ = ServiceCategory.objects.get_or_create(
                 department_id=self.employee.department_id, name="Construction Work",
@@ -949,7 +975,7 @@ class WorkEntry(models.Model):
             self.customer_hourly_rate_snapshot = (
                 (self.special_project.hourly_charge or Decimal("0.00"))
                 if self.special_project_id and self.special_project.billing_method == "actual"
-                else Decimal("0.00") if self.special_project_id
+                else Decimal("0.00") if self.special_project_id or self.extra_check_id
                 else villa_price.hourly_price if villa_price else Decimal("0.00")
             )
 
@@ -2146,3 +2172,47 @@ class SpecialProject(models.Model):
 
     def __str__(self):
         return f'{self.project_number} - {self.title}'
+
+
+class ExtraCheck(models.Model):
+    """One customer visit, one flat fee, potentially several employee work entries."""
+
+    house = models.ForeignKey(
+        House, on_delete=models.PROTECT, related_name="extra_checks",
+        limit_choices_to={"is_company_property": False, "customer__isnull": False},
+    )
+    check_date = models.DateField(db_index=True)
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    flat_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, validators=MONEY_VALIDATORS,
+        help_text="Total customer charge for this visit, including zero; not per employee.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-check_date", "-pk"]
+        verbose_name = "Extra Check"
+        verbose_name_plural = "Extra Checks"
+        constraints = [models.CheckConstraint(condition=models.Q(flat_fee__gte=0), name="extra_check_nonnegative_fee")]
+
+    def clean(self):
+        super().clean()
+        if self.house_id and (self.house.is_company_property or not self.house.customer_id):
+            raise ValidationError({"house": "Select a customer villa."})
+        if not self.title.strip():
+            raise ValidationError({"title": "Enter the check title."})
+        if self.pk and self.work_entries.exists():
+            previous = type(self).objects.get(pk=self.pk)
+            if previous.house_id != self.house_id or previous.check_date != self.check_date:
+                raise ValidationError("The villa and date cannot change after work is recorded.")
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        if self.pk:
+            type(self).objects.select_for_update().get(pk=self.pk)
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.house} - {self.check_date} - {self.title}"
