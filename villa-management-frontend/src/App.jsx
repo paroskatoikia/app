@@ -3560,11 +3560,14 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily}) {
  const isOccasionalCustomer=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLocaleUpperCase('el-GR')==='ΛΟΙΠΟΙ ΠΕΛΑΤΕΣ';
  function dailyWorkDisplay(w){
   if(!isOccasionalCustomer(w.customer)&&!isOccasionalCustomer(w.villa))return w;
-  const field=String(w.description??'').trim()?'description':'extra_check_description';
+  const field=w.extra_check_id!=null?'extra_check_description':w.special_project_id!=null?'project_description':'description';
   const lines=String(w[field]??'').split(/\r\n|\n|\r/);
   const name=lines.shift().trim();
   if(!name)return w;
-  return {...w,reportCustomerName:name,description:lines.join('\n').trim()};
+  const remaining=lines.join('\n').trim();
+  const workDetails=field==='description'?'':String(w.description??'').trim();
+  const details=[remaining,workDetails===name||workDetails===String(w[field]??'').trim()?'':workDetails].filter(Boolean);
+  return {...w,reportCustomerName:name,description:[...new Set(details)].join('\n')};
  }
  function dailyCustomerCell(w){return w.reportCustomerName?[{value:w.reportCustomerName,bold:true}]:[{value:w.customer||'—',bold:false},{value:'Κατοικία: '+(w.villa||'—'),bold:true}];}
  const employees=new Map();for(const original of d.work){const w=dailyWorkDisplay(original);const name=w.employee||'—';const key=w.employee_id!=null?'id:'+w.employee_id:'name:'+name;if(!employees.has(key))employees.set(key,{name,work:[]});employees.get(key).work.push(w);}
