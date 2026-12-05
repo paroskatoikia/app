@@ -2120,8 +2120,9 @@ class ExtraCheckAdmin(admin.ModelAdmin):
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
         if obj and obj.work_entries.exists():
-            return (*fields, "house", "check_date")
+            return (*fields, "house")
         return fields
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        # Django's standard confirmation lists cascaded work entries and checks permissions.
+        return super().has_delete_permission(request, obj)

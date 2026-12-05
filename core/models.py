@@ -837,7 +837,7 @@ class WorkEntry(models.Model):
     )
 
     extra_check = models.ForeignKey(
-        "ExtraCheck", on_delete=models.PROTECT, related_name="work_entries",
+        "ExtraCheck", on_delete=models.CASCADE, related_name="work_entries",
         null=True, blank=True,
     )
 
@@ -2204,15 +2204,20 @@ class ExtraCheck(models.Model):
             raise ValidationError({"title": "Enter the check title."})
         if self.pk and self.work_entries.exists():
             previous = type(self).objects.get(pk=self.pk)
-            if previous.house_id != self.house_id or previous.check_date != self.check_date:
-                raise ValidationError("The villa and date cannot change after work is recorded.")
+            if previous.house_id != self.house_id:
+                raise ValidationError({"house": "The villa cannot change after work is recorded."})
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk:
-            type(self).objects.select_for_update().get(pk=self.pk)
+        previous = type(self).objects.select_for_update().get(pk=self.pk) if self.pk else None
         self.full_clean()
         super().save(*args, **kwargs)
+        update_fields = kwargs.get("update_fields")
+        if (previous and previous.check_date != self.check_date
+                and (update_fields is None or "check_date" in update_fields)):
+            # Keep historical pay and charge snapshots unchanged. ExtraCheck signals
+            # queue both the previous and new financial periods in this transaction.
+            self.work_entries.update(work_date=self.check_date)
 
     def __str__(self):
         return f"{self.house} - {self.check_date} - {self.title}"
