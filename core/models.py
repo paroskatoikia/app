@@ -1139,30 +1139,12 @@ class Invoice(models.Model):
         return "UNASSIGNED"
 
     def get_attachment_path(self, original_filename):
-        supplier_name = safe_invoice_filename_part(
-            self.supplier.name
-        )
-
-        customer_name = safe_invoice_filename_part(
-            self.get_customer_name()
-        )
-
-        invoice_date = self.invoice_date.strftime("%Y-%m-%d")
-
-        price = f"{self.amount:.2f}"
-
         extension = os.path.splitext(original_filename)[1].lower()
+        if not re.fullmatch(r"\.[a-z0-9]{1,16}", extension):
+            extension = ""
+        return f"invoices/{self.invoice_date:%Y/%m}/invoice_{self.pk}{extension}"
 
-        filename = (
-            f"TIMOLOGIO_{self.pk}_"
-            f"{supplier_name}_"
-            f"{customer_name}_"
-            f"{invoice_date}_"
-            f"{price}{extension}"
-        )
-
-        return f"invoices/{customer_name}/{filename}"
-
+    @transaction.atomic
     def save(self, *args, **kwargs):
         self.clean()
         new_attachment = (
@@ -1192,14 +1174,10 @@ class Invoice(models.Model):
 
         target_path = self.get_attachment_path(original_filename)
 
-        # Avoid overwriting an existing file.
-        target_path = self.attachment.storage.get_available_name(
-            target_path
-        )
-
         saved_path = self.attachment.storage.save(
             target_path,
             uploaded_file,
+            max_length=self._meta.get_field("attachment").max_length,
         )
 
         self.attachment.name = saved_path
@@ -1210,7 +1188,8 @@ class Invoice(models.Model):
 
         # Delete the previous attachment after successful replacement.
         if old_attachment_name and old_attachment_name != saved_path:
-            self.attachment.storage.delete(old_attachment_name)
+            storage = self.attachment.storage
+            transaction.on_commit(lambda: storage.delete(old_attachment_name), robust=True)
 
 
 class DepartmentCost(models.Model):
@@ -2221,3 +2200,4 @@ class ExtraCheck(models.Model):
 
     def __str__(self):
         return f"{self.house} - {self.check_date} - {self.title}"
+
