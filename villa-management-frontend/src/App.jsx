@@ -3556,7 +3556,18 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily}) {
  if(!technician&&daily){const d=daily,n=v=>new Intl.NumberFormat('el-GR',{maximumFractionDigits:3}).format(Number(v));
  const sum=(rows,key)=>rows.reduce((a,r)=>a+Number(r[key]??0),0);
  band('ΜΕΡΟΣ Β  /  ΗΜΕΡΗΣΙΟΣ ΑΠΟΛΟΓΙΣΜΟΣ');paragraph(`Δραστηριότητα: ${gd(d.day)} • Οι προτεραιότητες αφορούν την τρέχουσα κατάσταση (${gd(today)}).`,18);
- heading('3. Εργασίες προσωπικού');const employees=new Map();for(const w of d.work){const name=w.employee||'—';const key=w.employee_id!=null?'id:'+w.employee_id:'name:'+name;if(!employees.has(key))employees.set(key,{name,work:[]});employees.get(key).work.push(w);}
+ heading('3. Εργασίες προσωπικού');
+ const isOccasionalCustomer=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLocaleUpperCase('el-GR')==='ΛΟΙΠΟΙ ΠΕΛΑΤΕΣ';
+ function dailyWorkDisplay(w){
+  if(!isOccasionalCustomer(w.customer)&&!isOccasionalCustomer(w.villa))return w;
+  const field=String(w.description??'').trim()?'description':'extra_check_description';
+  const lines=String(w[field]??'').split(/\r\n|\n|\r/);
+  const name=lines.shift().trim();
+  if(!name)return w;
+  return {...w,reportCustomerName:name,description:lines.join('\n').trim()};
+ }
+ function dailyCustomerCell(w){return w.reportCustomerName?[{value:w.reportCustomerName,bold:true}]:[{value:w.customer||'—',bold:false},{value:'Κατοικία: '+(w.villa||'—'),bold:true}];}
+ const employees=new Map();for(const original of d.work){const w=dailyWorkDisplay(original);const name=w.employee||'—';const key=w.employee_id!=null?'id:'+w.employee_id:'name:'+name;if(!employees.has(key))employees.set(key,{name,work:[]});employees.get(key).work.push(w);}
  function reportServiceDetails(w,customer,includeVilla=true){
   const clean=v=>String(v??'').trim().replace(/\s+/g,' ');
   const key=v=>clean(v).toLowerCase();
@@ -3585,7 +3596,7 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily}) {
   if(w.additional_notes)parts.push({value:String(w.additional_notes).trim(),bold:false});
   return parts;
  }
- let firstEmployee=true;for(const {name,work} of Array.from(employees.values()).sort((a,b)=>a.name.localeCompare(b.name,'el'))){const gap=firstEmployee?0:40;space(130+gap);if(y>145)y+=gap;firstEmployee=false;paragraph(name,22,teal,true);table(['Πελάτης / Κατοικία','Υπηρεσία','Ώρες'],[280,548,120],work.map(w=>[[{value:w.customer||'—',bold:false},{value:'Κατοικία: '+(w.villa||'—'),bold:true}],reportServiceDetails(w,w.customer,false),n(w.hours)]),[['ΣΥΝΟΛΟ','',n(sum(work,'hours'))]],true);}
+ let firstEmployee=true;for(const {name,work} of Array.from(employees.values()).sort((a,b)=>a.name.localeCompare(b.name,'el'))){const gap=firstEmployee?0:40;space(130+gap);if(y>145)y+=gap;firstEmployee=false;paragraph(name,22,teal,true);table(['Πελάτης / Κατοικία','Υπηρεσία','Ώρες'],[280,548,120],work.map(w=>[dailyCustomerCell(w),reportServiceDetails(w,w.customer,false),n(w.hours)]),[['ΣΥΝΟΛΟ','',n(sum(work,'hours'))]],true);}
  if(!d.work.length)paragraph('Δεν υπάρχουν καταχωρημένες εργασίες.');
  const serviceTotals=new Map();
  for(const w of d.work){
