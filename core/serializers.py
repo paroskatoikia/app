@@ -206,7 +206,11 @@ class WorkEntrySerializer(ModelCleanSerializer):
 
 
 class InvoiceSerializer(ModelCleanSerializer):
-    ownership = serializers.ChoiceField(choices=(("company", "Company"), ("customer", "Customer")))
+    ownership = serializers.ChoiceField(choices=(("company", "Company"), ("customer", "Customer")), required=False)
+    special_project_title = serializers.CharField(source="special_project.title", read_only=True, default=None)
+    special_project_billing_method = serializers.CharField(source="special_project.billing_method", read_only=True, default=None)
+    special_project_house_name = serializers.CharField(source="special_project.house.name", read_only=True, default=None)
+    project_cost_type_display = serializers.CharField(source="get_project_cost_type_display", read_only=True)
     ownership_display = serializers.CharField(source="get_ownership_display", read_only=True)
     department_name = serializers.CharField(
         source="department",
@@ -221,6 +225,23 @@ class InvoiceSerializer(ModelCleanSerializer):
     class Meta:
         model = Invoice
         fields = "__all__"
+
+
+    def validate(self, attrs):
+        project = attrs.get("special_project", getattr(self.instance, "special_project", None))
+        if project is not None:
+            if project.billing_method == "fixed":
+                attrs.update(ownership="company", house=None)
+            elif project.billing_method == "actual":
+                attrs.update(ownership="customer", house=project.house)
+            else:
+                raise serializers.ValidationError({"special_project": "Invalid project billing method."})
+            attrs["project_cost_type"] = attrs.get("project_cost_type", getattr(self.instance, "project_cost_type", "")) or "materials"
+        else:
+            if self.instance is None and "ownership" not in attrs:
+                raise serializers.ValidationError({"ownership": "Select invoice ownership."})
+            attrs["project_cost_type"] = ""
+        return super().validate(attrs)
 
 
 class DepartmentCostSerializer(serializers.ModelSerializer):

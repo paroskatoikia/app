@@ -1053,6 +1053,25 @@ class WorkEntryAdmin(admin.ModelAdmin):
 # INVOICE ADMIN
 # ==================================================
 
+class ConstructionInvoiceForm(forms.ModelForm):
+    class Meta:
+        model = Invoice
+        fields = "__all__"
+        help_texts = {
+            "special_project": "Optional. Fixed-price projects are company expenses; actual-hours projects are customer invoices. Ownership and villa are assigned automatically.",
+            "project_cost_type": "For project invoices only; defaults to materials.",
+        }
+
+    def clean(self):
+        data = super().clean()
+        project = data.get("special_project")
+        if project:
+            data["ownership"] = Ownership.COMPANY if project.billing_method == "fixed" else Ownership.CUSTOMER
+            data["house"] = None if project.billing_method == "fixed" else project.house
+            data["project_cost_type"] = data.get("project_cost_type") or "materials"
+        return data
+
+
 @admin.register(Invoice)
 class InvoiceAdmin(admin.ModelAdmin):
 
@@ -1064,10 +1083,13 @@ class InvoiceAdmin(admin.ModelAdmin):
         "department",
         "house",
         "amount",
+        "special_project",
+        "project_cost_type",
     )
 
     list_filter = (
         "ownership",
+        "project_cost_type",
         "invoice_date",
         "department",
         "house",
@@ -1079,9 +1101,12 @@ class InvoiceAdmin(admin.ModelAdmin):
         "description",
         "department__name",
         "house__name",
+        "special_project__title",
     )
 
-    autocomplete_fields = ("house", "supplier", "department")
+    autocomplete_fields = ("house", "supplier", "department", "special_project")
+    list_select_related = ("house", "supplier", "department", "special_project")
+    form = ConstructionInvoiceForm
 
     def get_search_results(self, request, queryset, search_term):
         queryset, distinct = super().get_search_results(request, queryset, search_term)
@@ -2025,8 +2050,25 @@ class StorageMovementAdmin(PostedStorageAdmin):
 from .models import SpecialProject
 
 
+class ProjectPurchaseInline(admin.TabularInline):
+    model = Invoice
+    fk_name = "special_project"
+    fields = ("invoice_date", "supplier", "invoice_number", "project_cost_type", "ownership", "amount", "attachment")
+    readonly_fields = fields
+    extra = 0
+    can_delete = False
+    show_change_link = True
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(SpecialProject)
 class SpecialProjectAdmin(admin.ModelAdmin):
+    inlines = (ProjectPurchaseInline,)
     list_display = ('project_number', 'title', 'house', 'customer_name',
                     'billing_method', 'offer_amount', 'hourly_charge', 'status', 'start_date', 'completion_date')
     list_filter = ('status', 'billing_method', 'house__customer__company_name')

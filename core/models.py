@@ -1088,6 +1088,16 @@ class Invoice(models.Model):
         related_name="invoices",
     )
 
+    special_project = models.ForeignKey(
+        "SpecialProject", on_delete=models.PROTECT, related_name="purchase_invoices",
+        null=True, blank=True,
+    )
+    project_cost_type = models.CharField(
+        max_length=20, blank=True,
+        choices=[("materials", "Materials"), ("subcontractor", "Subcontractor"),
+                 ("other", "Other direct cost")],
+    )
+
     invoice_number = models.CharField(max_length=100)
     invoice_date = models.DateField()
     description = models.TextField(blank=True)
@@ -1123,6 +1133,20 @@ class Invoice(models.Model):
 
     def clean(self):
         super().clean()
+        if self.special_project_id:
+            project = self.special_project
+            if project.billing_method == "fixed":
+                self.ownership = Ownership.COMPANY
+                self.house = None
+            elif project.billing_method == "actual":
+                self.ownership = Ownership.CUSTOMER
+                self.house = project.house
+            else:
+                raise ValidationError({"special_project": "Invalid project billing method."})
+            if not self.project_cost_type:
+                self.project_cost_type = "materials"
+        else:
+            self.project_cost_type = ""
         validate_ownership(self)
         if self.pk:
             if self.company_payments.exclude(supplier_id=self.supplier_id).exists() or (self.ownership != Ownership.COMPANY and self.company_payments.exists()):
@@ -1147,6 +1171,10 @@ class Invoice(models.Model):
     @transaction.atomic
     def save(self, *args, **kwargs):
         self.clean()
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {
+                "ownership", "house", "special_project", "project_cost_type"
+            }
         new_attachment = (
             self.attachment
             and not self.attachment._committed
@@ -2128,6 +2156,13 @@ class SpecialProject(models.Model):
     def clean(self):
         super().clean()
         errors = {}
+        if self.pk and self.purchase_invoices.exists():
+            previous = type(self).objects.filter(pk=self.pk).values("house_id", "billing_method").first()
+            if previous:
+                if previous["house_id"] != self.house_id:
+                    errors["house"] = "Cannot change the villa after linking purchase invoices."
+                if previous["billing_method"] != self.billing_method:
+                    errors["billing_method"] = "Cannot change billing method after linking purchase invoices."
         if self.house_id and (self.house.is_company_property or not self.house.customer_id):
             errors['house'] = 'Select a customer villa.'
         if self.billing_method == self.BillingMethod.FIXED:

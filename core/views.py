@@ -360,13 +360,12 @@ class CustomerPaymentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelView
 
 class InvoiceViewSet(BaseModelViewSet):
     queryset = Invoice.objects.select_related(
-        "department",
-        "house__customer",
-        "supplier",
+        "department", "house__customer", "supplier",
+        "special_project__house__customer",
     ).all()
     serializer_class = InvoiceSerializer
-    filterset_fields = ["ownership", "department", "house", "house__customer", "supplier", "invoice_date"]
-    search_fields = ["supplier__name", "invoice_number", "description", "house__name", "house__customer__name"]
+    filterset_fields = ["ownership", "department", "house", "house__customer", "supplier", "invoice_date", "special_project", "project_cost_type"]
+    search_fields = ["supplier__name", "invoice_number", "description", "house__name", "house__customer__name", "special_project__title", "special_project__house__name", "special_project__house__customer__name"]
     ordering_fields = ["invoice_date", "amount", "supplier"]
 
 
