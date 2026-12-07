@@ -848,41 +848,46 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
 
     @action(detail=True, methods=["post"])
     def recognize(self, request, pk=None):
-        import math
-        from django.conf import settings
+        import logging
+        import os
+        from django.db import connection, models
         from django.shortcuts import get_object_or_404
-        from .invoice_ocr import extract
-        from .models import Supplier
-
-        raw = request.data.get("words")
-        if not isinstance(raw, list) or len(raw) > 20000:
-            raise APIValidationError("Local OCR words are required (maximum 20000).")
-        words = []
-        for word in raw:
-            if not isinstance(word, list) or len(word) != 5 or not isinstance(word[0], str) or len(word[0]) > 500:
-                raise APIValidationError("Invalid OCR word.")
-            coords = word[1:]
-            if any(type(v) not in (int, float) or not math.isfinite(v) or not -0.1 <= v <= 1.1 for v in coords):
-                raise APIValidationError("Invalid OCR coordinates.")
-            words.append(tuple(word))
         with transaction.atomic():
+            if connection.vendor == "postgresql":
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [72819453])
+                    if not cursor.fetchone()[0]:
+                        return Response({"detail": "OCR is busy. Retry shortly."}, status=409)
+            else:
+                # SQLite obtains a write lock before reading the OCR state.
+                PendingInvoice.objects.filter(pk=pk, confirmed_at__isnull=True).update(ocr_status=models.F("ocr_status"))
             pending = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
             self.check_object_permissions(request, pending)
             if pending.ocr_status == PendingInvoice.OCRStatus.READY:
                 return Response(self.get_serializer(pending).data)
-            suggestions = extract(words, list(Supplier.objects.all()),
-                                  getattr(settings, "INVOICE_OWN_TAX_NUMBERS", ("999249475",)))
-            for field in ('suggested_supplier', 'suggested_supplier_name',
-                          'suggested_tax_number', 'suggested_invoice_number',
-                          'suggested_invoice_date', 'suggested_amount', 'review_notes'):
-                if field in suggestions:
-                    value = suggestions[field]
-                    model_field = PendingInvoice._meta.get_field(field)
-                    if isinstance(value, str) and model_field.max_length:
-                        value = value[:model_field.max_length]
-                    setattr(pending, field, value)
-            pending.ocr_status = PendingInvoice.OCRStatus.READY
-            pending.save()
+            os.environ["OMP_THREAD_LIMIT"] = "1"
+            try:
+                from .invoice_ocr import suggest_document
+                with pending.attachment.open("rb") as original:
+                    suggestions = suggest_document(original.read(20 * 1024 * 1024 + 1))
+                for field in ('suggested_supplier', 'suggested_supplier_name',
+                              'suggested_tax_number', 'suggested_invoice_number',
+                              'suggested_invoice_date', 'suggested_amount', 'review_notes'):
+                    if field in suggestions:
+                        value = suggestions[field]
+                        model_field = PendingInvoice._meta.get_field(field)
+                        if isinstance(value, str) and model_field.max_length:
+                            value = value[:model_field.max_length]
+                        setattr(pending, field, value)
+                pending.ocr_status = PendingInvoice.OCRStatus.READY
+                pending.save()
+            except Exception:
+                logging.getLogger(__name__).exception('OCR failed for pending invoice %s', pending.pk)
+                PendingInvoice.objects.filter(pk=pending.pk).update(
+                    ocr_status=PendingInvoice.OCRStatus.FAILED,
+                    review_notes='OCR unavailable. Enter invoice details manually.',
+                )
+                pending.refresh_from_db()
             return Response(self.get_serializer(pending).data)
 
     @action(detail=True, methods=['get'])
