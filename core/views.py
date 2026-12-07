@@ -822,3 +822,112 @@ class ExtraCheckViewSet(BaseModelViewSet):
     def update(self, request, *args, **kwargs):
         self.get_queryset().select_for_update().get(pk=self.get_object().pk)
         return super().update(request, *args, **kwargs)
+
+
+from .models import PendingInvoice
+from .serializers import (PendingInvoiceSerializer, PendingInvoiceUploadSerializer,
+                          PendingInvoiceConfirmationSerializer)
+
+
+class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
+                            viewsets.GenericViewSet):
+    permission_classes = [BusinessAccess]
+    serializer_class = PendingInvoiceSerializer
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+    queryset = PendingInvoice.objects.filter(confirmed_at__isnull=True).order_by('created_at', 'pk')
+
+    def create(self, request):
+        serializer = PendingInvoiceUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        upload = serializer.validated_data['attachment']
+        pending = PendingInvoice.objects.create(
+            source=serializer.validated_data['source'], attachment=upload,
+            original_filename=upload.name[:255], uploaded_by=request.user,
+        )
+        return Response(self.get_serializer(pending).data, status=201)
+
+    @action(detail=True, methods=["post"])
+    def recognize(self, request, pk=None):
+        import math
+        from django.conf import settings
+        from django.shortcuts import get_object_or_404
+        from .invoice_ocr import extract
+        from .models import Supplier
+
+        raw = request.data.get("words")
+        if not isinstance(raw, list) or len(raw) > 20000:
+            raise APIValidationError("Local OCR words are required (maximum 20000).")
+        words = []
+        for word in raw:
+            if not isinstance(word, list) or len(word) != 5 or not isinstance(word[0], str) or len(word[0]) > 500:
+                raise APIValidationError("Invalid OCR word.")
+            coords = word[1:]
+            if any(type(v) not in (int, float) or not math.isfinite(v) or not -0.1 <= v <= 1.1 for v in coords):
+                raise APIValidationError("Invalid OCR coordinates.")
+            words.append(tuple(word))
+        with transaction.atomic():
+            pending = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+            self.check_object_permissions(request, pending)
+            if pending.ocr_status == PendingInvoice.OCRStatus.READY:
+                return Response(self.get_serializer(pending).data)
+            suggestions = extract(words, list(Supplier.objects.all()),
+                                  getattr(settings, "INVOICE_OWN_TAX_NUMBERS", ("999249475",)))
+            for field in ('suggested_supplier', 'suggested_supplier_name',
+                          'suggested_tax_number', 'suggested_invoice_number',
+                          'suggested_invoice_date', 'suggested_amount', 'review_notes'):
+                if field in suggestions:
+                    value = suggestions[field]
+                    model_field = PendingInvoice._meta.get_field(field)
+                    if isinstance(value, str) and model_field.max_length:
+                        value = value[:model_field.max_length]
+                    setattr(pending, field, value)
+            pending.ocr_status = PendingInvoice.OCRStatus.READY
+            pending.save()
+            return Response(self.get_serializer(pending).data)
+
+    @action(detail=True, methods=['get'])
+    def preview(self, request, pk=None):
+        from django.http import FileResponse
+        from pathlib import Path
+        pending = self.get_object()
+        suffix = Path(pending.attachment.name).suffix.lower()
+        mime = {'.pdf': 'application/pdf', '.jpg': 'image/jpeg',
+                '.jpeg': 'image/jpeg', '.png': 'image/png'}.get(suffix, 'application/octet-stream')
+        response = FileResponse(pending.attachment.open('rb'), content_type=mime,
+                                filename='invoice' + suffix)
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+    @action(detail=True, methods=['post'])
+    def confirm(self, request, pk=None):
+        from django.core.files.base import ContentFile
+        from django.db import IntegrityError
+        from pathlib import Path
+        from django.shortcuts import get_object_or_404
+        if not isinstance(request.data, dict) or request.data.get('confirmed') is not True:
+            raise APIValidationError('Explicit invoice confirmation is required.')
+        try:
+            with transaction.atomic():
+                pending = get_object_or_404(PendingInvoice.objects.select_for_update(), pk=pk)
+                self.check_object_permissions(request, pending)
+                if pending.confirmed_at is not None:
+                    raise APIValidationError('This document has already been confirmed.')
+                data = {key: request.data[key] for key in (
+                    'supplier', 'invoice_number', 'invoice_date', 'amount', 'department',
+                    'ownership', 'house', 'description', 'special_project', 'project_cost_type'
+                ) if key in request.data}
+                serializer = PendingInvoiceConfirmationSerializer(data=data, context=self.get_serializer_context())
+                serializer.is_valid(raise_exception=True)
+                with pending.attachment.open('rb') as original:
+                    attachment = ContentFile(original.read(), name='invoice' + Path(pending.attachment.name).suffix.lower())
+                invoice = serializer.save(attachment=attachment)
+                pending.registered_invoice = invoice
+                pending.confirmed_at = timezone.now()
+                pending.confirmed_by = request.user
+                pending.save(update_fields=['registered_invoice', 'confirmed_at', 'confirmed_by', 'updated_at'])
+        except ModelValidationError as exc:
+            raise APIValidationError(getattr(exc, 'message_dict', exc.messages))
+        except IntegrityError as exc:
+            raise APIValidationError('Invoice could not be registered. Check for duplicate supplier and invoice number.') from exc
+        return Response(InvoiceSerializer(invoice, context=self.get_serializer_context()).data, status=201)

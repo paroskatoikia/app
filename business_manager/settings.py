@@ -247,3 +247,13 @@ LOGGING = {
         },
     },
 }
+
+
+
+# Local invoice OCR configuration
+import os
+
+if os.name == "nt":
+    TESSERACT_CMD = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+
+INVOICE_OWN_TAX_NUMBERS = ("999249475",)

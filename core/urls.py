@@ -14,7 +14,7 @@ from .views import (
     HouseInspectionViewSet, WeeklyChecksView, ImportantJobReminderViewSet,
     CompanyGasViewSet, IKAViewSet, IkaGiftViewSet, SpecialProjectViewSet,
 )
-from .views import ExtraCheckViewSet
+from .views import ExtraCheckViewSet, PendingInvoiceViewSet
 from .weekly_checks_api import (
     HouseWaterReadingViewSet, HouseWaterTankViewSet, HouseWaterTankReadingViewSet,
 )
@@ -22,25 +22,39 @@ from .business_overview_export import export_business_overview
 from .storage_api import StorageManagerView
 from .projections import ProjectionBaselineView
 
+
 class BusinessOverviewExportView(APIView):
     permission_classes = [BusinessAccess]
+
     def get(self, request):
         return export_business_overview()
+
 
 class RestrictedStorageManagerView(StorageManagerView):
     permission_classes = [BusinessAccess, *StorageManagerView.permission_classes]
 
+
 class CurrentUserView(APIView):
     permission_classes = [IsAuthenticated]
+
     def get(self, request):
-        return Response({'username': request.user.get_username(), 'role': 'technician' if is_technician(request.user) else 'business'})
+        return Response({
+            'username': request.user.get_username(),
+            'role': 'technician' if is_technician(request.user) else 'business'
+        })
+
 
 class BusinessRouter(DefaultRouter):
     def get_api_root_view(self, api_urls=None):
         view = super().get_api_root_view(api_urls)
-        return self.APIRootView.as_view(api_root_dict=view.initkwargs['api_root_dict'], permission_classes=[BusinessAccess])
+        return self.APIRootView.as_view(
+            api_root_dict=view.initkwargs['api_root_dict'],
+            permission_classes=[BusinessAccess]
+        )
+
 
 router = BusinessRouter()
+
 router.register('customers', CustomerViewSet, basename='customer')
 router.register('villas', HouseViewSet, basename='villa')
 router.register('programs', VillaProgramViewSet, basename='program')
@@ -51,6 +65,7 @@ router.register('employees', EmployeeViewSet, basename='employee')
 router.register('work-entries', WorkEntryViewSet, basename='work-entry')
 router.register('extra-checks', ExtraCheckViewSet, basename='extra-check')
 router.register('invoices', InvoiceViewSet, basename='invoice')
+router.register('pending-invoices', PendingInvoiceViewSet, basename='pending-invoice')
 router.register('department-costs', DepartmentCostViewSet, basename='department-cost')
 router.register('villa-financial-summaries', VillaFinancialSummaryViewSet, basename='villa-financial-summary')
 router.register('department-financial-summaries', DepartmentFinancialSummaryViewSet, basename='department-financial-summary')
@@ -66,6 +81,7 @@ router.register('company-gas', CompanyGasViewSet, basename='company-gas')
 router.register('ika', IKAViewSet, basename='ika')
 router.register('ika-gifts', IkaGiftViewSet, basename='ika-gift')
 router.register('special-projects', SpecialProjectViewSet, basename='special-project')
+
 urlpatterns = [
     path('projections/baseline/', ProjectionBaselineView.as_view(), name='projection-baseline'),
     path('business-export/', BusinessOverviewExportView.as_view(), name='business-overview-export'),

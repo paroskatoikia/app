@@ -639,3 +639,44 @@ class SpecialProjectSerializer(ModelCleanSerializer):
         attrs["status"] = SpecialProject.Status.COMPLETED if completed else SpecialProject.Status.ACCEPTED
         attrs["completion_date"] = (self.instance.completion_date if self.instance and self.instance.status == SpecialProject.Status.COMPLETED and self.instance.completion_date else timezone.localdate()) if completed else None
         return super().validate(attrs)
+
+
+
+from .models import PendingInvoice
+
+
+class PendingInvoiceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PendingInvoice
+        fields = (
+            "id", "source", "attachment", "original_filename", "upload_key",
+            "uploaded_by", "ocr_status", "suggested_supplier",
+            "suggested_supplier_name", "suggested_tax_number",
+            "suggested_invoice_number", "suggested_invoice_date",
+            "suggested_amount", "review_notes", "registered_invoice",
+            "confirmed_at", "confirmed_by", "created_at", "updated_at",
+        )
+        read_only_fields = fields
+
+
+class PendingInvoiceUploadSerializer(serializers.Serializer):
+    source = serializers.ChoiceField(choices=PendingInvoice.Source.choices, default=PendingInvoice.Source.UPLOAD)
+    attachment = serializers.FileField(allow_empty_file=False)
+
+    def validate_attachment(self, upload):
+        if upload.size > 20 * 1024 * 1024:
+            raise serializers.ValidationError("Maximum invoice size is 20 MiB.")
+        extension = Path(upload.name).suffix.lower()
+        header = upload.read(16)
+        upload.seek(0)
+        if not ((extension == ".pdf" and header.startswith(b"%PDF-")) or
+                (extension in {".jpg", ".jpeg"} and header.startswith(b"\xff\xd8\xff")) or
+                (extension == ".png" and header.startswith(b"\x89PNG\r\n\x1a\n"))):
+            raise serializers.ValidationError("Upload a PDF, JPEG or PNG invoice.")
+        return upload
+
+
+class PendingInvoiceConfirmationSerializer(InvoiceSerializer):
+    """The confirmation view supplies the original inbox attachment."""
+    class Meta(InvoiceSerializer.Meta):
+        read_only_fields = ("attachment", "created_at")

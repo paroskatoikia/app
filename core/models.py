@@ -2236,3 +2236,66 @@ class ExtraCheck(models.Model):
     def __str__(self):
         return f"{self.house} - {self.check_date} - {self.title}"
 
+
+from uuid import uuid4
+from django.conf import settings
+
+
+# Pending documents are deliberately separate from registered financial invoices.
+def pending_invoice_upload_path(instance, filename):
+    from uuid import uuid4
+    extension = os.path.splitext(filename)[1].lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,10}", extension):
+        extension = ""
+    return f"invoice_inbox/{uuid4().hex}{extension}"
+
+
+class PendingInvoice(models.Model):
+    class Source(models.TextChoices):
+        SCAN = "scan", "Scanner"
+        UPLOAD = "upload", "Upload"
+
+    class OCRStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        READY = "ready", "Ready for review"
+        FAILED = "failed", "Manual review required"
+
+    source = models.CharField(max_length=10, choices=Source.choices)
+    attachment = models.FileField(upload_to=pending_invoice_upload_path, max_length=255)
+    original_filename = models.CharField(max_length=255, blank=True)
+    upload_key = models.UUIDField(unique=True, editable=False, default=uuid4)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="pending_invoice_uploads",
+    )
+    ocr_status = models.CharField(max_length=10, choices=OCRStatus.choices,
+                                  default=OCRStatus.PENDING)
+    suggested_supplier = models.ForeignKey(
+        Supplier, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="pending_invoice_suggestions",
+    )
+    suggested_supplier_name = models.CharField(max_length=200, blank=True)
+    suggested_tax_number = models.CharField(max_length=50, blank=True)
+    suggested_invoice_number = models.CharField(max_length=100, blank=True)
+    suggested_invoice_date = models.DateField(null=True, blank=True)
+    suggested_amount = models.DecimalField(max_digits=12, decimal_places=2,
+                                           null=True, blank=True, validators=MONEY_VALIDATORS)
+    review_notes = models.TextField(blank=True)
+    registered_invoice = models.OneToOneField(
+        Invoice, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="inbox_source",
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="confirmed_invoice_uploads",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        indexes = [models.Index(fields=["confirmed_at", "created_at"], name="pending_invoice_queue_idx")]
+
+    def __str__(self):
+        return f"Invoice inbox #{self.pk} - {self.get_source_display()}"

@@ -1,0 +1,830 @@
+{
+  "schema_version": 1,
+  "purpose": "Document-only extraction suggestions; requires a compatible position-aware engine. Never register invoices automatically.",
+  "own_tax_numbers": [
+    "999249475"
+  ],
+  "coordinate_system": "Normalized x0,y0,x1,y1 after orientation correction; soft search regions, not hard crop boundaries.",
+  "general": {
+    "languages": "ell+eng",
+    "dpi": 300,
+    "embedded_text_first": true,
+    "filename_input": false,
+    "manual_confirmation": true,
+    "supplier_match": "Unique existing supplier by issuer VAT, otherwise verified alias in issuer region; never create supplier",
+    "gross_labels": [
+      "ΤΕΛΙΚΗ ΑΞΙΑ",
+      "ΣΥΝΟΛΙΚΗ ΑΞΙΑ",
+      "ΓΕΝΙΚΟ ΣΥΝΟΛΟ",
+      "ΤΙΜΗ ΣΥΝ ΦΠΑ",
+      "ΣΥΝΟΛΙΚΟ ΠΟΣΟ",
+      "GRAND TOTAL",
+      "TOTAL AMOUNT"
+    ],
+    "payable_labels": [
+      "ΠΛΗΡΩΤΕΟ",
+      "AMOUNT DUE"
+    ],
+    "excluded_total_labels": [
+      "ΠΡΟΗΓΟΥΜΕΝΟ ΥΠΟΛΟΙΠΟ",
+      "ΠΡΟΗΓ. ΥΠΟΛΟΙΠΟ",
+      "ΝΕΟ ΥΠΟΛΟΙΠΟ",
+      "ΠΑΛΑΙΟ ΥΠΟΛΟΙΠΟ",
+      "ΚΑΘΑΡΗ ΑΞΙΑ",
+      "ΣΥΝΟΛΟ ΦΠΑ",
+      "ΣΥΝΟΛΟ ΠΟΣΟΤΗΤΑΣ",
+      "ΑΞΙΑ ΠΡΟ ΕΚΠΤΩΣΗΣ"
+    ],
+    "number_labels": [
+      "ΑΡΙΘΜΟΣ",
+      "ΑΡ. ΤΙΜΟΛΟΓΙΟΥ",
+      "ΤΙΜΟΛΟΓΙΟ ΑΡ.",
+      "INVOICE NUMBER",
+      "INVOICE NO"
+    ],
+    "date_labels": [
+      "ΗΜΕΡΟΜΗΝΙΑ ΕΚΔΟΣΗΣ",
+      "ΗΜΕΡΟΜΗΝΙΑ",
+      "ISSUE DATE",
+      "INVOICE DATE"
+    ],
+    "label_aliases": {
+      "ΤΕΛΙΚΗ ΑΞΙΑ": [
+        "ΤΕΛΙΚΗ ASIA",
+        "ΤΕΛΙΚΗ ΑSΙΑ",
+        "ΤΕΛΙΚΗ ΑΣΙΑ"
+      ]
+    },
+    "validation": [
+      "Use spatial association with labels, not largest amount",
+      "Normalize accents and mixed Greek/Latin glyphs for labels only",
+      "Preserve printed number and series separately; never strip leading zeros automatically",
+      "Check gross against net plus VAT and other charges where available",
+      "Do not substitute payable for gross when withholding or balance differs",
+      "Leave conflicting fields blank and flag for review",
+      "Reject automatic classification of credit notes and non-invoices",
+      "Do not infer customer, department, ownership or project",
+      "Retry faint regions with contrast enhancement; retain original",
+      "Use exact label boundaries for standalone ΣΥΝΟΛΟ",
+      "Do not match supplier from bank payment details or buyer block",
+      "Split multipage batches only with explicit user confirmation of invoice boundaries",
+      "Brand logos alone cannot identify issuer; aliases require issuer-region evidence",
+      "Payable-only layouts require reconciliation before suggesting gross",
+      "Treat all regions as approximate; retry full page when needed"
+    ],
+    "date_formats": [
+      "D/M/YYYY",
+      "D.M.YYYY",
+      "D-M-YYYY",
+      "D MMM YYYY",
+      "D MMM YY"
+    ]
+  },
+  "suppliers": [
+    {
+      "id": "barbarigou",
+      "aliases": [
+        "ΜΠΑΡΜΠΑΡΙΓΟΥ ΔΗΜ. ΕΥΑΓΓΕΛΙΑ",
+        "ΜΠΑΡΜΠΑΡΙΓΟΥ",
+        "ΜΠΑΡΜΠΛΡΙΓΟΥ"
+      ],
+      "tax_number": "049017214",
+      "status": "visually_reviewed",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "ΣΤΟΙΧΕΙΑ ΠΕΛΑΤΗ",
+            "ΣΤΟΙΧΕΙΑ ΕΙΔΩΝ"
+          ],
+          "header_region": [
+            0.5,
+            0.12,
+            0.99,
+            0.24
+          ],
+          "totals_region": [
+            0.57,
+            0.65,
+            1,
+            0.87
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "net_labels": [
+            "ΑΞΙΑ ΜΕΤΑ ΕΚΠΤΩΣΗ"
+          ],
+          "vat_labels": [
+            "ΣΥΝΟΛΟ ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tsounakis",
+      "aliases": [
+        "ΤΣΟΥΝΑΚΗΣ Κ. ΑΝΤΩΝΙΟΣ",
+        "ΤΣΟΥΝΑΚΗΣ"
+      ],
+      "tax_number": "049131127",
+      "status": "visually_reviewed",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "ΤΥΠΟΣ ΠΑΡΑΣΤΑΤΙΚΟΥ",
+            "ΣΤΟΙΧΕΙΑ ΠΡΟΣΩΠΟΥ"
+          ],
+          "header_region": [
+            0.48,
+            0.1,
+            1,
+            0.19
+          ],
+          "totals_region": [
+            0.65,
+            0.62,
+            1,
+            0.79
+          ],
+          "gross_labels": [
+            "ΣΥΝΟΛΟ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "net_labels": [
+            "ΟΛΙΚΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΣΥΝΟΛΟ ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "frantzis",
+      "aliases": [
+        "FRANTZIS ENTERPRISES",
+        "FRANTZIS FUELS",
+        "FRANTZIS-FUELS"
+      ],
+      "tax_number": "803392987",
+      "status": "visually_reviewed",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "ΕΙΔΟΣ ΠΑΡΑΣΤΑΤΙΚΟΥ",
+            "ΣΤΟΙΧΕΙΑ ΣΥΜΒΑΛΛΟΜΕΝΟΥ"
+          ],
+          "header_region": [
+            0.4,
+            0.15,
+            0.98,
+            0.28
+          ],
+          "totals_region": [
+            0.6,
+            0.7,
+            0.99,
+            0.95
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "series_labels": [
+            "ΣΕΙΡΑ"
+          ],
+          "net_labels": [
+            "ΚΑΘΑΡΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "paros_fuels",
+      "aliases": [
+        "PAROS FUELS",
+        "PAROS-FUELS"
+      ],
+      "tax_number": "802076679",
+      "status": "visually_reviewed",
+      "layouts": [
+        {
+          "id": "older",
+          "layout_anchors": [
+            "Στοιχεία πελάτη",
+            "Ανάλυση ανά κατηγορία ΦΠΑ"
+          ],
+          "header_region": [
+            0.45,
+            0.13,
+            0.99,
+            0.23
+          ],
+          "totals_region": [
+            0.65,
+            0.7,
+            1,
+            0.92
+          ],
+          "gross_labels": [
+            "ΓΕΝΙΚΟ ΣΥΝΟΛΟ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ]
+        },
+        {
+          "id": "newer",
+          "layout_anchors": [
+            "Ανάλυση Συγκεντρωτικών Ποσών",
+            "Ημερομηνία Έκδοσης"
+          ],
+          "header_region": [
+            0.35,
+            0.1,
+            0.98,
+            0.19
+          ],
+          "totals_region": [
+            0.5,
+            0.36,
+            0.99,
+            0.6
+          ],
+          "gross_labels": [
+            "ΣΥΝΟΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ ΕΚΔΟΣΗΣ"
+          ],
+          "net_labels": [
+            "ΣΥΝΟΛΟ ΚΑΘΑΡΟΥ ΠΟΣΟΥ"
+          ],
+          "vat_labels": [
+            "ΣΥΝΟΛΟ ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kefalas",
+      "aliases": [
+        "ΚΕΦΑΛΑΣ ΑΝΑΣΤΑΣΙΟΣ",
+        "ΑΝΑΣΤΑΣΙΟΣ ΚΕΦΑΛΑΣ"
+      ],
+      "tax_number": "054114660",
+      "status": "visually_reviewed",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "ΑΝΑΛΥΣΗ ΦΟΡΩΝ",
+            "ΑΝΑΛΥΣΗ ΚΡΑΤΗΣΕΩΝ"
+          ],
+          "header_region": [
+            0.54,
+            0.16,
+            0.96,
+            0.29
+          ],
+          "totals_region": [
+            0.55,
+            0.32,
+            0.96,
+            0.47
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "series_labels": [
+            "ΣΕΙΡΑ"
+          ],
+          "net_labels": [
+            "ΚΑΘΑΡΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "green_acres",
+      "aliases": [
+        "GREEN ACRES",
+        "GREEN-ACRES"
+      ],
+      "tax_number": "FR56453785156",
+      "status": "visually_reviewed",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "ΣΤΟΙΧΕΙΑ ΤΙΜΟΛΟΓΗΣΗΣ",
+            "ΤΙΜΗ ΣΥΝ ΦΠΑ"
+          ],
+          "header_region": [
+            0,
+            0.25,
+            0.95,
+            0.66
+          ],
+          "totals_region": [
+            0.6,
+            0.53,
+            0.98,
+            0.67
+          ],
+          "gross_labels": [
+            "ΤΙΜΗ ΣΥΝ ΦΠΑ"
+          ],
+          "number_labels": [
+            "ΤΙΜΟΛΟΓΙΟ ΑΡ.",
+            "ΑΡ. ΤΙΜΟΛΟΓΙΟΥ"
+          ],
+          "date_labels": [
+            "ΤΙΜΟΛΟΓΙΟ"
+          ],
+          "net_labels": [
+            "ΤΙΜΗ ΧΩΡΙΣ ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alpha_bank",
+      "aliases": [
+        "ALPHA BANK",
+        "ΑΛΦΑ ΤΡΑΠΕΖΑ ΑΕ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "INVOICE NUMBER",
+            "ISSUE DATE"
+          ],
+          "header_region": [
+            0.48,
+            0.1,
+            0.95,
+            0.19
+          ],
+          "totals_region": [
+            0.62,
+            0.39,
+            0.98,
+            0.57
+          ],
+          "gross_labels": [
+            "ΣΥΝΟΛΙΚΟ ΠΟΣΟ",
+            "TOTAL AMOUNT"
+          ],
+          "number_labels": [
+            "INVOICE NUMBER",
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ISSUE DATE",
+            "ΗΜΕΡΟΜΗΝΙΑ ΕΚΔΟΣΗΣ"
+          ],
+          "contrast_retry": true
+        }
+      ]
+    },
+    {
+      "id": "fytotechniki",
+      "aliases": [
+        "ΦΥΤΟΤΕΧΝΙΚΗ ΠΑΡΟΥ",
+        "ΠΑΝΑΓΙΩΤΑ ΣΕΡΓΗ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "dark_header",
+          "layout_anchors": [
+            "Δ Α ΤΙΜΟΛΟΓΙΟ"
+          ],
+          "header_region": [
+            0.48,
+            0.19,
+            0.99,
+            0.33
+          ],
+          "totals_region": [
+            0.64,
+            0.43,
+            0.99,
+            0.56
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΤΙΜΟΛΟΓΙΟ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "net_labels": [
+            "ΣΥΝΟΛΙΚΗ ΚΑΘΑΡΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "makraion",
+      "aliases": [
+        "ΜΑΚΡΑΙΩΝ ΜΟΝΟΠΡΟΣΩΠΗ",
+        "ΜΑΚΡΑΙΩΝ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "avin",
+          "layout_anchors": [
+            "ΑΞΙΑ ΜΕΤΑ ΦΠΑ"
+          ],
+          "header_region": [
+            0,
+            0.12,
+            1,
+            0.25
+          ],
+          "totals_region": [
+            0.69,
+            0.75,
+            1,
+            0.93
+          ],
+          "gross_labels": [
+            "ΑΞΙΑ ΜΕΤΑ ΦΠΑ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "net_labels": [
+            "ΚΑΘΑΡΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΑΞΙΑ ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stardelis",
+      "aliases": [
+        "ΣΤΑΡΔΕΛΗΣ ΙΩΑΝΝΗΣ",
+        "ΣΤΑΡΔΕΛΗΣ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "eko",
+          "layout_anchors": [
+            "ΣΤΟΙΧΕΙΑ ΠΕΛΑΤΗ"
+          ],
+          "header_region": [
+            0.53,
+            0.12,
+            1,
+            0.23
+          ],
+          "totals_region": [
+            0.65,
+            0.6,
+            1,
+            0.81
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "net_labels": [
+            "ΑΞΙΑ ΜΕ ΕΚΠΤΩΣΗ"
+          ],
+          "vat_labels": [
+            "ΣΥΝΟΛΟ ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "paros_en_lefko",
+      "aliases": [
+        "ΠΑΡΟΣ ΕΝ ΛΕΥΚΩ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "ΣΤΟΙΧΕΙΑ ΣΥΜΒΑΛΛΟΜΕΝΟΥ"
+          ],
+          "header_region": [
+            0.42,
+            0.15,
+            0.98,
+            0.25
+          ],
+          "totals_region": [
+            0.62,
+            0.65,
+            1,
+            0.87
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "payable_labels": [
+            "ΠΛΗΡΩΤΕΟ"
+          ],
+          "net_labels": [
+            "ΚΑΘΑΡΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fortunet",
+      "aliases": [
+        "FORTUNET",
+        "ΘΑΝ ΑΘΑΝΑΣΟΠΟΥΛΟΣ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "services",
+          "layout_anchors": [
+            "ΤΙΜΟΛΟΓΙΟ ΠΑΡΟΧΗΣ ΥΠΗΡΕΣΙΩΝ"
+          ],
+          "header_region": [
+            0.56,
+            0.04,
+            1,
+            0.19
+          ],
+          "totals_region": [
+            0.59,
+            0.43,
+            0.98,
+            0.63
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΤΙΜΟΛΟΓΙΟ ΠΑΡΟΧΗΣ ΥΠΗΡΕΣΙΩΝ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "net_labels": [
+            "ΣΥΝΟΛΙΚΗ ΚΑΘΑΡΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "balios",
+      "aliases": [
+        "ΜΠΑΛΙΟΣ ΕΠΕ",
+        "BALIOS"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "ΣΤΟΙΧΕΙΑ ΕΚΔΟΤΗ"
+          ],
+          "header_region": [
+            0.39,
+            0.09,
+            0.98,
+            0.19
+          ],
+          "totals_region": [
+            0.55,
+            0.65,
+            1,
+            0.83
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΑΡΙΘΜΟΣ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "net_labels": [
+            "ΚΑΘΑΡΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΦΠΑ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kedros",
+      "aliases": [
+        "KEDROS",
+        "ΜΠΑΡΜΠΑΡΗΣ ΑΝΤΩΝΙΟΣ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "aade",
+          "layout_anchors": [
+            "ΤΙΜΟΛΟΓΙΟ ΠΑΡΟΧΗΣ ΥΠΗΡΕΣΙΩΝ",
+            "ΜΑΡΚ"
+          ],
+          "header_region": [
+            0.05,
+            0.17,
+            0.98,
+            0.29
+          ],
+          "totals_region": [
+            0.05,
+            0.45,
+            0.98,
+            0.6
+          ],
+          "gross_labels": [
+            "ΤΕΛΙΚΗ ΑΞΙΑ",
+            "ΤΕΛ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "Α Α"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "payable_labels": [
+            "ΠΛΗΡΩΤΕΟ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fragkouli",
+      "aliases": [
+        "ΦΡΑΓΚΟΥΛΗ ΑΙΚΑΤΕΡΙΝΗ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "services",
+          "layout_anchors": [
+            "ΣΤΟΙΧΕΙΑ ΠΑΡΑΣΤΑΤΙΚΟΥ"
+          ],
+          "header_region": [
+            0.51,
+            0.13,
+            0.98,
+            0.26
+          ],
+          "totals_region": [
+            0.65,
+            0.35,
+            0.98,
+            0.52
+          ],
+          "gross_labels": [],
+          "number_labels": [
+            "ΝΟΥΜΕΡΟ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "payable_labels": [
+            "ΠΛΗΡΩΤΕΟ"
+          ],
+          "net_labels": [
+            "ΚΑΘΑΡΗ ΑΞΙΑ"
+          ],
+          "vat_labels": [
+            "ΑΞΙΑ ΦΠΑ"
+          ],
+          "payable_fallback_requires_validation": true
+        }
+      ]
+    },
+    {
+      "id": "scabari",
+      "aliases": [
+        "SCABARI",
+        "ΣΚΑΜΠΑΡΙ"
+      ],
+      "tax_number": null,
+      "status": "visually_reviewed_initial",
+      "layouts": [
+        {
+          "id": "standard",
+          "layout_anchors": [
+            "ΣΤΟΙΧΕΙΑ ΠΕΛΑΤΗ"
+          ],
+          "header_region": [
+            0,
+            0.15,
+            0.58,
+            0.25
+          ],
+          "totals_region": [
+            0.59,
+            0.69,
+            1,
+            0.84
+          ],
+          "gross_labels": [
+            "ΣΥΝΟΛΙΚΗ ΤΕΛΙΚΗ ΑΞΙΑ"
+          ],
+          "number_labels": [
+            "ΤΙΜ ΔΕΛ ΑΠΟΣΤ"
+          ],
+          "date_labels": [
+            "ΗΜΕΡΟΜΗΝΙΑ"
+          ],
+          "net_labels": [
+            "ΣΥΝΟΛΙΚΗ ΑΞΙΑ ΠΡΟ ΦΠΑ"
+          ],
+          "vat_labels": [
+            "ΣΥΝΟΛΙΚΗ ΑΞΙΑ ΦΠΑ"
+          ]
+        }
+      ]
+    }
+  ]
+}
