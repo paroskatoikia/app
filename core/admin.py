@@ -29,6 +29,7 @@ from .models import (
     ServiceCategory,
     VillaServicePrice,
     Employee,
+    EmployeeGroup,
     IKA,
     Company_Gas,
     WorkEntry,
@@ -172,6 +173,7 @@ class CustomerAdmin(admin.ModelAdmin):
                     "address",
                     "tax_number",
                     "notes",
+                    "is_confidential",
                 )
             },
         ),
@@ -2168,3 +2170,16 @@ class ExtraCheckAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         # Django's standard confirmation lists cascaded work entries and checks permissions.
         return super().has_delete_permission(request, obj)
+
+
+@admin.register(EmployeeGroup)
+class EmployeeGroupAdmin(admin.ModelAdmin):
+    list_display = ("name", "is_active", "member_count")
+    list_filter = ("is_active",)
+    search_fields = ("name",)
+    filter_horizontal = ("employees",)
+    fields = ("name", "is_active", "employees")
+
+    @admin.display(description="Employees")
+    def member_count(self, obj):
+        return obj.employees.count()

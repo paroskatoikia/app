@@ -32,6 +32,7 @@ from .models import (
     ServiceCategory,
     VillaServicePrice,
     Employee,
+    EmployeeGroup,
     WorkEntry,
     ExtraCheck,
     Invoice,
@@ -44,7 +45,7 @@ from .models import (
 class CustomerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Customer
-        fields = "__all__"
+        exclude = ("is_confidential",)
 
 
 class HouseSerializer(ModelCleanSerializer):
@@ -136,6 +137,18 @@ class EmployeeSerializer(serializers.ModelSerializer):
 
     def get_full_name(self, obj):
         return str(obj)
+
+
+class EmployeeGroupSerializer(serializers.ModelSerializer):
+    employees = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EmployeeGroup
+        fields = ("id", "name", "employees", "is_active")
+        read_only_fields = fields
+
+    def get_employees(self, obj):
+        return [employee.pk for employee in obj.employees.all() if employee.is_active]
 
 
 class ExtraCheckSerializer(ModelCleanSerializer):

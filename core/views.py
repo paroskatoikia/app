@@ -19,6 +19,7 @@ from .models import (
     ServiceCategory,
     VillaServicePrice,
     Employee,
+    EmployeeGroup,
     WorkEntry,
     Invoice,
     DepartmentCost,
@@ -34,6 +35,7 @@ from .serializers import (
     ServiceCategorySerializer,
     VillaServicePriceSerializer,
     EmployeeSerializer,
+    EmployeeGroupSerializer,
     WorkEntrySerializer,
     InvoiceSerializer,
     DepartmentCostSerializer,
@@ -42,7 +44,18 @@ from .serializers import (
 )
 
 
-class BaseModelViewSet(viewsets.ModelViewSet):
+class ConfidentialListMixin:
+    """Default operational scope; confidential records are not listed or retrieved."""
+    confidential_paths = ()
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        for path in self.confidential_paths:
+            queryset = queryset.exclude(**{path: True})
+        return queryset
+
+
+class BaseModelViewSet(ConfidentialListMixin, viewsets.ModelViewSet):
     permission_classes = [BusinessAccess]
 
     def perform_create(self, serializer):
@@ -67,10 +80,44 @@ class BaseModelViewSet(viewsets.ModelViewSet):
 
 
 class CustomerViewSet(BaseModelViewSet):
+    confidential_paths = ('is_confidential',)
     queryset = Customer.objects.all()
     serializer_class = CustomerSerializer
     search_fields = ["name", "company_name", "email", "phone"]
     ordering_fields = ["name", "created_at"]
+
+    @action(detail=False, methods=["post"], url_path="exact-name")
+    def exact_name(self, request):
+        """Operational discovery only; never unlocks financial endpoints."""
+        import unicodedata
+        from rest_framework.response import Response
+
+        def normalize(value):
+            value = unicodedata.normalize("NFD", value.casefold())
+            return " ".join("".join(c for c in value if not unicodedata.category(c).startswith("M")).split())
+
+        name = request.data.get("name") if isinstance(request.data, dict) else None
+        if not isinstance(name, str) or len(name) > 500:
+            raise APIValidationError({"name": "Enter the complete customer or villa name."})
+        target = normalize(name)
+        customer_ids = set()
+        villa_ids = set()
+        if target:
+            customer_ids = {pk for pk, registered in Customer.objects.values_list("pk", "name").iterator()
+                            if normalize(registered or "") == target}
+            villa_ids = {pk for pk, registered in House.objects.filter(customer__isnull=False).values_list("pk", "name").iterator()
+                         if normalize(registered or "") == target}
+        from django.db.models import Q
+        houses = House.objects.filter(Q(customer_id__in=customer_ids) | Q(pk__in=villa_ids)).select_related("customer").order_by("name", "pk")
+        customer_ids.update(houses.values_list("customer_id", flat=True))
+        customers = Customer.objects.filter(pk__in=customer_ids).order_by("name", "pk")
+        # Return only selection metadata, not balances, statements or contact details.
+        response = Response({
+            "customers": list(customers.values("id", "name")),
+            "villas": list(houses.values("id", "name", "customer_id")),
+        })
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
     @action(
@@ -114,6 +161,7 @@ class CustomerViewSet(BaseModelViewSet):
 
 
 class HouseViewSet(BaseModelViewSet):
+    confidential_paths = ('customer__is_confidential',)
     queryset = House.objects.select_related("customer").all()
     serializer_class = HouseSerializer
     search_fields = ["name", "area", "customer__name"]
@@ -122,6 +170,7 @@ class HouseViewSet(BaseModelViewSet):
 
 
 class VillaProgramViewSet(BaseModelViewSet):
+    confidential_paths = ('house__customer__is_confidential',)
     queryset = VillaProgram.objects.select_related("house").all()
     serializer_class = VillaProgramSerializer
     filterset_fields = ["house", "program_type"]
@@ -144,6 +193,7 @@ class ServiceCategoryViewSet(BaseModelViewSet):
 
 
 class VillaServicePriceViewSet(BaseModelViewSet):
+    confidential_paths = ('house__customer__is_confidential',)
     queryset = VillaServicePrice.objects.select_related(
         "house",
         "service",
@@ -152,6 +202,15 @@ class VillaServicePriceViewSet(BaseModelViewSet):
     serializer_class = VillaServicePriceSerializer
     filterset_fields = ["house", "service"]
     ordering_fields = ["hourly_price"]
+
+
+class EmployeeGroupViewSet(viewsets.ReadOnlyModelViewSet):
+    """Active employee selection templates; managed exclusively in Django Admin."""
+    permission_classes = [BusinessAccess]
+    queryset = EmployeeGroup.objects.filter(is_active=True).prefetch_related("employees")
+    serializer_class = EmployeeGroupSerializer
+    search_fields = ["name"]
+    ordering_fields = ["name"]
 
 
 class EmployeeViewSet(BaseModelViewSet):
@@ -167,6 +226,7 @@ from rest_framework import status
 
 
 class WorkEntryViewSet(BaseModelViewSet):
+    confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential', 'extra_check__house__customer__is_confidential')
     @action(detail=False, methods=["get"], url_path="daily-report", permission_classes=[BusinessAccess])
     def daily_report(self, request):
         from datetime import date
@@ -309,7 +369,8 @@ class SupplierViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     permission_classes = [BusinessAccess]
 
 
-class SupplierPaymentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    confidential_paths = ('invoice__house__customer__is_confidential', 'invoice__special_project__house__customer__is_confidential')
     def perform_create(self, serializer):
         if not self.request.user.has_perm("core.add_supplierpayment"):
             from rest_framework.exceptions import PermissionDenied
@@ -333,7 +394,8 @@ class SupplierPaymentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelView
     ordering_fields = ["payment_date", "amount"]
 
 
-class CustomerPaymentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+class CustomerPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    confidential_paths = ('customer__is_confidential', 'invoice__house__customer__is_confidential', 'invoice__special_project__house__customer__is_confidential')
     def perform_create(self, serializer):
         if not self.request.user.has_perm("core.add_customerpayment"):
             from rest_framework.exceptions import PermissionDenied
@@ -359,6 +421,7 @@ class CustomerPaymentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelView
 
 
 class InvoiceViewSet(BaseModelViewSet):
+    confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential')
     queryset = Invoice.objects.select_related(
         "department", "house__customer", "supplier",
         "special_project__house__customer",
@@ -370,6 +433,7 @@ class InvoiceViewSet(BaseModelViewSet):
 
 
 class DepartmentCostViewSet(BaseModelViewSet):
+    confidential_paths = ('house__customer__is_confidential',)
     queryset = DepartmentCost.objects.select_related(
         "department",
         "house",
@@ -380,7 +444,8 @@ class DepartmentCostViewSet(BaseModelViewSet):
     ordering_fields = ["cost_date", "amount"]
 
 
-class VillaFinancialSummaryViewSet(viewsets.ReadOnlyModelViewSet):
+class VillaFinancialSummaryViewSet(ConfidentialListMixin, viewsets.ReadOnlyModelViewSet):
+    confidential_paths = ('house__customer__is_confidential',)
     permission_classes = [BusinessAccess]
     queryset = VillaFinancialSummary.objects.select_related("house").all()
     serializer_class = VillaFinancialSummarySerializer
@@ -388,7 +453,14 @@ class VillaFinancialSummaryViewSet(viewsets.ReadOnlyModelViewSet):
     ordering_fields = ["period_start", "period_type", "gross_margin"]
 
 
-class DepartmentFinancialSummaryViewSet(viewsets.ReadOnlyModelViewSet):
+class DepartmentFinancialSummaryViewSet(ConfidentialListMixin, viewsets.ReadOnlyModelViewSet):
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if Customer.objects.filter(is_confidential=True).exists():
+            queryset = queryset.filter(house__isnull=False)
+        return queryset
+
+    confidential_paths = ('house__customer__is_confidential',)
     permission_classes = [BusinessAccess]
     queryset = DepartmentFinancialSummary.objects.select_related(
         "department",
@@ -421,6 +493,7 @@ from .serializers import HouseInspectionSerializer
 
 
 class HouseInspectionViewSet(BaseModelViewSet):
+    confidential_paths = ('house__customer__is_confidential',)
     permission_classes = [TechnicianEntryAccess]
     parser_classes = [JSONParser, FormParser, MultiPartParser]
 
@@ -485,7 +558,7 @@ class WeeklyChecksView(APIView):
         deadline = now - timedelta(days=7)
         due_soon_cutoff = now - timedelta(days=5)
 
-        houses = House.objects.select_related("customer").filter(is_company_property=False, customer__isnull=False)
+        houses = House.objects.select_related("customer").filter(is_company_property=False, customer__isnull=False, customer__is_confidential=False)
 
         municipal_dates = dict(
             HouseWaterReading.objects.filter(reading_date__lte=now).values("house_id")
@@ -624,7 +697,7 @@ class ImportantJobReminderViewSet(
 
         queryset = (
             ImportantJobReminder.objects
-            .select_related("customer")
+            .select_related("customer").exclude(customer__is_confidential=True)
         )
 
         completed = self.request.query_params.get(
@@ -670,7 +743,7 @@ class ImportantJobReminderViewSet(
         obj = get_object_or_404(
             ImportantJobReminder.objects.select_related(
                 "customer"
-            ),
+            ).exclude(customer__is_confidential=True),
             pk=self.kwargs["pk"],
         )
 
@@ -794,6 +867,7 @@ from .models import SpecialProject
 from .serializers import SpecialProjectSerializer
 
 class SpecialProjectViewSet(BaseModelViewSet):
+    confidential_paths = ('house__customer__is_confidential',)
     queryset = SpecialProject.objects.select_related("house", "house__customer").all()
     serializer_class = SpecialProjectSerializer
     http_method_names = ["get", "post", "patch", "head", "options"]
@@ -811,6 +885,7 @@ from .serializers import ExtraCheckSerializer
 
 
 class ExtraCheckViewSet(BaseModelViewSet):
+    confidential_paths = ('house__customer__is_confidential',)
     queryset = ExtraCheck.objects.select_related("house", "house__customer").all()
     serializer_class = ExtraCheckSerializer
     http_method_names = ["get", "post", "patch", "head", "options"]

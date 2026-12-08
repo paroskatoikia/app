@@ -37,6 +37,10 @@ class Customer(models.Model):
     address = models.TextField(blank=True)
     tax_number = models.CharField(max_length=50, blank=True)
     notes = models.TextField(blank=True)
+    is_confidential = models.BooleanField(
+        default=False,
+        help_text="Exclude this customer and associated villas from standard frontend views and statistics once confidential filtering is enabled.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -751,6 +755,22 @@ class Employee(models.Model):
             hourly_cost = Decimal("0.00")
 
         return hours * hourly_cost
+
+
+class EmployeeGroup(models.Model):
+    """Reusable employee selection template; does not change work records."""
+
+    name = models.CharField(max_length=200, unique=True)
+    employees = models.ManyToManyField(Employee, related_name="work_groups")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Employee group"
+        verbose_name_plural = "Employee groups"
+
+    def __str__(self):
+        return self.name
 
 
 from django.utils import timezone

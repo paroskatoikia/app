@@ -22,11 +22,24 @@ class StorageManagerView(APIView):
         except ValueError:
             return Response({'detail': 'Invalid movement date.'}, status=400)
         products = StorageProduct.objects.prefetch_related('storagereceipt_set', 'storagemovement_set')
+        if request.query_params.get('report') == 'daily':
+            # Report contains quantities only, never customer or employee identifiers.
+            receipts = StorageReceipt.objects.filter(delivery_date=cutoff)
+            movements = StorageMovement.objects.all()
+            response = Response({
+                'categories': list(StorageProduct.Category.choices),
+                'units': list(StorageProduct.Unit.choices),
+                'products': [dict(id=p.pk, name=p.name, category=p.category, unit=p.unit, stock=p.current_stock) for p in products],
+                'receipts': [dict(product=r.product_id, date=r.delivery_date, quantity=r.quantity, units=r.units_per_package) for r in receipts],
+                'movements': [dict(product=m.product_id, date=day, quantity=m.quantity, kind=m.movement_type) for m in movements if (day := m.movement_date or timezone.localtime(m.created_at).date()) == cutoff],
+            })
+            response['Cache-Control'] = 'private, no-store'
+            return response
         return Response({
             'categories': list(StorageProduct.Category.choices), 'units': list(StorageProduct.Unit.choices),
             'products': [dict(id=p.pk, name=p.name, category=p.category, unit=p.unit, stock=p.current_stock, package_size=p.package_size, active=p.active, purchase_unit_cost=average_purchase_cost(p.pk, cutoff)) for p in products],
-            'receipts': [dict(id=r.pk, product=r.product_id, supplier=r.supplier_id, invoice=r.invoice_id, date=r.delivery_date, quantity=r.quantity, units=r.units_per_package, total=r.net_total, opening=r.opening_stock) for r in StorageReceipt.objects.all()],
-            'movements': [dict(id=m.pk, product=m.product_id, employee=m.employee_id, house=m.house_id, date=m.movement_date or timezone.localtime(m.created_at).date(), quantity=m.quantity, kind=m.movement_type, notes=m.notes, selling_price=m.selling_price, purchase_unit_cost=m.purchase_unit_cost, sale_total=money(m.quantity*m.selling_price) if m.selling_price is not None else None, purchase_total=money(m.quantity*m.purchase_unit_cost) if m.purchase_unit_cost is not None else None) for m in StorageMovement.objects.all()],
+            'receipts': [dict(id=r.pk, product=r.product_id, supplier=r.supplier_id, invoice=r.invoice_id, date=r.delivery_date, quantity=r.quantity, units=r.units_per_package, total=r.net_total, opening=r.opening_stock) for r in StorageReceipt.objects.exclude(invoice__house__customer__is_confidential=True).exclude(invoice__special_project__house__customer__is_confidential=True)],
+            'movements': [dict(id=m.pk, product=m.product_id, employee=m.employee_id, house=m.house_id, date=m.movement_date or timezone.localtime(m.created_at).date(), quantity=m.quantity, kind=m.movement_type, notes=m.notes, selling_price=m.selling_price, purchase_unit_cost=m.purchase_unit_cost, sale_total=money(m.quantity*m.selling_price) if m.selling_price is not None else None, purchase_total=money(m.quantity*m.purchase_unit_cost) if m.purchase_unit_cost is not None else None) for m in StorageMovement.objects.exclude(house__customer__is_confidential=True)],
         })
 
     def post(self, request):
@@ -61,7 +74,7 @@ class StorageManagerView(APIView):
                             selling_price=row.get('selling_price') if row.get('selling_price') not in ('', None) else None,
                         )
                 elif action == 'selling_price':
-                    m = StorageMovement.objects.select_for_update().get(pk=d['id'], movement_type='issue')
+                    m = StorageMovement.objects.select_for_update().exclude(house__customer__is_confidential=True).get(pk=d['id'], movement_type='issue')
                     v = d.get('selling_price')
                     v = None if v in (None, '') else Decimal(str(v))
                     if v is None and m.house_id and m.house.customer_id and not m.house.is_company_property:
