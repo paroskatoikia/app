@@ -22,6 +22,13 @@ from .weekly_checks_api import (
 from .business_overview_export import export_business_overview
 from .storage_api import StorageManagerView
 from .projections import ProjectionBaselineView
+from .confidential_api import (
+    ConfidentialUnlockView,
+    ConfidentialStatusView,
+    ConfidentialLockView,
+    ConfidentialRecordsView,
+    ConfidentialStatementView,
+)
 
 
 class BusinessOverviewExportView(APIView):
@@ -60,7 +67,7 @@ router.register('customers', CustomerViewSet, basename='customer')
 router.register('villas', HouseViewSet, basename='villa')
 router.register('programs', VillaProgramViewSet, basename='program')
 router.register('departments', DepartmentViewSet, basename='department')
-router.register('services', ServiceCategoryViewSet, basename='service')
+router.register('services', ServiceCategoryViewSet, basename='service-category')
 router.register('service-prices', VillaServicePriceViewSet, basename='service-price')
 router.register('employees', EmployeeViewSet, basename='employee')
 router.register('employee-groups', EmployeeGroupViewSet, basename='employee-group')
@@ -85,6 +92,11 @@ router.register('ika-gifts', IkaGiftViewSet, basename='ika-gift')
 router.register('special-projects', SpecialProjectViewSet, basename='special-project')
 
 urlpatterns = [
+    path('confidential/unlock/', ConfidentialUnlockView.as_view(), name='confidential-unlock'),
+    path('confidential/status/', ConfidentialStatusView.as_view(), name='confidential-status'),
+    path('confidential/lock/', ConfidentialLockView.as_view(), name='confidential-lock'),
+    path('confidential/records/<str:dataset>/', ConfidentialRecordsView.as_view(), name='confidential-records'),
+    path('confidential/statements/<int:customer_id>/<str:output_format>/', ConfidentialStatementView.as_view(), name='confidential-statement'),
     path('projections/baseline/', ProjectionBaselineView.as_view(), name='projection-baseline'),
     path('business-export/', BusinessOverviewExportView.as_view(), name='business-overview-export'),
     path('weekly-checks/', WeeklyChecksView.as_view(), name='weekly-checks'),

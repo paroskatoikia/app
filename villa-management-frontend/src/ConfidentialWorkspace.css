@@ -1,0 +1,19 @@
+.confidential-shell{min-height:100vh;background:#101417;color:#e9dfca;--private-gold:#c9aa70;display:grid;grid-template-columns:245px minmax(0,1fr)}
+.confidential-shell .sidebar{background:#151a1e;color:#e9dfca;border-right:1px solid #665536;position:sticky;top:0;height:100vh;overflow:auto;width:auto;padding:16px;display:flex;flex-direction:column;gap:16px}
+.confidential-shell .brand,.confidential-shell .brand-name,.confidential-shell .brand-caption,.confidential-shell .eyebrow,.confidential-shell h1,.confidential-shell h2{color:var(--private-gold)}
+.confidential-shell .private-nav{display:grid;gap:5px}.confidential-shell .nav-item{color:#e9dfca;background:transparent;display:flex;align-items:center;gap:10px;width:100%;text-align:left}.confidential-shell .nav-item svg{color:var(--private-gold)}.confidential-shell .nav-item.active,.confidential-shell .nav-item:hover{background:#393024;color:#f2d89e}.confidential-shell .private-lock{border:1px solid #806b46;margin-top:auto}
+.confidential-shell .main-area{background:#101417;color:#e9dfca;min-width:0;margin:0;padding:24px}.confidential-shell .private-header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:24px}.confidential-shell .private-header>div{flex:1}.confidential-shell .panel,.confidential-shell .stat-card{background:#202529;color:#e9dfca;border:1px solid #514632;box-shadow:none;margin-bottom:16px}.confidential-shell .stat-value,.confidential-shell .stat-icon,.confidential-shell .stat-top,.confidential-shell .stat-detail,.confidential-shell .record-count{color:#e9dfca}.confidential-shell .stat-icon{background:#393024;color:var(--private-gold)}.confidential-shell .refresh-button,.confidential-shell input,.confidential-shell .search-box{background:#161b1f;color:#e9dfca;border-color:#806b46}.confidential-shell table,.confidential-shell td,.confidential-shell th{background:#202529;color:#e9dfca;border-color:#41454a}.confidential-shell th{color:var(--private-gold)}.confidential-shell .private-error{color:#ffb4a9}.confidential-shell .empty-state{color:#e9dfca}
+@media(max-width:760px){.confidential-shell{display:block}.confidential-shell .sidebar{position:relative;height:auto;width:100%;display:flex}.confidential-shell .private-nav{display:flex;overflow-x:auto}.confidential-shell .private-nav .nav-item{width:auto;white-space:nowrap}.confidential-shell .main-area{padding:14px}.confidential-shell .private-lock{margin-top:0}}
+
+/* High-contrast confidential table text; normal workspace is unaffected. */
+.confidential-shell table tbody td,
+.confidential-shell table tbody td * {
+  color: #ffffff !important;
+}
+.confidential-shell table thead th,
+.confidential-shell table thead th * {
+  color: var(--private-gold) !important;
+}
+.confidential-shell table tbody tr:hover td {
+  background-color: #2b3035;
+}

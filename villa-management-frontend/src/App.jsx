@@ -1,3 +1,4 @@
+import ConfidentialWorkspace from './ConfidentialWorkspace';
 import { createPortal } from "react-dom";
 
 // Searchable record selector. Keep native form validation and original value semantics.
@@ -3768,7 +3769,7 @@ function NotificationCentre({token, technician, language, navigate}) {
  return <div className="pk-notify"><button className="icon-button pk-notify-bell" aria-label={t('Notifications','Ειδοποιήσεις')+' '+unread} aria-expanded={open} onClick={()=>{setOpen(!open);if(!open)setRev(v=>v+1);}}><Bell size={22}/>{unread>0&&<span className="pk-notify-count">{unread}</span>}</button>{open&&<section className="pk-notify-panel"><div className="pk-notify-tools"><h2>{t('Notifications','Ειδοποιήσεις')}</h2><button onClick={()=>setRev(v=>v+1)}>{tr('Refresh')}</button><button onClick={()=>setOpen(false)} aria-label={t('Close','Κλείσιμο')}><X size={20}/></button></div><div className="pk-notify-tools" style={{paddingBottom:8,borderBottom:'1px solid #cddfdb'}}>{!technician&&<div style={{flexBasis:'100%'}}><label>{t('Activity date','Ημερομηνία απολογισμού')} <input type="date" value={reportDay} max={athensDay()} onChange={e=>{if(e.target.value){setDaily(null);setReportDay(e.target.value);}}}/></label>{!dailyReady&&<p>{dailyError?t('Daily report failed. Refresh to retry.','Αποτυχία απολογισμού. Ανανεώστε για επανάληψη.'):t('Loading daily report…','Φόρτωση απολογισμού…')}</p>}</div>}<button style={{background:'#16834b',color:'white',fontWeight:700,flexBasis:'100%'}} disabled={busy||error||sharing||reviewBusy||!dailyReady} onClick={sharePdf}>{sharing?t('Preparing…','Προετοιμασία…'):t('Share PDF via WhatsApp','Αποστολή PDF μέσω WhatsApp')}</button><button disabled={busy||error||sharing||reviewBusy||!dailyReady} onClick={download}>{t('Download PDF report','Λήψη αναφοράς PDF')}</button><button disabled={busy||error||sharing||reviewBusy} onClick={copy}>{t('Copy report','Αντιγραφή αναφοράς')}</button></div><p>{tr('House Checks')}: {problems.length}{!technician&&` · ${tr('Jobs')}: ${urgent.length}`}</p><button onClick={()=>setRead(items.map(i=>i.id))}>{t('Mark all as read','Όλα ως αναγνωσμένα')}</button>{busy&&<p>{t('Refreshing…','Ανανέωση…')}</p>}{error&&<p className="error-banner">{t('Incomplete data. Refresh before exporting.','Ελλιπή δεδομένα. Ανανεώστε πριν την εξαγωγή.')}</p>}{!technician&&<div className="pk-notify-tools"><button aria-pressed={!reviewTab} onClick={()=>setReviewTab(false)}>{t('Active','Ενεργά')} ({items.length})</button><button aria-pressed={reviewTab} onClick={()=>setReviewTab(true)}>{t('Reviewed','Αξιολογημένα')} ({reviewed.length})</button></div>}<div className="pk-notify-list">{reviewTab&&!technician?reviewed.map(r=><article key={r.id} className="pk-notify-item"><strong>{r.house_name} — {tr(r.condition==='urgent'?'Urgent issue':'Needs attention')}</strong><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{r.notes||'—'}</p><p>{t('Reviewed by','Αξιολογήθηκε από')}: {r.reviewed_by} · {dateTimeLabel(new Date(r.reviewed_at))}</p><VisitMediaHistory record={r}/><button disabled={reviewBusy||busy} onClick={()=>reviewCheck(r,true)}>{t('Undo review','Αναίρεση αξιολόγησης')}</button></article>):items.map(i=><article key={i.id} className={'pk-notify-item '+(!read.includes(i.id)?'unread':'')}><strong>{i.title}</strong><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{i.detail}</p>{i.record&&<VisitMediaHistory record={i.record}/>} {i.record&&!technician&&<button disabled={reviewBusy||busy} onClick={()=>reviewCheck(i.record)}>{t('Mark reviewed','Αξιολογήθηκε')}</button>}<button onClick={()=>{setRead(v=>[...v,i.id]);navigate(i.page);setOpen(false);}}>{tr(i.record?'House Checks':'Important Jobs')} →</button></article>)}{!busy&&!error&&!(reviewTab?reviewed:items).length&&<p>{t('No active notifications','Δεν υπάρχουν ενεργές ειδοποιήσεις')}</p>}</div></section>}</div>;
 }
 
-function ProjectionBaselinePage({apiRequest}) {
+function ProjectionBaselinePage({apiRequest,onPrivateEntrance}) {
   const currentYear = Number(getTodayLocalDate().slice(0,4));
   const [year,setYear] = useState(currentYear);
   const [baseline,setBaseline] = useState(null);
@@ -3778,14 +3779,15 @@ function ProjectionBaselinePage({apiRequest}) {
   useEffect(()=>{
     let live=true;
     setBaseline(null);setError('');
+    if(year===2000) return;
     apiRequest(`/projections/baseline/?year=${year}`).then(v=>{if(live)setBaseline(v);}).catch(e=>{if(live)setError(e.message);});
     return ()=>{live=false;};
   },[year,refresh]);
   const labels = {work_revenue:t('Work charges','Χρεώσεις εργασιών'),program_revenue:t('Monthly contracts','Μηνιαία συμβόλαια'),material_revenue:t('Material sales','Πωλήσεις υλικών'),employee_cost:t('Employee costs','Κόστος προσωπικού'),company_invoice_cost:t('Company invoices','Εταιρικά παραστατικά'),fuel_cost:t('Fuel','Καύσιμα'),ika_cost:'IKA',gift_cost:t('Employee gifts','Δώρα προσωπικού'),department_cost:t('Department expenses','Έξοδα τμημάτων')};
   return <section className="panel" style={{display:'grid',gap:20}}>
     <div><h2>{t('Financial planning & projections','Οικονομικός προγραμματισμός & προβλέψεις')}</h2><p>{t('Stage 1 · Historical financial baseline','Στάδιο 1 · Ιστορικά οικονομικά στοιχεία')}</p></div>
-    <div style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}}><label>{t('Reference year','Έτος αναφοράς')} <select value={year} onChange={e=>setYear(Number(e.target.value))}>{Array.from({length:currentYear-1999},(_,i)=>currentYear-i).map(y=><option key={y}>{y}</option>)}</select></label><button className="refresh-button" onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={16}/> {tr('Refresh')}</button></div>
-    {error ? <p role="alert" style={{color:'#b91c1c'}}>{error}</p> : !baseline || baseline.year!==year ? <p>{tr('Loading records from Django...')}</p> : <>
+    <div style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}}><label>{t('Reference year','Έτος αναφοράς')} <select value={year} onChange={e=>setYear(Number(e.target.value))}>{Array.from({length:currentYear-1999},(_,i)=>currentYear-i).map(y=><option key={y}>{y}</option>)}</select></label><button type="button" className="refresh-button" onClick={e=>{e.preventDefault();e.stopPropagation();if(Number(year)===2000){onPrivateEntrance();return;}setRefresh(v=>v+1);}}><RefreshCw size={16}/> {tr('Refresh')}</button></div>
+    {year===2000 ? null : error ? <p role="alert" style={{color:'#b91c1c'}}>{error}</p> : !baseline || baseline.year!==year ? <p>{tr('Loading records from Django...')}</p> : <>
       <p>{t('Recorded through','Καταχωρήσεις έως')} {baseline.cutoff}. {!baseline.complete_year && t('Incomplete year: future months are excluded, not estimated.','Μη ολοκληρωμένο έτος: οι μελλοντικοί μήνες εξαιρούνται, δεν εκτιμώνται.')}</p>
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:12}}>{[['revenue',t('Revenue','Έσοδα')],['costs',t('Expenses','Έξοδα')],['profit',t('Operating result','Λειτουργικό αποτέλεσμα')]].map(([k,label])=><div key={k} style={{padding:18,border:'1px solid #dce8e7',borderRadius:12}}><div>{label}</div><strong style={{fontSize:24,color:k==='profit'&&baseline.annual[k]<0?'#b91c1c':'#164e52'}}>{money(baseline.annual[k])}</strong></div>)}</div>
       <div style={{height:300,minWidth:0}}><ResponsiveContainer width="100%" height="100%"><BarChart data={baseline.months.filter(r=>r.status!=='future').map(r=>({...r,month:r.month.slice(5)}))}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="month"/><YAxis/><Tooltip/><Legend/><Bar dataKey="revenue" name={t('Revenue','Έσοδα')} fill="#187c80"/><Bar dataKey="costs" name={t('Expenses','Έξοδα')} fill="#d5a45b"/><Bar dataKey="profit" name={t('Operating result','Λειτουργικό αποτέλεσμα')} fill="#64748b"/></BarChart></ResponsiveContainer></div>
@@ -3828,6 +3830,32 @@ export default function App() {
     () => localStorage.getItem("pk_access_token")
   );
 
+  const [privatePrompt,setPrivatePrompt] = useState(false);
+  const [privatePassword,setPrivatePassword] = useState('');
+  const [privateError,setPrivateError] = useState('');
+  const [privateBusy,setPrivateBusy] = useState(false);
+  const [privateSession,setPrivateSession] = useState(null);
+  useEffect(()=>{setPrivateSession(null);setPrivatePrompt(false);setPrivatePassword('');},[token]);
+  useEffect(()=>{
+    if(!privateSession) return;
+    const timer=setTimeout(()=>setPrivateSession(null),Math.max(0,privateSession.expires-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[privateSession]);
+  async function unlockPrivate(e){
+    e.preventDefault(); if(privateBusy) return;
+    setPrivateBusy(true);setPrivateError('');
+    try {
+      const result=await apiRequest('/confidential/unlock/',{method:'POST',body:JSON.stringify({password:privatePassword})});
+      if(!result.token || !(result.expires_in>0)) throw new Error('Invalid authorization response.');
+      setPrivateSession({token:result.token,expires:Date.now()+result.expires_in*1000,owner:token});
+      setPrivatePrompt(false);
+    } catch(err){setPrivateError(err.message);}
+    finally {setPrivatePassword('');setPrivateBusy(false);}
+  }
+  async function lockPrivate(){
+    const session=privateSession;setPrivateSession(null);
+    if(session) try {await apiRequest('/confidential/lock/',{method:'POST',headers:{'X-Confidential-Token':session.token}});} catch(err){setError('Private workspace closed locally; server lock could not be confirmed.');}
+  }
   const [identity, setIdentity] = useState(null);
   const [identityError, setIdentityError] = useState("");
   const [identityRetry, setIdentityRetry] = useState(0);
@@ -3918,6 +3946,7 @@ export default function App() {
     }
 
     if (response.status === 204) return null;
+    if (options.responseType === "blob") return response.blob();
 
     return response.json();
   }
@@ -4429,6 +4458,7 @@ export default function App() {
       <button className="refresh-button" onClick={logout}>{tr("Sign out")}</button>
     </section></main>;
   }
+  if(privateSession && privateSession.owner===token && privateSession.expires>Date.now()) return <ConfidentialWorkspace apiRequest={apiRequest} session={privateSession} onLock={lockPrivate} DataTable={DataTable} StatCard={StatCard}/>;
   const currentPage = activePage === "projections" ? { title: "Financial Projections" } : activePage === "storage" ? { title: "Storage Manager" } : activePage === "companyGas" ? { title: "Company Gas" } : activePage === "houseChecks"
     ? { title: "House Checks" }
     : activePage === "waterMeasurements"
@@ -4438,6 +4468,18 @@ export default function App() {
   return (
     <div className={`app-shell mobile-tables-${mobileTableMode} ${sidebarCompact ? "compact" : ""}`} >
       <Toaster position="top-center" richColors closeButton />
+      {privatePrompt && createPortal(<div className="pk-vault-overlay" onKeyDown={e=>{if(e.key==='Escape'&&!privateBusy){setPrivatePrompt(false);setPrivatePassword('');setPrivateError('');}}}>
+        <style>{` .pk-vault-overlay{position:fixed;inset:0;z-index:99999;background:rgba(8,12,15,.85);backdrop-filter:blur(12px);display:grid;place-items:center;padding:20px;overflow:auto;color:#e9dfcb} .pk-vault-card{box-sizing:border-box;width:min(100%,390px);padding:32px 26px;background:linear-gradient(145deg,#22282c,#111619);border:1px solid #78633e;border-radius:20px;box-shadow:0 24px 90px #000a;display:grid;gap:16px;text-align:center;animation:pkVaultEnter .25s ease-out} .pk-vault-card h2{color:#e2c48a;margin:0;font-size:26px} .pk-vault-card p{margin:0;color:#aab0b3;font-size:13px} .pk-vault-card label{text-align:left;color:#d4b77d;font-size:11px;letter-spacing:2px} .pk-vault-card input{box-sizing:border-box;width:100%;padding:14px;background:#0e1316;color:#fff;border:1px solid #78633e;border-radius:9px;font-size:16px;outline:none} .pk-vault-card input:focus{border-color:#e2c48a;box-shadow:0 0 0 3px #c9aa7022} .pk-vault-card button{padding:13px;border-radius:9px;font-weight:600;cursor:pointer} .pk-vault-card button:disabled{opacity:.6;cursor:wait} .pk-vault-unlock{background:linear-gradient(110deg,#b99a60,#e2c48a);color:#171a1c;border:0} .pk-vault-cancel{background:transparent;color:#aab0b3;border:1px solid #42484b} .pk-vault-icon{margin:auto;animation:pkVaultGlow 3s ease-in-out infinite} @keyframes pkVaultEnter{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}} @keyframes pkVaultGlow{50%{filter:drop-shadow(0 0 9px #c9aa7066)}} @media(prefers-reduced-motion:reduce){.pk-vault-card,.pk-vault-icon{animation:none}} `}</style>
+        <form className="pk-vault-card" role="dialog" aria-modal="true" aria-labelledby="pk-vault-title" onSubmit={unlockPrivate}>
+          <div style={{color:'#c9aa70',fontSize:11,letterSpacing:4}}>PAROS KATOIKIA</div>
+          <svg className="pk-vault-icon" width="88" height="88" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="#22272a" stroke="#675638"/><circle cx="50" cy="50" r="37" fill="none" stroke="#c9aa70" strokeDasharray="2 6"/><rect x="34" y="45" width="32" height="26" rx="5" fill="#c9aa70"/><path d="M40 45 V35 A10 10 0 0 1 60 35 V45" fill="none" stroke="#c9aa70" strokeWidth="4"/><circle cx="50" cy="55" r="3.5" fill="#191e22"/><path d="M50 56 V63" stroke="#191e22" strokeWidth="3"/></svg>
+          <h2 id="pk-vault-title">Private Access</h2><p>Authorized personnel only</p>
+          <label htmlFor="private-password">ACCESS CODE</label><input id="private-password" type="password" autoFocus autoComplete="off" required placeholder="Enter your access code" value={privatePassword} onChange={e=>setPrivatePassword(e.target.value)}/>
+          {privateError && <p role="alert" style={{color:'#ffaaaa'}}>{privateError}</p>}
+          <button className="pk-vault-unlock" type="submit" disabled={privateBusy}>{privateBusy?'Verifying…':'Unlock Workspace'}</button>
+          <button className="pk-vault-cancel" type="button" disabled={privateBusy} onClick={()=>{setPrivatePrompt(false);setPrivatePassword('');setPrivateError('');}}>Return to application</button>
+          <p style={{borderTop:'1px solid #424039',paddingTop:14,fontSize:11}}>Restricted · Protected · Private</p>
+        </form></div>, document.body)}
       {sidebarOpen && (
         <button
           className="mobile-overlay"
@@ -4568,7 +4610,7 @@ export default function App() {
           )}
 
           {!technician && entryPage === "invoiceWorkspace" ? <PendingInvoiceWorkspace data={data} apiRequest={apiRequest} loadAll={apiRequestAllPages} token={token} onRefresh={loadDashboard} onClose={()=>setEntryPage(null)}/> : !technician && ["constructionNew","constructionList"].includes(entryPage) ? <ConstructionProjects key={entryPage} initialNew={entryPage==="constructionNew"} villas={data.villas} apiRequest={apiRequest} loadProjects={apiRequestAllPages} onClose={()=>setEntryPage(null)}/> : !technician && entryPage ? <RecordEntry key={entryPage} page={entryPage} data={data} apiRequest={apiRequest} loadProjects={apiRequestAllPages} onClose={()=>setEntryPage(null)} onSaved={loadDashboard}/> : activePage === "projections" ? (
-            <ProjectionBaselinePage key={token} apiRequest={apiRequest}/>
+            <ProjectionBaselinePage key={token} apiRequest={apiRequest} onPrivateEntrance={()=>{setPrivateError('');setPrivatePrompt(true);}}/>
           ) : activePage === "storage" ? (
             <StorageManager key={storageVisit} data={data} apiRequest={apiRequest} onRefresh={loadDashboard}/>
           ) : activePage === "companyGas" ? (

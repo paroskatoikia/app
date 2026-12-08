@@ -257,3 +257,11 @@ if os.name == "nt":
     TESSERACT_CMD = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
 INVOICE_OWN_TAX_NUMBERS = ("999249475",)
+
+
+from corsheaders.defaults import default_headers
+
+CORS_ALLOW_HEADERS = (
+    *default_headers,
+    "x-confidential-token",
+)
