@@ -555,14 +555,7 @@ def export_business_overview():
         lambda: defaultdict(lambda: ZERO)
     )
 
-    customer_performance = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
     department_performance = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
-    customer_department = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
-    program_department_ids = {}
-    for d in sorted(departments, key=lambda d: d.pk):
-        kind = PROGRAM_DEPARTMENTS.get(d.name.strip().lower())
-        if kind:
-            program_department_ids.setdefault(kind, d.pk)
     customer_works = defaultdict(list)
     customer_invoices = defaultdict(list)
     customer_programs = defaultdict(list)
@@ -592,7 +585,6 @@ def export_business_overview():
 
         customer_data[customer_id]["work_revenue"] += revenue
         customer_data[customer_id]["additional"] += amount(work.additional_charges) if work.ownership == Ownership.CUSTOMER else ZERO
-        customer_data[customer_id]["employee_cost"] += cost
 
         employee_data[employee_id]["revenue"] += revenue
         employee_data[employee_id]["cost"] += cost
@@ -608,12 +600,6 @@ def export_business_overview():
         service_data[service]["revenue"] += revenue
         service_data[service]["cost"] += cost
 
-        if customer_id is not None:
-            customer_performance[customer_id][period]["revenue"] += revenue
-            customer_performance[customer_id][period]["cost"] += cost
-            bucket = customer_department[customer_id][work.service.department_id]
-            bucket["revenue"] += revenue
-            bucket["cost"] += cost
         if work.service.department_id:
             department_performance[work.service.department_id][period]["revenue"] += revenue
             department_performance[work.service.department_id][period]["cost"] += cost
@@ -652,8 +638,6 @@ def export_business_overview():
 
             monthly[period]["program_revenue"] += value
             customer_data[customer_id]["program_revenue"] += value
-            customer_performance[customer_id][period]["revenue"] += value
-            customer_department[customer_id][program_department_ids.get(program.program_type)]["revenue"] += value
             villa_data[program.house_id]["program_revenue"] += value
 
     # Allocate subscription revenue to eligible employee work, once per program/month.
@@ -682,20 +666,12 @@ def export_business_overview():
             employee_subscription_months[eid][period] += share
             previous = current
 
-    customer_material_months = defaultdict(lambda: defaultdict(lambda: ZERO))
     for movement in customer_movements(cutoff=today):
         period = month_of(movement.movement_date or timezone.localtime(movement.created_at).date())
         value = round_money(movement.quantity * movement.selling_price)
         monthly[period]["material_revenue"] += value
         customer_data[movement.house.customer_id]["material_revenue"] += value
         villa_data[movement.house_id]["material_revenue"] += value
-        customer_material_months[movement.house.customer_id][period] += value
-        bucket = customer_performance[movement.house.customer_id][period]
-        bucket["revenue"] += value
-        if movement.purchase_unit_cost is not None:
-            bucket["cost"] += round_money(movement.quantity * movement.purchase_unit_cost)
-        else:
-            bucket["unknown"] += 1
         if movement.purchase_unit_cost is not None:
             villa_data[movement.house_id]["material_cost"] += round_money(movement.quantity * movement.purchase_unit_cost)
         else:
@@ -709,12 +685,8 @@ def export_business_overview():
         for eid, value in model.objects.filter(**{date_field + "__lte": today}).values_list("employee_id", field):
             employee_data[eid]["overhead"] += amount(value)
     department_names = {d.pk: d.name for d in departments}
-    house_customers = {v.pk: v.customer_id for v in villas}
     for hid, did, day, value in DepartmentCost.objects.filter(cost_date__lte=today).values_list("house_id", "department_id", "cost_date", "amount"):
         period = month_of(day)
-        if hid in house_customers:
-            customer_performance[house_customers[hid]][period]["cost"] += amount(value)
-            customer_department[house_customers[hid]][did]["cost"] += amount(value)
         if did is not None:
             department_performance[did][period]["cost"] += amount(value)
         villa_data[hid]["overhead"] += amount(value)
@@ -723,9 +695,6 @@ def export_business_overview():
         year, month = map(int, period.split("-"))
         start, end = get_month_dates(year, month)
         for (hid, did), (ika, gas) in monthly_employee_expenses(year, month).items():
-            if hid in house_customers:
-                customer_performance[house_customers[hid]][period]["cost"] += ika + gas
-                customer_department[house_customers[hid]][did]["cost"] += ika + gas
             if did is not None:
                 department_performance[did][period]["cost"] += ika + gas
             villa_data[hid]["overhead"] += ika + gas
@@ -745,13 +714,9 @@ def export_business_overview():
 
         info = customer_data[payment.customer_id]
         if payment.invoice_id and payment.invoice.invoice_date <= today:
-            info["invoice_paid"] += value
             info["paid"] += value
         elif not payment.invoice_id and not (payment.reference or "").strip():
-            info["service_paid"] += value
             info["paid"] += value
-        else:
-            info["unmatched"] += value
         customer_payment_records[payment.customer_id].append(payment)
 
     for payment in supplier_payments:
@@ -847,13 +812,6 @@ def export_business_overview():
 
         return rows
 
-    def performance_totals(source):
-        totals = defaultdict(lambda: ZERO)
-        for values in source.values():
-            for key, value in values.items():
-                totals[key] += value
-        return totals
-
     def entity_performance_sections(source):
         yearly = defaultdict(lambda: defaultdict(lambda: ZERO))
         for period, values in source.items():
@@ -881,29 +839,6 @@ def export_business_overview():
         if any(v["unknown"] for v in source.values()):
             sections.append(("text", "", "Material issues with unknown purchase cost are counted in revenue but their missing costs are excluded; reported profit may therefore be overstated."))
         return sections
-
-    def customer_department_sections(cid, totals):
-        buckets = customer_department[cid]
-        rows = []
-        def make_row(label, revenue, cost):
-            profit = revenue - cost
-            return (label, money(revenue), money(cost), money(profit),
-                    f"{profit / revenue * 100:.1f}%" if revenue else "N/A")
-        for did, values in sorted(buckets.items(), key=lambda item: (
-                -(item[1]["revenue"] - item[1]["cost"]),
-                department_names.get(item[0], "Unassigned"))):
-            rows.append(make_row(department_names.get(did, "Unassigned department"),
-                                 values["revenue"], values["cost"]))
-        remaining_revenue = totals["revenue"] - sum((v["revenue"] for v in buckets.values()), ZERO)
-        remaining_cost = totals["cost"] - sum((v["cost"] for v in buckets.values()), ZERO)
-        if remaining_revenue or remaining_cost:
-            rows.append(make_row("Materials / other unattributed", remaining_revenue, remaining_cost))
-        rows.append(make_row("Total customer", totals["revenue"], totals["cost"]))
-        return [
-            ("heading", "Department profitability breakdown (all recorded periods)", None),
-            ("table", "", (["Department", "Revenue", "Operating costs", "Net operating profit", "Net profit %"], rows)),
-            ("text", "", "Includes all villas of this customer. Department revenue includes work and matching subscriptions; costs include recorded labour, allocated IKA, gifts and fuel, and directly assigned department expenses. Company-wide overhead and customer invoice reimbursements are excluded. Material sales and known material costs are shown separately, not assigned to a department. Unmatched subscriptions are shown under Unassigned department."),
-        ]
 
     executive_sections = [
         ("heading", "Business at a glance", None),
@@ -1087,64 +1022,6 @@ def export_business_overview():
             archive.writestr(
                 f"{folder}/Customer_Statement.pdf",
                 statement,
-            )
-
-            revenue = (
-                info["work_revenue"]
-                + info["program_revenue"]
-                + info["material_revenue"]
-            )
-            performance = customer_performance[cid]
-            totals = performance_totals(performance)
-            margin = totals["revenue"] - totals["cost"]
-
-            customer_months = defaultdict(lambda: ZERO, customer_material_months[cid])
-
-            for work in customer_works[cid]:
-                customer_months[month_of(work.work_date)] += (
-                    amount(work.customer_charge)
-                )
-
-            for program in customer_programs[cid]:
-                for period in program_months(program, today):
-                    customer_months[period] += amount(program.price)
-
-            archive.writestr(
-                f"{folder}/Financial_Analysis.pdf",
-                create_pdf(
-                    f"Customer | {customer.name}",
-                    f"Financial analysis | {today:%d/%m/%Y}",
-                    [
-                        ("heading", "Revenue and net operating profit", None),
-                        (
-                            "text", "",
-                            f"Total revenue: {money(revenue)}. "
-                            f"Recorded employee work costs: "
-                            f"{money(info['employee_cost'])}. "
-                            f"Total recorded operating costs: {money(totals['cost'])}. "
-                            f"Net operating profit: {money(margin)}."
-                        ),
-                        ("heading", "Account balance", None),
-                        (
-                            "text", "",
-                            f"Villa-linked invoices: "
-                            f"{money(info['invoices'])}. "
-                            f"Service payments: {money(info['service_paid'])}. "
-                            f"Invoice payments: {money(info['invoice_paid'])}. "
-                            f"Unmatched payments: {money(info['unmatched'])}. "
-                            f"Balance: "
-                            f"{money(revenue + info['additional'] + info['invoices'] - info['paid'])}."
-                        ),
-                        ("heading", "Monthly revenue", None),
-                        (
-                            "chart", "",
-                            sorted(customer_months.items())[-12:]
-                        ),
-                        *customer_department_sections(cid, totals),
-                        *entity_performance_sections(performance),
-                        ("text", "", "Customer invoice reimbursements, payments and unassigned company overhead are excluded from operating profit. Costs include recorded labour, allocated IKA, gifts and fuel, direct villa department expenses and known material purchase costs."),
-                    ],
-                ),
             )
 
             pdf_table(
@@ -1515,3 +1392,189 @@ def export_business_overview():
     response["Cache-Control"] = "private, no-store"
 
     return response
+
+
+def build_customer_financial_analysis(customer, today=None):
+    """Render the existing all-history analysis for just one customer."""
+    today = today or timezone.localdate()
+    cid = customer.pk
+    info = defaultdict(lambda: ZERO)
+    customer_performance = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
+    customer_department = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
+    customer_material_months = defaultdict(lambda: defaultdict(lambda: ZERO))
+    customer_works = defaultdict(list)
+    customer_programs = defaultdict(list)
+    departments = list(Department.objects.order_by("pk"))
+    department_names = {d.pk: d.name for d in departments}
+    program_department_ids = {}
+    for d in departments:
+        kind = PROGRAM_DEPARTMENTS.get(d.name.strip().lower())
+        if kind:
+            program_department_ids.setdefault(kind, d.pk)
+    house_ids = list(House.objects.filter(customer=customer, is_company_property=False).values_list("pk", flat=True))
+    for work in WorkEntry.objects.filter(ownership=Ownership.CUSTOMER, house__customer=customer, work_date__lte=today).select_related("service__department"):
+        period = month_of(work.work_date)
+        revenue, cost = amount(work.customer_charge), amount(work.employee_cost)
+        info["work_revenue"] += revenue
+        info["additional"] += amount(work.additional_charges)
+        info["employee_cost"] += cost
+        customer_works[cid].append(work)
+        for bucket in (customer_performance[cid][period], customer_department[cid][work.service.department_id]):
+            bucket["revenue"] += revenue
+            bucket["cost"] += cost
+    for invoice in Invoice.objects.filter(ownership=Ownership.CUSTOMER, house__customer=customer, invoice_date__lte=today):
+        info["invoices"] += amount(invoice.amount)
+    for program in VillaProgram.objects.filter(house_id__in=house_ids).select_related("house"):
+        months = program_months(program, today)
+        if months:
+            customer_programs[cid].append(program)
+        for period in months:
+            value = amount(program.price)
+            info["program_revenue"] += value
+            customer_performance[cid][period]["revenue"] += value
+            customer_department[cid][program_department_ids.get(program.program_type)]["revenue"] += value
+    for movement in customer_movements(house_ids=house_ids, cutoff=today):
+        period = month_of(movement.movement_date or timezone.localtime(movement.created_at).date())
+        value = round_money(movement.quantity * movement.selling_price)
+        info["material_revenue"] += value
+        customer_material_months[cid][period] += value
+        bucket = customer_performance[cid][period]
+        bucket["revenue"] += value
+        if movement.purchase_unit_cost is not None:
+            bucket["cost"] += round_money(movement.quantity * movement.purchase_unit_cost)
+        else:
+            bucket["unknown"] += 1
+    for hid, did, day, value in DepartmentCost.objects.filter(house_id__in=house_ids, cost_date__lte=today).values_list("house_id", "department_id", "cost_date", "amount"):
+        customer_performance[cid][month_of(day)]["cost"] += amount(value)
+        customer_department[cid][did]["cost"] += amount(value)
+    # Allocations must use company-wide employee hours to preserve original shares.
+    periods = {month_of(day) for day in WorkEntry.objects.filter(house_id__in=house_ids, work_date__lte=today, hours__gt=0).values_list("work_date", flat=True)}
+    for period in sorted(periods):
+        year, month = map(int, period.split("-"))
+        for (hid, did), (ika, gas) in monthly_employee_expenses(year, month).items():
+            if hid in house_ids:
+                customer_performance[cid][period]["cost"] += ika + gas
+                customer_department[cid][did]["cost"] += ika + gas
+    for payment in CustomerPayment.objects.filter(customer=customer, payment_date__lte=today).select_related("invoice"):
+        value = amount(payment.amount)
+        if payment.invoice_id and payment.invoice.invoice_date <= today:
+            info["invoice_paid"] += value
+            info["paid"] += value
+        elif not payment.invoice_id and not (payment.reference or "").strip():
+            info["service_paid"] += value
+            info["paid"] += value
+        else:
+            info["unmatched"] += value
+
+    def performance_totals(source):
+        totals = defaultdict(lambda: ZERO)
+        for values in source.values():
+            for key, value in values.items():
+                totals[key] += value
+        return totals
+
+    def entity_performance_sections(source):
+        yearly = defaultdict(lambda: defaultdict(lambda: ZERO))
+        for period, values in source.items():
+            for key, value in values.items():
+                yearly[period[:4]][key] += value
+
+        def rows(periods):
+            for period, values in sorted(periods.items()):
+                revenue, cost = values["revenue"], values["cost"]
+                profit = revenue - cost
+                yield (period, money(revenue), money(cost), money(profit),
+                       f"{profit / revenue * 100:.1f}%" if revenue else "N/A",
+                       str(values["unknown"]))
+
+        sections = []
+        for label, period_label, periods in (("Monthly", "Month", source), ("Annual", "Year", yearly)):
+            headers = [period_label, "Revenue", "Operating costs", "Net operating profit", "Net profit %"]
+            data = list(rows(periods))
+            if any(v["unknown"] for v in source.values()):
+                headers.append("Unknown material costs")
+            else:
+                data = [row[:-1] for row in data]
+            sections.extend([("heading", f"{label} financial performance", None), ("table", "", (headers, data))])
+        sections.append(("text", "", "Net profit percentage = net operating profit divided by revenue. N/A means no revenue. Current periods are through the report date. Annual percentages use annual totals, not average monthly percentages."))
+        if any(v["unknown"] for v in source.values()):
+            sections.append(("text", "", "Material issues with unknown purchase cost are counted in revenue but their missing costs are excluded; reported profit may therefore be overstated."))
+        return sections
+
+    def customer_department_sections(cid, totals):
+        buckets = customer_department[cid]
+        rows = []
+        def make_row(label, revenue, cost):
+            profit = revenue - cost
+            return (label, money(revenue), money(cost), money(profit),
+                    f"{profit / revenue * 100:.1f}%" if revenue else "N/A")
+        for did, values in sorted(buckets.items(), key=lambda item: (
+                -(item[1]["revenue"] - item[1]["cost"]),
+                department_names.get(item[0], "Unassigned"))):
+            rows.append(make_row(department_names.get(did, "Unassigned department"),
+                                 values["revenue"], values["cost"]))
+        remaining_revenue = totals["revenue"] - sum((v["revenue"] for v in buckets.values()), ZERO)
+        remaining_cost = totals["cost"] - sum((v["cost"] for v in buckets.values()), ZERO)
+        if remaining_revenue or remaining_cost:
+            rows.append(make_row("Materials / other unattributed", remaining_revenue, remaining_cost))
+        rows.append(make_row("Total customer", totals["revenue"], totals["cost"]))
+        return [
+            ("heading", "Department profitability breakdown (all recorded periods)", None),
+            ("table", "", (["Department", "Revenue", "Operating costs", "Net operating profit", "Net profit %"], rows)),
+            ("text", "", "Includes all villas of this customer. Department revenue includes work and matching subscriptions; costs include recorded labour, allocated IKA, gifts and fuel, and directly assigned department expenses. Company-wide overhead and customer invoice reimbursements are excluded. Material sales and known material costs are shown separately, not assigned to a department. Unmatched subscriptions are shown under Unassigned department."),
+        ]
+
+    revenue = (
+        info["work_revenue"]
+        + info["program_revenue"]
+        + info["material_revenue"]
+    )
+    performance = customer_performance[cid]
+    totals = performance_totals(performance)
+    margin = totals["revenue"] - totals["cost"]
+
+    customer_months = defaultdict(lambda: ZERO, customer_material_months[cid])
+
+    for work in customer_works[cid]:
+        customer_months[month_of(work.work_date)] += (
+            amount(work.customer_charge)
+        )
+
+    for program in customer_programs[cid]:
+        for period in program_months(program, today):
+            customer_months[period] += amount(program.price)
+
+    return create_pdf(
+            f"Customer | {customer.name}",
+            f"Financial analysis | {today:%d/%m/%Y}",
+            [
+                ("heading", "Revenue and net operating profit", None),
+                (
+                    "text", "",
+                    f"Total revenue: {money(revenue)}. "
+                    f"Recorded employee work costs: "
+                    f"{money(info['employee_cost'])}. "
+                    f"Total recorded operating costs: {money(totals['cost'])}. "
+                    f"Net operating profit: {money(margin)}."
+                ),
+                ("heading", "Account balance", None),
+                (
+                    "text", "",
+                    f"Villa-linked invoices: "
+                    f"{money(info['invoices'])}. "
+                    f"Service payments: {money(info['service_paid'])}. "
+                    f"Invoice payments: {money(info['invoice_paid'])}. "
+                    f"Unmatched payments: {money(info['unmatched'])}. "
+                    f"Balance: "
+                    f"{money(revenue + info['additional'] + info['invoices'] - info['paid'])}."
+                ),
+                ("heading", "Monthly revenue", None),
+                (
+                    "chart", "",
+                    sorted(customer_months.items())[-12:]
+                ),
+                *customer_department_sections(cid, totals),
+                *entity_performance_sections(performance),
+                ("text", "", "Customer invoice reimbursements, payments and unassigned company overhead are excluded from operating profit. Costs include recorded labour, allocated IKA, gifts and fuel, direct villa department expenses and known material purchase costs."),
+            ],
+        )

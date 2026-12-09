@@ -493,7 +493,6 @@ from .serializers import HouseInspectionSerializer
 
 
 class HouseInspectionViewSet(BaseModelViewSet):
-    confidential_paths = ('house__customer__is_confidential',)
     permission_classes = [TechnicianEntryAccess]
     parser_classes = [JSONParser, FormParser, MultiPartParser]
 
@@ -558,7 +557,7 @@ class WeeklyChecksView(APIView):
         deadline = now - timedelta(days=7)
         due_soon_cutoff = now - timedelta(days=5)
 
-        houses = House.objects.select_related("customer").filter(is_company_property=False, customer__isnull=False, customer__is_confidential=False)
+        houses = House.objects.select_related("customer").filter(is_company_property=False, customer__isnull=False)
 
         municipal_dates = dict(
             HouseWaterReading.objects.filter(reading_date__lte=now).values("house_id")
@@ -697,7 +696,7 @@ class ImportantJobReminderViewSet(
 
         queryset = (
             ImportantJobReminder.objects
-            .select_related("customer").exclude(customer__is_confidential=True)
+            .select_related("customer")
         )
 
         completed = self.request.query_params.get(
@@ -743,7 +742,7 @@ class ImportantJobReminderViewSet(
         obj = get_object_or_404(
             ImportantJobReminder.objects.select_related(
                 "customer"
-            ).exclude(customer__is_confidential=True),
+            ),
             pk=self.kwargs["pk"],
         )
 
@@ -910,6 +909,25 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
     serializer_class = PendingInvoiceSerializer
     parser_classes = [JSONParser, FormParser, MultiPartParser]
     queryset = PendingInvoice.objects.filter(confirmed_at__isnull=True).order_by('created_at', 'pk')
+
+    @action(detail=False, methods=['post'], url_path='bulk-delete')
+    def bulk_delete(self, request):
+        ids = request.data.get('ids') if isinstance(request.data, dict) else None
+        if not isinstance(ids, list) or not ids or any(type(pk) is not int or pk <= 0 for pk in ids):
+            raise APIValidationError('Select valid pending invoice IDs.')
+        ids = set(ids)
+        with transaction.atomic():
+            rows = list(self.get_queryset().filter(
+                pk__in=ids, registered_invoice__isnull=True
+            ).select_for_update().order_by('pk'))
+            if {row.pk for row in rows} != ids:
+                raise APIValidationError('Some invoices are no longer pending. Refresh and try again.')
+            for row in rows:
+                self.check_object_permissions(request, row)
+            # Keep source files in storage; deleting queue records must not
+            # accidentally remove an attachment used elsewhere.
+            self.get_queryset().filter(pk__in=ids, registered_invoice__isnull=True).delete()
+        return Response({'deleted': len(rows)})
 
     def create(self, request):
         serializer = PendingInvoiceUploadSerializer(data=request.data)

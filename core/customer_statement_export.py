@@ -720,6 +720,8 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     with ZipFile(output, 'w', ZIP_DEFLATED) as archive:
         archive.writestr(f'{prefix}/Customer_Statement_{month}.pdf', pdf)
         archive.writestr(f'{prefix}/Customer_Statement_{month}.xlsx', excel)
+        from .business_overview_export import build_customer_financial_analysis
+        archive.writestr(f'{prefix}/Financial_Analysis.pdf', build_customer_financial_analysis(customer, today))
         if not invoices:
             archive.writestr(f'{prefix}/Invoices/NO_INVOICES.txt',
                              'No villa-linked invoices for this billing month.\n')
