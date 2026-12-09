@@ -1011,6 +1011,40 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                 self.check_object_permissions(request, pending)
                 if pending.confirmed_at is not None:
                     raise APIValidationError('This document has already been confirmed.')
+                if request.data.get('company_fuel') is True:
+                    if request.data.get('ownership') != 'company' or request.data.get('special_project'):
+                        raise APIValidationError('Fuel must be a company expense without a construction project.')
+                    fuel_serializer = CompanyGasSerializer(data={
+                        'employee': request.data.get('fuel_employee'),
+                        'gas_type': request.data.get('gas_type'),
+                        'price_total': request.data.get('amount'),
+                        'date': request.data.get('invoice_date'),
+                        'notes': ' '.join(filter(None, [
+                            str(request.data.get('description') or ''),
+                            str(request.data.get('invoice_number') or ''),
+                            pending.original_filename,
+                        ])),
+                    }, context=self.get_serializer_context())
+                    fuel_serializer.is_valid(raise_exception=True)
+                    suffix = Path(pending.attachment.name).suffix.lower()
+                    with pending.attachment.open('rb') as original:
+                        if suffix == '.pdf':
+                            fuel_pdf = ContentFile(original.read(), name='fuel.pdf')
+                        else:
+                            from PIL import Image, ImageOps
+                            from io import BytesIO
+                            try:
+                                with Image.open(original) as image:
+                                    output = BytesIO()
+                                    ImageOps.exif_transpose(image).convert('RGB').save(output, format='PDF')
+                                fuel_pdf = ContentFile(output.getvalue(), name='fuel.pdf')
+                            except (OSError, ValueError) as exc:
+                                raise APIValidationError('Could not convert fuel receipt to PDF.') from exc
+                    fuel = fuel_serializer.save(invoice_pdf=fuel_pdf)
+                    pending.confirmed_at = timezone.now()
+                    pending.confirmed_by = request.user
+                    pending.save(update_fields=['confirmed_at', 'confirmed_by', 'updated_at'])
+                    return Response(CompanyGasSerializer(fuel, context=self.get_serializer_context()).data, status=201)
                 data = {key: request.data[key] for key in (
                     'supplier', 'invoice_number', 'invoice_date', 'amount', 'department',
                     'ownership', 'house', 'description', 'special_project', 'project_cost_type'
