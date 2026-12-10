@@ -81,7 +81,14 @@ class CustomerPaymentAdmin(admin.ModelAdmin):
         "notes",
     )
 
-    autocomplete_fields = ("customer", "invoice")
+    autocomplete_fields = ("customer",)
+
+    def get_fields(self, request, obj=None):
+        fields = ("customer", "payment_date", "amount", "reference", "receipt", "notes")
+        return fields + ("invoice",) if obj and obj.invoice_id else fields
+
+    def get_readonly_fields(self, request, obj=None):
+        return ("invoice",) if obj and obj.invoice_id else ()
 
     ordering = ("-payment_date", "-id")
 
@@ -91,10 +98,6 @@ class CustomerPaymentAdmin(admin.ModelAdmin):
         return bool(obj.receipt)
 
 
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        if db_field.name == "invoice":
-            kwargs["queryset"] = Invoice.objects.filter(ownership=Ownership.CUSTOMER)
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 # ==================================================
@@ -837,8 +840,21 @@ class VillaServicePriceAdmin(admin.ModelAdmin):
 # EMPLOYEE ADMIN
 # ==================================================
 
+class CompanyGasForm(forms.ModelForm):
+    class Meta:
+        model = Company_Gas
+        fields = ("employee", "price_total", "date")
+
+    def save(self, commit=True):
+        if not self.instance.gas_type:
+            self.instance.gas_type = "other"
+        return super().save(commit=commit)
+
+
 class CompanyGasInline(admin.TabularInline):
     model = Company_Gas
+    form = CompanyGasForm
+    fields = ("price_total", "date")
     extra = 0
 
 
@@ -886,8 +902,10 @@ class IkaGiftAdmin(MonthlyExpenseAdmin):
 
 @admin.register(Company_Gas)
 class CompanyGasAdmin(admin.ModelAdmin):
-    list_display = ("employee", "gas_type", "price_total", "date", "invoice_pdf")
-    list_filter = ("gas_type", "date", "employee")
+    form = CompanyGasForm
+    fields = ("employee", "price_total", "date")
+    list_display = ("employee", "price_total", "date")
+    list_filter = ("date", "employee")
     date_hierarchy = "date"
     search_fields = ("employee__first_name", "employee__last_name", "notes")
 
@@ -1113,7 +1131,7 @@ class InvoiceAdmin(admin.ModelAdmin):
     def get_search_results(self, request, queryset, search_term):
         queryset, distinct = super().get_search_results(request, queryset, search_term)
         if request.GET.get("field_name") == "invoice":
-            scope = {"customerpayment": Ownership.CUSTOMER, "supplierpayment": Ownership.COMPANY}.get(request.GET.get("model_name"))
+            scope = {"customerpayment": Ownership.CUSTOMER}.get(request.GET.get("model_name"))
             if scope and request.GET.get("app_label") == "core":
                 queryset = queryset.filter(ownership=scope)
         return queryset, distinct
@@ -1191,10 +1209,6 @@ class SupplierPaymentAdmin(admin.ModelAdmin):
     def has_receipt(self, obj):
         return bool(obj.receipt)
 
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        if db_field.name == "invoice":
-            kwargs["queryset"] = Invoice.objects.filter(ownership=Ownership.COMPANY)
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 # ==================================================

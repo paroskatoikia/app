@@ -5,30 +5,31 @@ import { createPortal } from "react-dom";
 function SearchableSelect({children, searchText, exactKind, exactCustomer, onExactPick, ...props}) {
   const [remote,setRemote]=useState([]), [chosen,setChosen]=useState(null);
   const [open,setOpen]=useState(false), [query,setQuery]=useState(''), [active,setActive]=useState(0);
+  const searchLanguage = uiLanguage;
   useEffect(()=>{
     setRemote([]);
-    if(!exactKind||!open||!query.trim())return;
+    if(!exactKind||!open||(searchLanguage!=="en"&&!query.trim()))return;
     const controller=new AbortController();
     const timer=setTimeout(async()=>{
       try {
         const token=localStorage.getItem('pk_access_token');
         if(!token)return;
-        const response=await fetch(`${API_URL}/customers/exact-name/`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({name:query}),signal:controller.signal,cache:'no-store'});
+        const response=await fetch(`${API_URL}/customers/exact-name/`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({name:query,language:searchLanguage}),signal:controller.signal,cache:'no-store'});
         if(!response.ok)return;
         const result=await response.json();
         if(controller.signal.aborted)return;
-        setRemote((result[exactKind]||[]).filter(r=>!exactCustomer||String(r.customer_id)===String(exactCustomer)).map(r=>({value:String(r.id),label:r.name,record:r,result})));
+        setRemote((result[exactKind]||[]).filter(r=>!exactCustomer||String(r.customer_id)===String(exactCustomer)).map(r=>({value:String(r.id),label:r.name,record:r,result,language:searchLanguage,query})));
       }catch(e){if(!controller.signal.aborted)setRemote([]);}
     },300);
     return()=>{clearTimeout(timer);controller.abort();};
-  },[exactKind,exactCustomer,open,query]);
+  },[exactKind,exactCustomer,open,query,searchLanguage]);
   const root=useRef(null), input=useRef(null), trigger=useRef(null), popup=useRef(null);
   const [position,setPosition]=useState({});
   const flatten=(nodes)=>ReactChildren.toArray(nodes).flatMap(n=>n?.type==='option'?[n]:[]);
   const textOf=n=>Array.isArray(n)?n.map(textOf).join(' '):typeof n==='string'||typeof n==='number'?String(n):'';
   const options=flatten(children).map(n=>({value:String(n.props.value??textOf(n.props.children)),label:textOf(n.props.children),disabled:n.props.disabled}));
   const selected=options.find(o=>o.value===String(props.value??''))||(chosen?.value===String(props.value??'')?chosen:null);
-  const matches=[...options.filter(o=>!o.disabled&&searchMatch([o.label,searchText?.(o.value)],query)),...remote.filter(o=>!options.some(p=>p.value===o.value))];
+  const matches=[...options.filter(o=>!o.disabled&&searchMatch([o.label,searchText?.(o.value)],query)),...remote.filter(o=>o.language===searchLanguage&&o.query===query&&!options.some(p=>p.value===o.value))];
   useEffect(()=>{if(!open)return;const place=()=>{const r=trigger.current?.getBoundingClientRect();if(!r)return;const below=window.innerHeight-r.bottom-8, above=r.top-8;const up=below<240&&above>below;setPosition({position:'fixed',left:Math.max(4,r.left),width:Math.min(r.width,window.innerWidth-r.left-8),...(up?{bottom:window.innerHeight-r.top+4}:{top:r.bottom+4}),maxHeight:Math.max(80,Math.min(320,up?above:below)),overflowY:'auto',zIndex:3000});};place();input.current?.focus();const outside=e=>{if(!root.current?.contains(e.target)&&!popup.current?.contains(e.target))setOpen(false);};document.addEventListener('pointerdown',outside);window.addEventListener('resize',place);window.addEventListener('scroll',place,true);return()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);};},[open]);
   useEffect(()=>{if(props.disabled)setOpen(false);},[props.disabled]);
   function pick(o){if(!o)return;if(o.record){setChosen(o);onExactPick?.(o.record,o.result);}else setChosen(null);props.onChange?.({target:{value:o.value},currentTarget:{value:o.value}});setOpen(false);setQuery('');trigger.current?.focus();}
@@ -109,6 +110,9 @@ const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api").re
 
 let uiLanguage = typeof localStorage !== "undefined" && localStorage.getItem("pk_language") === "el" ? "el" : "en";
 const greek = {
+  "Select an invoice to pay every outstanding invoice through that date.": "Επιλέξτε τιμολόγιο για εξόφληση όλων των ανεξόφλητων τιμολογίων έως και την ημερομηνία του.",
+  "Select all":"Επιλογή όλων", "Pay up to here":"Εξόφληση έως εδώ", "Total to pay":"Σύνολο προς πληρωμή", "Remaining supplier balance":"Υπόλοιπο προμηθευτή μετά την πληρωμή", "Maximum 500 invoices per payment. Select a smaller batch.":"Μέγιστο 500 τιμολόγια ανά πληρωμή. Επιλέξτε λιγότερα.", "Account balance differs from linked invoice balances. Review general payments before settling invoices.":"Το υπόλοιπο λογαριασμού διαφέρει από τα υπόλοιπα τιμολογίων. Ελέγξτε τις γενικές πληρωμές πριν την εξόφληση.",
+  "Bulk supplier payments":"Μαζικές πληρωμές προμηθευτών", "Select all (up to 500)":"Επιλογή όλων (έως 500)", "Clear selection":"Καθαρισμός επιλογής", "Customer balance":"Υπόλοιπο πελάτη", "Supplier invoice payment register":"Μητρώο εξόφλησης τιμολογίων προμηθευτών", "All customer payments reduce the customer account balance.":"Όλες οι εισπράξεις μειώνουν το υπόλοιπο πελάτη.",
   "Financial Projections": "Οικονομικές Προβλέψεις",
   "Petrol (Unleaded)": "Αμόλυβδη βενζίνη", "LPG": "Υγραέριο", "Other": "Άλλο", "Unknown": "Άγνωστο",
 
@@ -208,6 +212,7 @@ const greek = {
   "Cost per transaction": "Κόστος ανά συναλλαγή",
   "MONTHLY TREND": "ΜΗΝΙΑΙΑ ΤΑΣΗ",
   "Fuel expenses by month": "Έξοδα καυσίμων ανά μήνα",
+  "Search employee, amount, date...": "Αναζήτηση εργαζομένου, ποσού, ημερομηνίας...",
   "Cost by employee": "Κόστος ανά εργαζόμενο",
   "Fuel type distribution": "Κατανομή τύπων καυσίμων",
   "No positive expenses to chart.": "Δεν υπάρχουν θετικά έξοδα για το γράφημα.",
@@ -748,14 +753,13 @@ const ENDPOINTS = {
 
 const navigation = [
   { id: "projections", label: "Financial Projections", icon: ChartNoAxesCombined },
-  { id: "companyInvoices", label: "Company Invoices", icon: FileText, group: "COMPANY" },
-  { id: "supplierPayments", label: "Company Invoice Payments", icon: CreditCard },
+  { id: "invoices", label: "All Invoices", icon: FileText, group: "COMPANY" },
+  { id: "supplierPayments", label: "Supplier Payments", icon: CreditCard },
   { id: "companyGas", label: "Company Gas", icon: Truck },
   { id: "storage", label: "Storage Manager", icon: ClipboardList },
   { id: "customers", label: "Customers", icon: Users, group: "CUSTOMERS" },
   { id: "villas", label: "Villas", icon: Building2 },
-  { id: "customerInvoices", label: "Customer Invoices", icon: FileText },
-  { id: "customerPayments", label: "Customer Payments & Invoices", icon: Wallet },
+  { id: "customerPayments", label: "Customer Payments", icon: Wallet },
   { id: "importantJobs", label: "Important Jobs", icon: Bell, group: "OPERATIONS" },
   { id: "houseChecks", label: "House Checks", icon: ClipboardCheck },
   { id: "waterMeasurements", label: "Water Measurements", icon: Droplets },
@@ -764,7 +768,6 @@ const navigation = [
   { id: "services", label: "Services", icon: Sprout },
   { id: "workEntries", label: "Work Entries", icon: ClipboardList },
   { id: "suppliers", label: "Suppliers", icon: Truck },
-  { id: "invoices", label: "All Invoices", icon: FileText },
 ];
 
 const emptyData = {
@@ -2065,7 +2068,7 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
 
     if (isSupplier) {
       data.invoices.forEach((invoice) => {
-        if (!isCompanyInvoice(invoice, data.villas)) return;
+
         if (invoice.invoice_date && invoice.invoice_date > today) return;
         const id = relationId(invoice.supplier ?? invoice.supplier_entity);
         addCharge(id, departmentName(invoice.department, data.departments), invoice.amount);
@@ -2118,7 +2121,7 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
 
     return {
       rows: [...partyMap.values()].map((p) => ({
-        ...p, ...(split?.get(String(p.id)) || {}), balance: isSupplier ? p.charged - p.paid : split.get(String(p.id)).serviceBalance + split.get(String(p.id)).invoiceBalance,
+        ...p, ...(split?.get(String(p.id)) || {}), balance: isSupplier ? p.charged - p.paid : split.get(String(p.id)).balance,
         searchText: isSupplier ? [p.name, parties.find(x=>x.id===p.id)?.tax_number] : customerSearchText(parties.find(x=>x.id===p.id),data),
       })).sort((a, b) => b.charged - a.charged),
       costs: costRecords,
@@ -2127,7 +2130,7 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
 
   const total = rows.reduce((a, r) => a + (isSupplier ? r.charged : r.serviceCharges+r.invoiceCharges), 0);
   const paid = rows.reduce((a, r) => a + r.paid, 0);
-  const balance = isSupplier ? total - paid : rows.reduce((a,r)=>a+r.serviceBalance+r.invoiceBalance,0);
+  const balance = isSupplier ? total - paid : rows.reduce((a,r)=>a+r.balance,0);
   const filteredAccounts = rows.filter((r) => searchMatch(r.searchText, accountSearch.trim().toLowerCase()));
   const accountPages = Math.max(1, Math.ceil(filteredAccounts.length / PAGE_SIZE));
   const safeAccountPage = Math.min(accountPage, accountPages);
@@ -2177,10 +2180,10 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
           <input value={accountSearch} onChange={(e) => {setAccountSearch(e.target.value);setAccountPage(1);}} placeholder={`Search ${isSupplier ? "suppliers" : "customers"}...`} />
         </div>
         <div className="table-scroll"><table>
-          <thead><tr><th>{tr("Name")}</th>{isSupplier ? <><th>{tr("Charges")}</th><th>{tr("Paid")}</th><th>{tr("Unpaid / credit")}</th></> : <>{["Service charges","Service paid","Service balance","Invoice Outstanding","Total outstanding"].map(x=><th key={x}>{tr(x)}</th>)}</>}{isSupplier && <th>{tr("Department breakdown")}</th>}{!isSupplier && <th style={{textAlign:"right"}}>{tr("Customer statement")}</th>}</tr></thead>
+          <thead><tr><th>{tr("Name")}</th>{isSupplier ? <><th>{tr("Charges")}</th><th>{tr("Paid")}</th><th>{tr("Unpaid / credit")}</th></> : <>{["Service charges","Invoice charges","Total charges","Paid","Unpaid / credit"].map(x=><th key={x}>{tr(x)}</th>)}</>}{isSupplier && <th>{tr("Department breakdown")}</th>}{!isSupplier && <th style={{textAlign:"right"}}>{tr("Customer statement")}</th>}</tr></thead>
           <tbody>{visibleAccounts.map((r) => <tr key={r.id}>
             <td>{r.name}</td>
-            {isSupplier ? <><td>{money(r.charged)}</td><td>{money(r.paid)}</td><td>{money(r.balance)}</td></> : <>{[r.serviceCharges,r.servicePaid,r.serviceBalance,r.invoiceBalance,r.outstanding].map((v,i)=><td key={i}>{money(v)}</td>)}</>}
+            {isSupplier ? <><td>{money(r.charged)}</td><td>{money(r.paid)}</td><td>{money(r.balance)}</td></> : <>{[r.serviceCharges,r.invoiceCharges,r.charged,r.paid,r.balance].map((v,i)=><td key={i}>{money(v)}</td>)}</>}
             {isSupplier && <td>{[...r.departments.entries()].map(([d, amount]) => `${d}: ${money(amount)}`).join(" · ") || "—"}</td>}
             {!isSupplier && <td><div style={{display:"flex",justifyContent:"flex-end",alignItems:"center",gap:6,whiteSpace:"nowrap"}}>
               <button type="button" className="refresh-button" title={tr("Preview")} aria-label={`${tr("Preview")} — ${r.name}`} onClick={() => previewCustomerStatement(r)} style={{padding:"5px 8px",fontSize:11,gap:4,whiteSpace:"nowrap"}}><FileText size={12}/> {tr("Preview")}</button>
@@ -2193,7 +2196,7 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
         {exportError && <p role="alert" style={{color:"#b42318",marginTop:12}}>{exportError}</p>}
         {!visibleAccounts.length && <div className="empty-state">{tr("No matching accounts.")}</div>}
         <PaginationControls page={safeAccountPage} totalPages={accountPages} totalItems={filteredAccounts.length} onPageChange={setAccountPage}/>
-        <p className="muted" style={{ marginTop: 12 }}>{isSupplier ? tr("Supplier payments remain account-level.") : tr("Service payments and invoice reimbursements are separate. Unmatched references do not settle either balance.")} {!isSupplier && "Customer programs without start dates are excluded from historical totals. "}{tr("Negative balances are credits.")}</p>
+        <p className="muted" style={{ marginTop: 12 }}>{isSupplier ? tr("Supplier payments remain account-level.") : tr("All customer payments reduce the customer account balance.")} {!isSupplier && "Customer programs without start dates are excluded from historical totals. "}{tr("Negative balances are credits.")}</p>
       </section>
       <section className="panel" style={{ marginTop: 20 }}>
         <div className="panel-heading">
@@ -2254,76 +2257,19 @@ function PaymentReceipt({record}) {
 
 function customerAccountSplit(data, today) {
   const villas = new Map(data.villas.map(v => [String(v.id), v]));
-  const map = new Map(data.customers.map(c => [String(c.id), {serviceCharges:0, servicePaid:0, invoiceCharges:0, invoicePaid:0, unmatched:0}]));
+  const map = new Map(data.customers.map(c => [String(c.id), {serviceCharges:0, invoiceCharges:0, paid:0}]));
   const account = house => { const v = villas.get(String(relationId(house))); return v && !v.is_company_property ? map.get(String(relationId(v.customer))) : null; };
   for (const w of data.workEntries) { if (w.ownership !== "customer") continue; const a=account(w.house ?? w.villa ?? w.house_id); if(a && w.work_date <= today) a.serviceCharges += number(w.customer_charge)+number(w.additional_charges); }
   for (const p of data.programs) { const a=account(p.house ?? p.villa ?? p.house_id); if(!a || !p.start_date || p.start_date>today) continue; let [y,m]=p.start_date.slice(0,7).split('-').map(Number); for(let n=0;n<2400;n++){const k=`${y}-${String(m).padStart(2,'0')}`; if(k>today.slice(0,7)||k>(p.end_date||today).slice(0,7))break; a.serviceCharges+=number(p.price); if(++m>12){m=1;y++;}} }
   for (const m of (data.materialMovements || [])) { const a=account(m.house); if(a && m.kind==="issue" && m.date<=today && m.sale_total!=null) a.serviceCharges += number(m.sale_total); }
   const eligible = new Map();
   for (const i of data.invoices) { if (!isCustomerInvoice(i)) continue; const a=account(i.house); if(!a || i.invoice_date>today) continue; a.invoiceCharges+=number(i.amount); eligible.set(String(i.id),a); }
-  for (const p of data.customerPayments) { const a=map.get(String(relationId(p.customer))); if(!a || p.payment_date>today) continue; const id=relationId(p.invoice); if(id != null && eligible.get(String(id))===a) a.invoicePaid+=number(p.amount); else if(id == null && !String(p.reference??"").trim()) a.servicePaid+=number(p.amount); else a.unmatched+=number(p.amount); }
-  for(const a of map.values()){a.serviceBalance=a.serviceCharges-a.servicePaid; a.invoiceBalance=a.invoiceCharges-a.invoicePaid; a.outstanding=Math.max(0,a.serviceBalance)+Math.max(0,a.invoiceBalance);}
+  for (const p of data.customerPayments) { const a=map.get(String(relationId(p.customer))); if(a && (!p.payment_date || p.payment_date<=today)) a.paid+=number(p.amount); }
+  for(const a of map.values()){a.charged=a.serviceCharges+a.invoiceCharges; a.balance=a.charged-a.paid; a.outstanding=Math.max(0,a.balance);}
   return map;
 }
-function sumSplit(rows){return rows.reduce((a,r)=>{for(const k of Object.keys(a))a[k]+=r[k]||0;return a;},{servicePaid:0,invoicePaid:0,serviceBalance:0,invoiceBalance:0,unmatched:0});}
-function SplitAccountCharts({row, displayType}) {
-  const values = [
-    { name: tr("Unpaid services"), amount: Math.max(0, number(row.serviceBalance)), color: "#c49a49" },
-    { name: tr("Paid services"), amount: Math.max(0, number(row.servicePaid)), color: "#238878" },
-    { name: tr("Unpaid invoices"), amount: Math.max(0, number(row.invoiceBalance)), color: "#e2b96e" },
-    { name: tr("Paid invoices"), amount: Math.max(0, number(row.invoicePaid)), color: "#145c55" },
-  ];
-  return <>
-    <div style={{width:"100%", height:260}}>
-      <ResponsiveContainer width="100%" height="100%">
-        {displayType === "pie" ? <PieChart>
-          <Pie cornerRadius={5} data={values} dataKey="amount" nameKey="name" innerRadius="35%" outerRadius="70%">
-            {values.map(v => <Cell key={v.name} fill={v.color}/>)}
-          </Pie>
-          <Tooltip formatter={v => money(v)}/><Legend wrapperStyle={{fontSize:10}}/>
-        </PieChart> : <BarChart data={values} margin={{top:8,right:8,left:0,bottom:48}}>
-          <CartesianGrid strokeDasharray="3 3" vertical={false}/>
-          <XAxis dataKey="name" interval={0} angle={-35} textAnchor="end" height={65} tick={{fontSize:10}}/>
-          <YAxis width={42} tick={{fontSize:10}} tickFormatter={v => new Intl.NumberFormat(uiLanguage === "el" ? "el-GR" : "en-GB", {notation:"compact"}).format(v)}/>
-          <Tooltip formatter={v => money(v)}/>
-          <Bar dataKey="amount" name={tr("Amount")} maxBarSize={55} radius={[8, 8, 2, 2]}>
-            {values.map(v => <Cell key={v.name} fill={v.color}/>)}
-          </Bar>
-        </BarChart>}
-      </ResponsiveContainer>
-    </div>
-    <p className="muted">{tr("Service balance")}: {money(row.serviceBalance)} · {tr("Invoice balance")}: {money(row.invoiceBalance)} · {tr("Unmatched")}: {money(row.unmatched)}</p>
-  </>;
-}
-function CustomerInvoiceRegister({data}) {
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("All");
-  const [page, setPage] = useState(1);
-  const today = getTodayLocalDate();
-  const villas = new Map(data.villas.map(v => [String(v.id), v]));
-  const rows = data.invoices.filter(i => !i.invoice_date || i.invoice_date <= today).flatMap(i => {
-    const villa = villas.get(String(relationId(i.house)));
-    const customer = villa && relationId(villa.customer);
-    if (!isCustomerInvoice(i) || !customer) return [];
-    const payments = data.customerPayments.filter(p => String(relationId(p.invoice)) === String(i.id) && String(relationId(p.customer)) === String(customer) && (!p.payment_date || p.payment_date <= today));
-    const amount = Math.round(number(i.amount)*100);
-    const paid = payments.reduce((sum,p) => sum + Math.round(number(p.amount)*100),0);
-    return [{...i, customerName: resolveName(customer,data.customers), villaName:villa.name, supplierName:resolveName(i.supplier,data.suppliers), payments, paid:paid/100, balance:Math.max(0,amount-paid)/100, excess:Math.max(0,paid-amount)/100, status:paid>=amount?"Paid":"Unpaid"}];
-  });
-  const filtered = rows.filter(r => (status === "All" || r.status === status || (status === "Unpaid" && r.status === "Ambiguous reference")) && searchMatch([r.id,r.invoice_number,r.customerName,r.villaName,r.supplierName,r.description], query.toLowerCase()));
-  const pages = Math.max(1,Math.ceil(filtered.length/10));
-  const current = Math.min(page,pages);
-  return <section className="panel table-panel" style={{marginTop:20}}>
-    <div className="panel-heading"><div><h2>{tr("Customer invoice payment register")}</h2><p className="muted">{tr("Only payments linked to an invoice are allocated. General payments remain at account level.")}</p></div></div>
-    <div className="stats-grid"><StatCard label={tr("Invoiced")} value={money(filtered.reduce((s,r)=>s+number(r.amount),0))} icon={FileText}/><StatCard label={tr("Allocated payments")} value={money(filtered.reduce((s,r)=>s+r.paid,0))} icon={Wallet}/><StatCard label={tr("Outstanding")} value={money(filtered.reduce((s,r)=>s+r.balance,0))} icon={CreditCard}/></div>
-    <div className="mb-4 flex flex-wrap items-center gap-3"><div className="search-box"><Search size={17}/><input value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}} placeholder={tr("Search invoice number, customer, villa or supplier")}/></div>
-    <select aria-label={tr("Status")} className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={status} onChange={e=>{setStatus(e.target.value);setPage(1);}}>{["All","Paid","Unpaid"].map(x=><option key={x} value={x}>{tr(x)}</option>)}</select></div>
-    <div className="table-scroll"><table><thead><tr>{["ID","Invoice","Date","Customer","Villa","Supplier","Description","Amount","Paid","Status","Payments / receipts"].map(x=><th key={x}>{tr(x)}</th>)}</tr></thead><tbody>{filtered.slice((current-1)*10,current*10).map(r=><tr key={r.id}><td>{r.id}</td><td><InvoiceLink record={r}/></td><td>{dateLabel(r.invoice_date)}</td><td>{r.customerName}</td><td>{r.villaName}</td><td>{r.supplierName}</td><td>{r.description}</td><td>{money(r.amount)}</td><td>{money(r.paid)}</td><td>{tr(r.status)}</td><td>{r.payments.length?r.payments.map(p=><div key={p.id}>{dateLabel(p.payment_date)} · {money(p.amount)} · <PaymentReceipt record={p}/></div>):"—"}</td></tr>)}</tbody></table></div>
-    {!filtered.length && <div className="empty-state">{tr("No matching invoices.")}</div>}
-    <PaginationControls page={current} totalPages={pages} totalItems={filtered.length} onPageChange={setPage}/>
-  </section>;
-}
-
+function sumSplit(rows){return rows.reduce((a,r)=>({paid:a.paid+r.paid,outstanding:a.outstanding+r.outstanding,balance:a.balance+r.balance}),{paid:0,outstanding:0,balance:0});}
+function SplitAccountCharts({row,displayType}) {return <><div style={{height:260,width:"100%"}}><PaymentComparisonChart displayType={displayType} paid={row.paid} unpaid={row.outstanding}/></div><p className="muted">{tr("Unpaid / credit")}: {money(row.balance)}</p></>;}
 function CompanyInvoiceRegister({data, paymentsReady}) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("All");
@@ -2331,7 +2277,7 @@ function CompanyInvoiceRegister({data, paymentsReady}) {
   const today = getTodayLocalDate();
   const [supplier, setSupplier] = useState("");
   const rows = data.invoices.filter(i => !i.invoice_date || i.invoice_date <= today).flatMap(i => {
-    if (!isCompanyInvoice(i)) return [];
+
     const payments = data.supplierPayments.filter(p => String(relationId(p.invoice)) === String(i.id) && String(relationId(p.supplier)) === String(relationId(i.supplier)) && (!p.payment_date || p.payment_date <= today));
     const amount = Math.round(number(i.amount)*100);
     const paid = payments.reduce((sum,p) => sum + Math.round(number(p.amount)*100),0);
@@ -2341,7 +2287,7 @@ function CompanyInvoiceRegister({data, paymentsReady}) {
   const pages = Math.max(1,Math.ceil(filtered.length/10));
   const current = Math.min(page,pages);
   return <section className="panel table-panel" style={{marginTop:20}}>
-    <div className="panel-heading"><div><h2>{tr("Company invoice payment register")}</h2><p className="muted">{tr("Only payments linked to an invoice are allocated. General payments remain at account level.")}</p></div></div>
+    <div className="panel-heading"><div><h2>{tr("Supplier invoice payment register")}</h2><p className="muted">{tr("Only payments linked to an invoice are allocated. General payments remain at account level.")}</p></div></div>
     <div className="stats-grid"><StatCard label={tr("Invoiced")} value={money(filtered.reduce((s,r)=>s+number(r.amount),0))} icon={FileText}/><StatCard label={tr("Allocated payments")} value={paymentsReady?money(filtered.reduce((s,r)=>s+r.paid,0)):"—"} icon={Wallet}/><StatCard label={tr("Outstanding")} value={paymentsReady?money(filtered.reduce((s,r)=>s+r.balance,0)):"—"} icon={CreditCard}/></div>
     <div className="mb-4 flex flex-wrap items-center gap-3"><div className="search-box"><Search size={17}/><input value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}} placeholder={tr("Search invoice number or supplier")}/></div>
     <SearchableSelect aria-label={tr("Supplier")} className="h-11 w-full min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 sm:w-auto sm:min-w-60" value={supplier} onChange={e=>{setSupplier(e.target.value);setPage(1);}}><option value="">{tr("All suppliers")}</option>{[...data.suppliers].sort((a,b)=>a.name.localeCompare(b.name)).map(x=><option key={x.id} value={String(x.id)}>{x.name}</option>)}</SearchableSelect>
@@ -2375,7 +2321,7 @@ function RecordEntry({page,data,apiRequest,loadProjects,onClose,onSaved}) {
  const contact=[txt("name","Name",true),f("email","Email","email"),txt("phone","Phone"),txt("tax_number","Tax number"),f("address","Address","textarea"),notes];
  const work=[relation("house","Villa",villas),relation("employee","Employee",employees),relation("service","Service",data.services.filter(s=>!["Construction Work","Extra Check"].includes(s.name))),dt("work_date","Work date"),num("hours","Hours"),desc];
  const invoice=[choice("ownership","Ownership",[["company","Company"],["customer","Customer"]],page==="companyInvoices"?"company":"customer"),relation("supplier","Supplier",data.suppliers),relation("department","Department",data.departments),relation("customer_ui","Customer",data.customers),relation("house","Villa",villas),txt("invoice_number","Invoice number",true),dt("invoice_date","Invoice date"),num("amount","Amount"),desc,f("attachment","Attachment","file")];
- const configs={customers:["/customers/",[...contact.slice(0,1),txt("company_name","Company name"),...contact.slice(1)]],suppliers:["/suppliers/",contact],villas:["/villas/",[txt("name","Name",true),f("is_company_property","Company property","checkbox",false,null,false),relation("customer","Customer",data.customers),txt("area","Area"),desc]],departments:["/departments/",[txt("name","Name",true),desc]],services:["/services/",[relation("department","Department",data.departments),txt("name","Name",true),desc]],employees:["/employees/",[txt("first_name","First name",true),txt("last_name","Last name",true),f("email","Email","email"),txt("phone","Phone"),relation("department","Department",data.departments),choice("salary_type","Salary type",[["hourly","Hourly"],["daily","Daily"],["monthly","Monthly salary"]],"hourly"),num("hourly_rate","Hourly rate","0"),num("daily_rate","Daily rate","0"),num("monthly_salary","Monthly salary","0"),dt("hire_date","Hire date",false,""),f("is_active","Active","checkbox",false,null,true),notes]],workEntries:["/work-entries/",work],groupedWork:["/work-entries/batch/",work],companyInvoices:["/invoices/",invoice],customerInvoices:["/invoices/",invoice],invoices:["/invoices/",invoice],programs:["/programs/",[relation("house","Villa",villas),choice("program_type","Program type",[["bp","Basic Property Management"],["gardening","Gardening Maintenance"],["pool","Pool Maintenance"]]),num("price","Monthly price"),dt("start_date","Start date",false,today),dt("end_date","End date",false,"")]],servicePrices:["/service-prices/",[relation("house","Villa",villas),relation("service","Service",data.services),num("hourly_price","Hourly rate")]],departmentCosts:["/department-costs/",[relation("department","Department",data.departments),relation("house","Villa",data.villas,false),dt("cost_date","Date"),f("description","Description","textarea",true),num("amount","Amount"),notes]],companyGas:["/company-gas/",[relation("employee","Employee",employees),choice("gas_type","Fuel type",[["petrol","Petrol"],["diesel","Diesel"],["lpg","LPG"],["other","Other"]]),num("price_total","Amount"),dt("date","Date"),f("invoice_pdf","Attachment","file"),notes]],ika:["/ika/",[relation("employee","Employee",data.employees),choice("month","Month",Array.from({length:12},(_,i)=>[String(i+1),new Date(2026,i,1).toLocaleString(uiLanguage==="el"?"el-GR":"en-GB",{month:"long"})]),String(new Date().getMonth()+1)),num("amount","Amount"),notes]],ikaGifts:["/ika-gifts/",[relation("employee","Employee",data.employees),choice("month","Month",Array.from({length:12},(_,i)=>[String(i+1),new Date(2026,i,1).toLocaleString(uiLanguage==="el"?"el-GR":"en-GB",{month:"long"})]),String(new Date().getMonth()+1)),num("amount","Amount"),notes]]};
+ const configs={customers:["/customers/",[...contact.slice(0,1),txt("company_name","Company name"),...contact.slice(1)]],suppliers:["/suppliers/",contact],villas:["/villas/",[txt("name","Name",true),f("is_company_property","Company property","checkbox",false,null,false),relation("customer","Customer",data.customers),txt("area","Area"),desc]],departments:["/departments/",[txt("name","Name",true),desc]],services:["/services/",[relation("department","Department",data.departments),txt("name","Name",true),desc]],employees:["/employees/",[txt("first_name","First name",true),txt("last_name","Last name",true),f("email","Email","email"),txt("phone","Phone"),relation("department","Department",data.departments),choice("salary_type","Salary type",[["hourly","Hourly"],["daily","Daily"],["monthly","Monthly salary"]],"hourly"),num("hourly_rate","Hourly rate","0"),num("daily_rate","Daily rate","0"),num("monthly_salary","Monthly salary","0"),dt("hire_date","Hire date",false,""),f("is_active","Active","checkbox",false,null,true),notes]],workEntries:["/work-entries/",work],groupedWork:["/work-entries/batch/",work],companyInvoices:["/invoices/",invoice],customerInvoices:["/invoices/",invoice],invoices:["/invoices/",invoice],programs:["/programs/",[relation("house","Villa",villas),choice("program_type","Program type",[["bp","Basic Property Management"],["gardening","Gardening Maintenance"],["pool","Pool Maintenance"]]),num("price","Monthly price"),dt("start_date","Start date",false,today),dt("end_date","End date",false,"")]],servicePrices:["/service-prices/",[relation("house","Villa",villas),relation("service","Service",data.services),num("hourly_price","Hourly rate")]],departmentCosts:["/department-costs/",[relation("department","Department",data.departments),relation("house","Villa",data.villas,false),dt("cost_date","Date"),f("description","Description","textarea",true),num("amount","Amount"),notes]],companyGas:["/company-gas/",[relation("employee","Employee",employees),num("price_total","Amount"),dt("date","Date")]],ika:["/ika/",[relation("employee","Employee",data.employees),choice("month","Month",Array.from({length:12},(_,i)=>[String(i+1),new Date(2026,i,1).toLocaleString(uiLanguage==="el"?"el-GR":"en-GB",{month:"long"})]),String(new Date().getMonth()+1)),num("amount","Amount"),notes]],ikaGifts:["/ika-gifts/",[relation("employee","Employee",data.employees),choice("month","Month",Array.from({length:12},(_,i)=>[String(i+1),new Date(2026,i,1).toLocaleString(uiLanguage==="el"?"el-GR":"en-GB",{month:"long"})]),String(new Date().getMonth()+1)),num("amount","Amount"),notes]]};
  const [endpoint,fields]=configs[page]||["",[]];
  const blank=()=>Object.fromEntries(fields.map(x=>[x.key,x.initial]));
  const [rows,setRows]=useState(()=>[blank()]); const [busy,setBusy]=useState(false);const [error,setError]=useState("");
@@ -2408,7 +2354,7 @@ function RecordEntry({page,data,apiRequest,loadProjects,onClose,onSaved}) {
 function PaymentEntryForm({kind,data,ready,apiRequest,onRefresh,onClose}) {
   const supplier=kind==="supplier";
   const [party,setParty]=useState("");
-  const [mode,setMode]=useState("invoice");
+  const [mode,setMode]=useState(supplier?"invoice":"account");
   const [invoice,setInvoice]=useState("");
   const [amount,setAmount]=useState("");
   const [date,setDate]=useState(getTodayLocalDate());
@@ -2419,7 +2365,7 @@ function PaymentEntryForm({kind,data,ready,apiRequest,onRefresh,onClose}) {
   const parties=supplier?data.suppliers:data.customers;
   const payments=supplier?data.supplierPayments:data.customerPayments;
   const cents=v=>Math.round(Number(v)*100);
-  const options=data.invoices.filter(i=>party && (supplier ? i.ownership==="company" && String(relationId(i.supplier))===party : i.ownership==="customer" && String(relationId(data.villas.find(v=>String(v.id)===String(relationId(i.house)))?.customer))===party)).map(i=>({...i,remaining:cents(i.amount)-payments.filter(p=>String(relationId(p.invoice))===String(i.id)).reduce((a,p)=>a+cents(p.amount),0)})).filter(i=>i.remaining>0);
+  const options=data.invoices.filter(i=>party && (supplier ? String(relationId(i.supplier))===party : i.ownership==="customer" && String(relationId(data.villas.find(v=>String(v.id)===String(relationId(i.house)))?.customer))===party)).map(i=>({...i,remaining:cents(i.amount)-payments.filter(p=>String(relationId(p.invoice))===String(i.id)).reduce((a,p)=>a+cents(p.amount),0)})).filter(i=>i.remaining>0);
   const selected=options.find(i=>String(i.id)===invoice);
   const valid=ready && party && date && Number.isFinite(Number(amount)) && cents(amount)>0 && (mode!=="invoice" || (selected && cents(amount)<=selected.remaining));
   async function submit(e){
@@ -2429,6 +2375,7 @@ function PaymentEntryForm({kind,data,ready,apiRequest,onRefresh,onClose}) {
   }
   const field={display:"grid",gap:7,fontWeight:600,fontSize:13,color:"#344054",minWidth:0};
   const control={width:"100%",boxSizing:"border-box",padding:"11px 12px",border:"1px solid #d0d5dd",borderRadius:7,background:"#fff",color:"#172b3a",font:"inherit",fontWeight:400,minHeight:44};
+  const customerBalance=!supplier?customerAccountSplit(data,getTodayLocalDate()).get(party)?.balance:undefined;
   const total=selected?cents(selected.amount):0;
   const paid=selected?total-selected.remaining:0;
   const after=selected?Math.max(0,selected.remaining-(Number.isFinite(Number(amount))?cents(amount):0)):0;
@@ -2440,17 +2387,51 @@ function PaymentEntryForm({kind,data,ready,apiRequest,onRefresh,onClose}) {
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,320px),1fr))",gap:20,alignItems:"stretch"}}>
     <section className="panel" style={{padding:24,borderRadius:12,border:"1px solid #dfe7ea",boxShadow:"0 2px 6px #10182808",background:"#fff",display:"grid",gap:20}}><h2 style={{margin:0,fontSize:17,fontWeight:650,color:"#101828",paddingBottom:14,borderBottom:"1px solid #eaecf0"}}>{tr("Payment details")}</h2>
     <label style={field}>{tr(supplier?"Supplier":"Customer")}<SearchableSelect exactKind={supplier?undefined:"customers"} className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required value={party} onChange={e=>{setParty(e.target.value);setInvoice("");setAmount("");}}><option value="">{tr("Select")}</option>{[...parties].sort((a,b)=>a.name.localeCompare(b.name)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</SearchableSelect></label>
-    {!supplier&&<div style={field}>{tr("Payment type")}<div style={{display:"flex",gap:10}}>{[["invoice","Invoice"],["services","Service"]].map(([value,label])=><button key={value} type="button" aria-pressed={mode===value} onClick={()=>{setMode(value);setInvoice("");setAmount("");}} style={{...control,flex:1,cursor:"pointer",background:mode===value?"#f0f5f3":"#fff",color:mode===value?"#24564e":"#344054",borderColor:mode===value?"#24564e":"#d0d5dd",fontWeight:600}}>{tr(label)}</button>)}</div></div>}
+
     {mode==="invoice"&&<label style={field}>{tr("Invoice")}<SearchableSelect className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required disabled={!party} value={invoice} onChange={e=>{setInvoice(e.target.value);const i=options.find(i=>String(i.id)===e.target.value);setAmount(i?(i.remaining/100).toFixed(2):"");}}><option value="">{tr(!party||options.length?"Select invoice":"No outstanding invoices")}</option>{options.map(i=><option key={i.id} value={i.id}>{i.invoice_number} — {money(i.remaining/100)}</option>)}</SearchableSelect></label>}
+    {!supplier&&party&&customerBalance!==undefined&&<p>{tr("Unpaid / credit")}: {money(customerBalance)} · {tr("After this payment")}: {money(customerBalance-number(amount))}</p>}
     <label style={field}>{tr("Payment date")}<input style={control} required lang="en-GB" type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
     <label style={field}>{tr("Amount")} (€)<input style={{...control,fontSize:20,fontWeight:600}} required type="number" min="0.01" step="0.01" max={mode==="invoice"&&selected?selected.remaining/100:undefined} value={amount} onChange={e=>setAmount(e.target.value)}/></label>
     <label style={field}>{tr("Notes")}<textarea style={{...control,minHeight:90,resize:"vertical"}} value={notes} onChange={e=>setNotes(e.target.value)}/></label></section>
-    <div style={{display:"flex",flexDirection:"column",gap:20,minWidth:0}}>{(mode!=="invoice"||selected)&&<section className="panel" style={{padding:24,borderRadius:12,border:"1px solid #dfe7ea",boxShadow:"0 2px 6px #10182808",background:"#fff",display:"grid",gap:18}}><h2 style={{margin:0,fontSize:17,fontWeight:650,color:"#101828",paddingBottom:14,borderBottom:"1px solid #eaecf0"}}>{tr(mode==="invoice"?"Invoice summary":"Service")}</h2>
+    <div style={{display:"flex",flexDirection:"column",gap:20,minWidth:0}}>{(mode!=="invoice"||selected)&&<section className="panel" style={{padding:24,borderRadius:12,border:"1px solid #dfe7ea",boxShadow:"0 2px 6px #10182808",background:"#fff",display:"grid",gap:18}}><h2 style={{margin:0,fontSize:17,fontWeight:650,color:"#101828",paddingBottom:14,borderBottom:"1px solid #eaecf0"}}>{tr(mode==="invoice"?"Invoice summary":"Customer balance")}</h2>
     {mode==="invoice"?(selected?<><div style={{color:"#64748b"}}>{tr("Amount")}<div style={{fontSize:32,fontWeight:750,color:"#183b40"}}>{money(total/100)}</div></div><div style={{display:"flex",justifyContent:"space-between",color:"#27805c"}}><span>{tr("Paid")}</span><strong>{money(paid/100)}</strong></div><div role="progressbar" aria-label={tr("Paid")} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} style={{height:6,background:"#eaecf0",borderRadius:20,overflow:"hidden"}}><div style={{height:"100%",width:`${percent}%`,background:"#27805c"}}/></div><div style={{padding:"16px 0",borderTop:"1px solid #eaecf0",color:"#344054"}}>{tr("Outstanding")}<div style={{fontSize:30,fontWeight:750}}>{money(selected.remaining/100)}</div></div><div style={{padding:16,background:"#f8faf9",border:"1px solid #e4e7ec",color:"#24564e",borderRadius:8}}><CheckCircle2 size={20}/> {tr("After this payment")}<div style={{fontSize:26,fontWeight:700}}>{money(after/100)}</div></div>{cents(amount)>selected.remaining&&<p role="alert" style={{color:"#b91c1c"}}>{tr("Payment exceeds outstanding balance")}</p>}</>:null):<><p>{tr("Register a service payment")}</p><strong style={{fontSize:30}}>{money(Number(amount)||0)}</strong></>}
     </section>}<section className="panel" style={{padding:24,borderRadius:12,border:"1px solid #dfe7ea",boxShadow:"0 2px 6px #10182808",background:"#fff",marginTop:"auto",marginBottom:"auto"}}><h2 style={{marginTop:0,fontSize:18}}>{tr("Receipt")}</h2><label style={{...field,border:"1px dashed #80aaa4",borderRadius:10,padding:"32px 20px",minHeight:210,alignContent:"center",textAlign:"center",justifyItems:"center",background:"#f0f8f7",color:"#24564e",cursor:"pointer"}}><UploadCloud size={38}/><strong>{tr("Choose receipt")}</strong><span>{tr("PDF or image")}</span><input style={{...control,fontSize:12,padding:8,minHeight:36}} type="file" accept=".pdf,image/*,.heic,.heif" onChange={e=>setReceipt(e.target.files[0]||null)}/>{receipt&&<span style={{overflowWrap:"anywhere"}}>{receipt.name}</span>}</label></section></div></div>
     {error&&<p role="alert" style={{padding:16,background:"#fee2e2",color:"#991b1b",borderRadius:10}}>{error}</p>}
     <div style={{display:"flex",justifyContent:"flex-end",gap:12,marginTop:24,paddingTop:20,borderTop:"1px solid #dfe7ea",flexWrap:"wrap"}}><button type="button" className="refresh-button" onClick={onClose}>{tr("Cancel")}</button><button type="submit" className="primary-button" style={{padding:"11px 22px",borderRadius:7,background:"#24564e",color:"white",opacity:valid&&!busy?1:0.5}} disabled={!valid||busy}><CheckCircle2 size={18}/> {tr(busy?"Saving...":"Save payment")}</button></div></fieldset></form></div></section>;
 
+}
+
+function SupplierAccountPayment({data,ready,apiRequest,onRefresh,onClose}) {
+  const [supplier,setSupplier]=useState(""), [cutoff,setCutoff]=useState(""), [date,setDate]=useState(getTodayLocalDate()), [notes,setNotes]=useState(""), [busy,setBusy]=useState(false), [error,setError]=useState(""), [partial,setPartial]=useState(""), [receipt,setReceipt]=useState(null);
+  const cents=v=>Math.round(number(v)*100);
+  const invoices=data.invoices.filter(i=>supplier&&String(relationId(i.supplier))===supplier);
+  const payments=data.supplierPayments.filter(p=>supplier&&String(relationId(p.supplier))===supplier);
+  const rows=invoices.map(i=>({...i,remaining:cents(i.amount)-payments.filter(p=>String(relationId(p.invoice))===String(i.id)).reduce((a,p)=>a+cents(p.amount),0)})).filter(i=>i.remaining>0).sort((a,b)=>String(a.invoice_date).localeCompare(String(b.invoice_date))||Number(a.id)-Number(b.id));
+  const invoiced=invoices.reduce((a,i)=>a+cents(i.amount),0), paid=payments.reduce((a,p)=>a+cents(p.amount),0), balance=invoiced-paid;
+  const selected=rows.filter(i=>cutoff&&String(i.invoice_date)<=cutoff), total=selected.reduce((a,i)=>a+i.remaining,0), outstanding=rows.reduce((a,i)=>a+i.remaining,0);
+  const amount=partial===""?total:cents(partial), single=selected.length===1;
+  const mismatch=balance!==outstanding;
+  const valid=ready&&!busy&&supplier&&date&&selected.length>0&&selected.length<=500&&amount>0&&amount<=total&&(single||amount===total)&&amount<=balance&&!mismatch;
+  function choose(d){setCutoff(d);setPartial("");setError("");}
+  async function submit(e){e.preventDefault();if(!valid)return;if(!window.confirm(`${tr("Save payment")}: ${money(amount/100)} (${selected.length} ${tr("Invoices")})?`))return;setBusy(true);setError("");const feedback=saveFeedbackStart();try{if(single){const body=new FormData();body.append("supplier",supplier);body.append("invoice",selected[0].id);body.append("payment_date",date);body.append("amount",(amount/100).toFixed(2));body.append("notes",notes);if(receipt)body.append("receipt",receipt);await apiRequest("/supplier-payments/",{method:"POST",body});}else{const body=new FormData();body.append("supplier",supplier);selected.forEach(i=>body.append("invoice_ids",String(i.id)));body.append("payment_date",date);body.append("notes",notes);if(receipt)body.append("receipt",receipt);await apiRequest("/supplier-payments/bulk-pay/",{method:"POST",body});}choose("");saveFeedbackSuccess(feedback);onClose();await onRefresh();}catch(e){setError(e.message);saveFeedbackError(feedback,e);}finally{setBusy(false);}}
+  return <section className="panel" style={{maxWidth:1100,margin:"0 auto"}}><button type="button" className="refresh-button" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {tr("Back to payments")}</button><h1>{tr("Add Supplier Payment")}</h1><form onSubmit={submit}><fieldset disabled={busy||!ready} style={{border:0,padding:0,minWidth:0}}><label>{tr("Supplier")}<SearchableSelect required value={supplier} onChange={e=>{setSupplier(e.target.value);setReceipt(null);choose("");}}><option value="">{tr("Select")}</option>{[...data.suppliers].sort((a,b)=>a.name.localeCompare(b.name)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</SearchableSelect></label>{supplier&&<><div style={{display:"flex",flexWrap:"wrap",gap:24,margin:"20px 0"}}>{[["Total invoiced",invoiced],["Total payments",paid],["Outstanding",balance]].map(([label,value])=><div key={label}><div className="muted">{tr(label)}</div><strong style={{fontSize:24}}>{money(value/100)}</strong></div>)}</div>{mismatch&&<p role="alert">{tr("Account balance differs from linked invoice balances. Review general payments before settling invoices.")}</p>}<p>{tr("Select an invoice to pay every outstanding invoice through that date.")}</p><div style={{display:"flex",gap:12,margin:"12px 0"}}><button type="button" className="refresh-button" disabled={!rows.length} onClick={()=>choose(String(rows[rows.length-1].invoice_date))}>{tr("Select all")}</button><button type="button" className="refresh-button" onClick={()=>choose("")}>{tr("Clear selection")}</button></div><div className="table-scroll" style={{maxHeight:420,overflow:"auto"}}><table><thead><tr>{["Select","Invoice","Ownership","Date","Outstanding"].map(x=><th key={x}>{tr(x)}</th>)}</tr></thead><tbody>{rows.map(i=><tr key={i.id} onClick={()=>choose(String(i.invoice_date))} style={{cursor:"pointer",background:cutoff&&String(i.invoice_date)<=cutoff?"#e5f4ef":undefined}}><td><input type="checkbox" aria-label={`${tr("Pay up to here")} ${i.invoice_number}`} checked={Boolean(cutoff&&String(i.invoice_date)<=cutoff)} onClick={e=>e.stopPropagation()} onChange={()=>choose(String(i.invoice_date))}/></td><td><button type="button" className="refresh-button" onClick={e=>{e.stopPropagation();choose(String(i.invoice_date));}}>{i.invoice_number}</button></td><td>{tr(i.ownership==="company"?"Company":"Customer")}</td><td>{dateLabel(i.invoice_date)}</td><td>{money(i.remaining/100)}</td></tr>)}</tbody></table>{!rows.length&&<p>{tr("No outstanding invoices")}</p>}</div><div className="mt-6 overflow-hidden rounded-2xl border border-teal-200 bg-white shadow-sm">
+  <div className="grid gap-4 bg-teal-50 p-5 sm:grid-cols-3 sm:p-6">
+    <div><p className="m-0 text-xs font-semibold uppercase tracking-wide text-teal-800">{tr("Selected invoices")}</p><p className="mt-2 text-2xl font-bold tabular-nums text-slate-800">{selected.length} <span className="text-sm font-medium text-slate-500">/ {rows.length}</span></p></div>
+    <div><p className="m-0 text-xs font-semibold uppercase tracking-wide text-teal-800">{tr("Total to pay")}</p><p className="mt-2 text-3xl font-bold tabular-nums text-teal-800">{money(amount/100)}</p></div>
+    <div><p className="m-0 text-xs font-semibold uppercase tracking-wide text-teal-800">{tr("Remaining supplier balance")}</p><p className="mt-2 text-2xl font-bold tabular-nums text-slate-800">{money((balance-amount)/100)}</p></div>
+  </div>
+  <div className="grid gap-5 p-5 sm:p-6">
+    {selected.length>500&&<p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("Maximum 500 invoices per payment. Select a smaller batch.")}</p>}
+    <h2 className="m-0 flex items-center gap-2 text-lg font-semibold text-slate-800"><CreditCard size={20}/> {tr("Payment details")}</h2>
+    <div className="grid gap-4 sm:grid-cols-2">
+      <label className="grid gap-2 text-sm font-semibold text-slate-700">{tr("Payment date")}<input className="h-11 w-full rounded-lg border border-teal-200 bg-white px-3 text-sm focus:ring-2 focus:ring-teal-500/30" required type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
+      {single&&<label className="grid gap-2 text-sm font-semibold text-slate-700">{tr("Amount")} (€)<input className="h-11 w-full rounded-lg border border-teal-200 bg-white px-3 text-sm" type="number" min="0.01" max={total/100} step="0.01" value={partial===""?(total/100).toFixed(2):partial} onChange={e=>setPartial(e.target.value)}/></label>}
+      <label className="grid gap-2 text-sm font-semibold text-slate-700 sm:col-span-2">{tr("Notes")}<textarea className="min-h-24 w-full rounded-lg border border-teal-200 bg-white p-3 text-sm focus:ring-2 focus:ring-teal-500/30" value={notes} onChange={e=>setNotes(e.target.value)}/></label>
+    </div>
+    <div className="grid gap-2"><span className="text-sm font-semibold text-slate-700">{tr("Receipt")} {tr("(optional)")}</span><label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-teal-300 bg-teal-50/50 p-6 text-center text-teal-800 hover:bg-teal-50"><UploadCloud size={30}/><span className="font-semibold">{tr("Choose receipt")}</span><span className="text-xs text-slate-500">{tr("PDF or image")}</span><input key={supplier} className="max-w-full text-sm" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif" onChange={e=>setReceipt(e.target.files[0]||null)}/>{receipt&&<span className="break-all text-sm font-medium">{receipt.name}</span>}</label></div>
+    <button type="submit" disabled={!valid} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 font-semibold text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"><CheckCircle2 size={20}/>{tr(busy?"Saving...":"Save payment")} · {money(amount/100)}</button>
+  </div>
+</div></>}</fieldset></form>{error&&<p role="alert">{error}</p>}</section>;
 }
 
 function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest }) {
@@ -2479,7 +2460,7 @@ function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest })
   const pageRows = visiblePayments.slice((safePage - 1) * 10, safePage * 10);
   const totals = useMemo(() => {
     const map = new Map(parties.map((p) => [String(p.id), { id: p.id, name: p.name || `#${p.id}`, paid: 0, charged: 0 }]));
-    if (!isSupplier) { const split=customerAccountSplit(data,today); return [...map.values()].map(r=>{const a=split.get(String(r.id));return {...r,...a,paid:a.servicePaid+a.invoicePaid,charged:a.serviceCharges+a.invoiceCharges,balance:a.serviceBalance+a.invoiceBalance,unpaid:a.outstanding};}); }
+    if (!isSupplier) { const split=customerAccountSplit(data,today); return [...map.values()].map(r=>{const a=split.get(String(r.id));return {...r,...a,paid:a.paid,charged:a.charged,balance:a.balance,unpaid:a.outstanding};}); }
     enriched.forEach((payment) => {
       if (payment.payment_date && payment.payment_date > today) return;
       const id = relationId(isSupplier ? payment.supplier : payment.customer);
@@ -2488,7 +2469,7 @@ function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest })
     });
     if (isSupplier) {
       data.invoices.forEach((invoice) => {
-        if (!isCompanyInvoice(invoice, data.villas)) return;
+
         if (invoice.invoice_date && invoice.invoice_date > today) return;
         const party = map.get(String(relationId(invoice.supplier)));
         if (party) party.charged += number(invoice.amount);
@@ -2532,6 +2513,7 @@ function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest })
   const safeChartPage = Math.min(chartPage, chartPages);
   const chartRows = filteredCharts.slice((safeChartPage - 1) * 9, safeChartPage * 9);
 
+  if (adding && isSupplier) return <SupplierAccountPayment data={data} ready={paymentsReady} apiRequest={apiRequest} onRefresh={onRefresh} onClose={()=>setAdding(false)}/>;
   if (adding) return <PaymentEntryForm key={kind} kind={kind} data={data} ready={paymentsReady} apiRequest={apiRequest} onRefresh={onRefresh} onClose={()=>setAdding(false)}/>;
   return <>
     <div className="welcome-row"><div>
@@ -2556,13 +2538,13 @@ function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest })
       <div className="search-box" style={{ maxWidth: 360, marginBottom: 16 }}><Search size={17}/>
         <input value={search} onChange={e => {setSearch(e.target.value);setPage(1);}} placeholder={tr("Search payments, names, references...")}/>
       </div>
-      <div className="table-scroll"><table><thead><tr><th>{tr("Date")}</th><th>{isSupplier ? tr("Supplier") : tr("Customer")}</th><th>{tr("Amount")}</th><th>{tr("Reference")}</th>{!isSupplier && <th>{tr("Payment type")}</th>}<th>{tr("Notes")}</th><th>{tr("Receipt")}</th></tr></thead>
-        <tbody>{pageRows.map((r) => <tr key={r.id}><td>{dateLabel(r.payment_date)}</td><td>{r.partyName}</td><td>{money(r.amount)}</td><td>{r.invoice_number || r.reference || "—"}</td>{!isSupplier && <td>{r.invoice != null ? tr("Invoice reference") : String(r.reference??"").trim() ? tr("Unmatched") : tr("Services")}</td>}<td>{r.notes || "—"}</td><td><PaymentReceipt record={r}/></td></tr>)}</tbody>
+      <div className="table-scroll"><table><thead><tr><th>{tr("Date")}</th><th>{isSupplier ? tr("Supplier") : tr("Customer")}</th><th>{tr("Amount")}</th><th>{tr("Reference")}</th><th>{tr("Notes")}</th><th>{tr("Receipt")}</th></tr></thead>
+        <tbody>{pageRows.map((r) => <tr key={r.id}><td>{dateLabel(r.payment_date)}</td><td>{r.partyName}</td><td>{money(r.amount)}</td><td>{r.invoice_number || r.reference || "—"}</td><td>{r.notes || "—"}</td><td><PaymentReceipt record={r}/></td></tr>)}</tbody>
       </table></div>
       {!pageRows.length && <div className="empty-state">{tr("No matching payments.")}</div>}
       <PaginationControls page={safePage} totalPages={paymentPages} totalItems={visiblePayments.length} onPageChange={setPage}/>
     </section>
-    {isSupplier ? <CompanyInvoiceRegister data={data} paymentsReady={paymentsReady}/> : <CustomerInvoiceRegister data={data}/>}
+    {isSupplier && <><CompanyInvoiceRegister data={data} paymentsReady={paymentsReady}/></>}
     <section className="panel" style={{ marginTop: 22 }}>
       <div className="panel-heading"><div><p className="eyebrow">{tr("INDIVIDUAL ACCOUNT CHARTS")}</p><h2>{tr(isSupplier ? "Payment performance by supplier" : "Payment performance by customer")}</h2>
         <p className="muted">{tr("Account-level payments and outstanding balances, sorted by total paid.")}</p></div>
@@ -2581,7 +2563,7 @@ function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest })
       </div>
       {!chartRows.length && <div className="empty-state">{tr("No matching charts.")}</div>}
       <PaginationControls page={safeChartPage} totalPages={chartPages} totalItems={filteredCharts.length} onPageChange={setChartPage}/>
-      <p className="muted" style={{ marginTop: 12 }}>{tr("Account charts include all payments; the customer invoice register separately shows explicitly referenced payments. Customer invoices attached to villas are treated as reimbursable; programs without start dates are excluded from historical totals.")}</p>
+      <p className="muted" style={{ marginTop: 12 }}>{tr("Account charts include all payments. Programs without start dates are excluded from historical totals.")}</p>
     </section>
   </>;
 }
@@ -2619,7 +2601,7 @@ function InvoiceAnalytics({ data, onRefresh, paymentsReady, ownership, apiReques
       invoiced: 0, paid: 0, invoiceCount: 0,
     }]));
     invoices.forEach((invoice) => {
-      if (!isCompanyInvoice(invoice, data.villas)) return;
+
       if (invoice.invoice_date && invoice.invoice_date > today) return;
       const account = map.get(String(invoice.supplierId));
       if (!account) return;
@@ -2647,7 +2629,7 @@ function InvoiceAnalytics({ data, onRefresh, paymentsReady, ownership, apiReques
   const paymentDetails = useMemo(() => {
     return new Map(invoices.map(r => {
       if (!paymentsReady) return [String(r.id), {status: "Unavailable", payments: []}];
-      const records = isCompanyInvoice(r) ? data.supplierPayments : data.customerPayments;
+      const records = data.supplierPayments;
       const payments = records.filter(p => String(relationId(p.invoice)) === String(r.id) && (!p.payment_date || p.payment_date <= today));
       const paid = payments.reduce((sum,p) => sum + Math.round(number(p.amount)*100), 0);
       const amount = Math.round(number(r.amount)*100);
@@ -3432,12 +3414,9 @@ function CompanyGasPage({ token, employees }) {
   const [revision, setRevision] = useState(0);
   const [month, setMonth] = useState('');
   const [employee, setEmployee] = useState('');
-  const [fuel, setFuel] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const types = {petrol:'Petrol (Unleaded)', diesel:'Diesel', lpg:'LPG', other:'Other'};
-  const colors = ['#718477','#b99b65','#3977b8','#a18b9e'];
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -3463,42 +3442,38 @@ function CompanyGasPage({ token, employees }) {
   const rows = records.map(r => {
     const id = relationId(r.employee);
     const e = employees.find(x => String(x.id) === String(id));
-    return {...r, employeeId:String(id), employeeLabel:r.employee_name || (e ? [e.first_name,e.last_name].filter(Boolean).join(' ') || e.name : '') || `Employee #${id}`, fuelLabel:tr(types[r.gas_type] || r.gas_type), amount:number(r.price_total)};
+    return {...r, employeeId:String(id), employeeLabel:r.employee_name || (e ? [e.first_name,e.last_name].filter(Boolean).join(' ') || e.name : '') || `Employee #${id}`, amount:number(r.price_total)};
   });
-  const filtered = rows.filter(r => (!month || r.date?.startsWith(month)) && (!employee || r.employeeId===employee) && (!fuel || r.gas_type===fuel) && searchMatch([r.employeeLabel,r.department_name,r.notes,r.fuelLabel,r.gas_type,r.date,dateLabel(r.date),r.price_total,money(r.amount)], search.trim().toLowerCase())).sort((a,b)=>String(b.date).localeCompare(String(a.date)) || b.id-a.id);
+  const filtered = rows.filter(r => (!month || r.date?.startsWith(month)) && (!employee || r.employeeId===employee) && searchMatch([r.employeeLabel,r.date,dateLabel(r.date),r.price_total,money(r.amount)], search.trim().toLowerCase())).sort((a,b)=>String(b.date).localeCompare(String(a.date)) || b.id-a.id);
   const group = (items, key) => {const m = new Map(); items.forEach(r=>m.set(key(r),(m.get(key(r))||0)+r.amount)); return [...m].map(([name,amount])=>({name,amount}));};
   const monthly = group(filtered,r=>r.date?.slice(0,7)||'Unknown').sort((a,b)=>a.name.localeCompare(b.name));
   const byEmployee = group(filtered,r=>`${r.employeeLabel} (#${r.employeeId})`).sort((a,b)=>b.amount-a.amount);
-  const byFuel = group(filtered,r=>r.fuelLabel).sort((a,b)=>b.amount-a.amount);
   const total = filtered.reduce((s,r)=>s+r.amount,0);
   const pages = Math.max(1,Math.ceil(filtered.length/pageSize)), safePage=Math.min(page,pages);
   const field={padding:'10px 12px',border:'1px solid #d9e2d9',borderRadius:8,maxWidth:'100%'};
-  const chart = (items, horizontal=false) => items.length ? <div style={{height:horizontal?Math.max(220,items.length*42+45):270,width:'100%'}}><ResponsiveContainer width="100%" height="100%"><BarChart data={items} layout={horizontal?'vertical':'horizontal'} margin={{top:10,right:20,left:horizontal?12:0,bottom:12}}><CartesianGrid strokeDasharray="3 3" vertical={horizontal} horizontal={!horizontal}/>{horizontal?<><XAxis type="number" tickFormatter={v=>`€${v}`}/><YAxis type="category" dataKey="name" width={145} tick={{fontSize:11}}/></>:<><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis tickFormatter={v=>`€${v}`}/></>}<Tooltip formatter={v=>money(v)}/><Bar dataKey="amount" name={tr("Fuel expense")} fill={horizontal?'#238878':'#c49a49'} maxBarSize={45} radius={horizontal?[2,8,8,2]:[8,8,2,2]}/></BarChart></ResponsiveContainer></div>:<div className="empty-state">{tr("No fuel expenses to chart.")}</div>;
+  const chart = (items, horizontal=false) => items.length ? <div className="w-full overflow-x-auto"><div style={{height:horizontal?Math.max(240,items.length*48+64):300,minWidth:horizontal?480:320}}><ResponsiveContainer width="100%" height="100%"><BarChart data={items} layout={horizontal?'vertical':'horizontal'} margin={{top:16,right:24,left:8,bottom:12}} barCategoryGap="28%"><CartesianGrid strokeDasharray="3 5" vertical={horizontal} horizontal={!horizontal}/>{horizontal?<><XAxis type="number" tickFormatter={v=>money(v)} tick={{fontSize:11}} minTickGap={24}/><YAxis type="category" dataKey="name" width={190} tick={{fontSize:12}} interval={0}/></>:<><XAxis dataKey="name" tick={{fontSize:11}} minTickGap={20}/><YAxis tickFormatter={v=>money(v)} width={88} tick={{fontSize:11}}/></>}<Tooltip formatter={v=>money(v)}/><Bar dataKey="amount" name={tr("Fuel expense")} fill={horizontal?'#0f766e':'#c49a49'} maxBarSize={28} radius={horizontal?[0,7,7,0]:[7,7,0,0]}/></BarChart></ResponsiveContainer></div></div>:<div className="empty-state">{tr("No fuel expenses to chart.")}</div>;
   return <>
     <div className="welcome-row"><div><p className="eyebrow">{tr("COMPANY EXPENSES / FUEL")}</p><h1>{tr("Company Gas")}</h1><p className="muted">{tr("Fuel expenses paid by the company for employees.")}</p></div><AddRecord page="companyGas"/></div>
     {error && <div className="error-message" role="alert">{error}</div>}
     {loading && <p className="muted">{tr("Loading fuel records…")}</p>}
     {!loading && !error && <>
-    <section className="panel" style={{marginBottom:20}}><div style={{display:'flex',gap:12,flexWrap:'wrap',alignItems:'end'}}><label>{tr("Month")}<br/><input type="month" style={field} value={month} onChange={e=>{setMonth(e.target.value);setPage(1);}}/></label><label>{tr("Employee")}<br/><SearchableSelect className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={employee} onChange={e=>{setEmployee(e.target.value);setPage(1);}}><option value="">{tr("All employees")}</option>{[...new Map(rows.map(r=>[r.employeeId,r.employeeLabel]))].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=><option key={id} value={id}>{name}</option>)}</SearchableSelect></label><label>{tr("Fuel type")}<br/><select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={fuel} onChange={e=>{setFuel(e.target.value);setPage(1);}}><option value="">{tr("All fuels")}</option>{Object.entries(types).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><button className="refresh-button" onClick={()=>{setMonth('');setEmployee('');setFuel('');setSearch('');setPage(1);}}>{tr("Clear filters")}</button></div></section>
+    <section className="panel" style={{marginBottom:20}}><div style={{display:'flex',gap:12,flexWrap:'wrap',alignItems:'end'}}><label>{tr("Month")}<br/><input type="month" style={field} value={month} onChange={e=>{setMonth(e.target.value);setPage(1);}}/></label><label>{tr("Employee")}<br/><SearchableSelect className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={employee} onChange={e=>{setEmployee(e.target.value);setPage(1);}}><option value="">{tr("All employees")}</option>{[...new Map(rows.map(r=>[r.employeeId,r.employeeLabel]))].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=><option key={id} value={id}>{name}</option>)}</SearchableSelect></label><button className="refresh-button" onClick={()=>{setMonth('');setEmployee('');setSearch('');setPage(1);}}>{tr("Clear filters")}</button></div></section>
     <div className="stats-grid"><StatCard label={tr("Total fuel cost")} value={money(total)} detail={tr("Selected records")} icon={Wallet}/><StatCard label={tr("Fuel purchases")} value={filtered.length} detail={tr("Recorded transactions")} icon={Truck}/><StatCard label={tr("Employees")} value={new Set(filtered.map(r=>r.employeeId)).size} detail={tr("With fuel expenses")} icon={Users}/><StatCard label={tr("Average purchase")} value={money(filtered.length?total/filtered.length:0)} detail={tr("Cost per transaction")} icon={CreditCard}/></div>
     <section className="panel" style={{marginTop:20}}><div className="panel-heading"><div><p className="eyebrow">{tr("MONTHLY TREND")}</p><h2>{tr("Fuel expenses by month")}</h2></div></div>{chart(monthly)}</section>
-    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,340px),1fr))',gap:18,marginTop:20}}><section className="panel" style={{minWidth:0}}><h2>{tr("Cost by employee")}</h2>{chart(byEmployee,true)}</section><section className="panel" style={{minWidth:0}}><h2>{tr("Fuel type distribution")}</h2>{total>0?<div style={{height:300}}><ResponsiveContainer width="100%" height="100%"><PieChart><Pie cornerRadius={5} data={byFuel} dataKey="amount" nameKey="name" innerRadius="45%" outerRadius="75%" label={({percent})=>`${Math.round(percent*100)}%`}>{byFuel.map((r,i)=><Cell key={r.name} fill={colors[i%colors.length]}/>)}</Pie><Tooltip formatter={v=>money(v)}/><Legend/></PieChart></ResponsiveContainer></div>:<div className="empty-state">{tr("No positive expenses to chart.")}</div>}</section></div>
+    <section className="panel mt-5 min-w-0"><div className="panel-heading"><div><p className="eyebrow">{tr("COMPANY EXPENSES / FUEL")}</p><h2>{tr("Cost by employee")}</h2></div></div>{chart(byEmployee,true)}</section>
     <div style={{marginTop:20}}>
       <DataTable title={tr("Fuel expense records")}
         rows={filtered.slice((safePage-1)*pageSize,safePage*pageSize)}
         totalCount={filtered.length}
         searchValue={search}
         onSearchChange={v=>{setSearch(v);setPage(1);}}
-        searchPlaceholder={tr("Search employee, department, fuel, amount, date...")}
+        searchPlaceholder={tr("Search employee, amount, date...")}
         emptyMessage={tr("No matching fuel expenses.")}
         headerActions={<label style={{display:'flex',alignItems:'center',gap:8}}>{tr("Rows per page")} <select className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto sm:min-w-44" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1);}}>{[10,25,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
         columns={[
           {label:'Date',render:r=>dateLabel(r.date)},
           {label:'Employee',key:'employeeLabel'},
-          {label:'Department',key:'department_name'},
-          {label:'Fuel',key:'fuelLabel'},
           {label:'Amount',render:r=>money(r.amount)},
-          {label:'Notes',key:'notes'},
           {label:'Invoice',render:r=>{
             if (!r.invoice_pdf) return '—';
             let url;
@@ -4625,10 +4600,8 @@ export default function App() {
               token={token}
               villas={data.villas}
             />
-          ) : activePage === "customerInvoices" ? (
-            <><div className="welcome-row"><h1>{tr("Customer Invoices")}</h1><AddRecord page="customerInvoices"/></div><CustomerInvoiceRegister data={data}/></>
-          ) : activePage === "invoices" || activePage === "companyInvoices" ? (
-            <InvoiceAnalytics apiRequest={apiRequest} loadAll={apiRequestAllPages} token={token} key={activePage} ownership={activePage === "companyInvoices" ? "company" : undefined} data={data} onRefresh={loadDashboard} paymentsReady={!loading && !endpointErrors.some(e => ["customerPayments", "supplierPayments", "villas", "invoices"].includes(e.key))} />
+          ) : ["invoices","companyInvoices","customerInvoices"].includes(activePage) ? (
+            <InvoiceAnalytics apiRequest={apiRequest} loadAll={apiRequestAllPages} token={token} key={activePage} ownership={undefined} data={data} onRefresh={loadDashboard} paymentsReady={!loading && !endpointErrors.some(e => ["customerPayments", "supplierPayments", "villas", "invoices"].includes(e.key))} />
           ) : activePage === "customerPayments" || activePage === "supplierPayments" ? (
             <PaymentsAnalytics
               key={activePage}

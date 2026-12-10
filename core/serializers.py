@@ -576,6 +576,7 @@ class CompanyGasSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Company_Gas
+        extra_kwargs = {"gas_type": {"required": False}}
 
         fields = [
             "id",
@@ -590,6 +591,11 @@ class CompanyGasSerializer(serializers.ModelSerializer):
             "invoice_pdf",
             "notes",
         ]
+
+    def create(self, validated_data):
+        validated_data.setdefault("gas_type", "other")
+        return super().create(validated_data)
+
 
 
 from .models import IKA, IkaGift

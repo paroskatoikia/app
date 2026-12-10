@@ -102,11 +102,15 @@ class CustomerViewSet(BaseModelViewSet):
         target = normalize(name)
         customer_ids = set()
         villa_ids = set()
-        if target:
+        partial = request.data.get("language") == "en" and not is_technician(request.user)
+        def matches(registered):
+            value = normalize(registered or "")
+            return all(term in value for term in target.split()) if partial else value == target
+        if target or partial:
             customer_ids = {pk for pk, registered in Customer.objects.values_list("pk", "name").iterator()
-                            if normalize(registered or "") == target}
+                            if matches(registered)}
             villa_ids = {pk for pk, registered in House.objects.filter(customer__isnull=False).values_list("pk", "name").iterator()
-                         if normalize(registered or "") == target}
+                         if matches(registered)}
         from django.db.models import Q
         houses = House.objects.filter(Q(customer_id__in=customer_ids) | Q(pk__in=villa_ids)).select_related("customer").order_by("name", "pk")
         customer_ids.update(houses.values_list("customer_id", flat=True))
@@ -377,13 +381,18 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
             raise PermissionDenied("You do not have permission to add payments.")
         try:
             with transaction.atomic():
+                invoice = serializer.validated_data.get("invoice")
+                if invoice is not None and not Invoice.objects.filter(pk=invoice.pk).exclude(
+                    house__customer__is_confidential=True
+                ).exclude(special_project__house__customer__is_confidential=True).exists():
+                    raise APIValidationError({"invoice": "Select an accessible invoice."})
                 serializer.save()
         except ModelValidationError as exc:
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
 
     queryset = (
         SupplierPayment.objects
-        .select_related("supplier", "invoice")
+        .select_related("supplier", "invoice__house__customer")
         .all()
         .order_by("-payment_date", "-id")
     )
@@ -394,6 +403,71 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
     ordering_fields = ["payment_date", "amount"]
 
 
+    @action(detail=False, methods=["post"], url_path="bulk-pay")
+    def bulk_pay(self, request):
+        """Settle selected outstanding invoices in one atomic operation."""
+        from decimal import Decimal
+        from django.db.models import Sum
+        from rest_framework import serializers
+        from rest_framework.exceptions import PermissionDenied
+        from uuid import uuid4
+
+        if not request.user.has_perm("core.add_supplierpayment"):
+            raise PermissionDenied("You do not have permission to add payments.")
+
+        class BulkPaymentInput(serializers.Serializer):
+            supplier = serializers.PrimaryKeyRelatedField(queryset=Supplier.objects.all())
+            invoice_ids = serializers.ListField(
+                child=serializers.IntegerField(min_value=1), min_length=1, max_length=500
+            )
+            payment_date = serializers.DateField()
+            notes = serializers.CharField(required=False, allow_blank=True, default="")
+            receipt = serializers.FileField(required=False, validators=SupplierPayment._meta.get_field("receipt").validators)
+
+        incoming = request.data
+        if hasattr(incoming, "getlist"):
+            incoming = {**{key: incoming.get(key) for key in incoming.keys()}, "invoice_ids": incoming.getlist("invoice_ids")}
+        payload = BulkPaymentInput(data=incoming)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        ids = data["invoice_ids"]
+        if len(ids) != len(set(ids)):
+            raise APIValidationError({"invoice_ids": "Duplicate invoices are not allowed."})
+        batch = uuid4().hex
+        payments = []
+        total = Decimal("0.00")
+        try:
+            with transaction.atomic():
+                invoices = list(Invoice.objects.select_for_update(of=("self",)).filter(
+                    pk__in=ids, supplier=data["supplier"]
+                ).exclude(house__customer__is_confidential=True).exclude(
+                    special_project__house__customer__is_confidential=True
+                ).order_by("pk"))
+                if len(invoices) != len(ids):
+                    raise APIValidationError({"invoice_ids": "Select accessible invoices belonging to this supplier."})
+                for invoice in invoices:
+                    paid = SupplierPayment.objects.filter(invoice=invoice).aggregate(
+                        total=Sum("amount")
+                    )["total"] or Decimal("0.00")
+                    outstanding = invoice.amount - paid
+                    if outstanding <= 0:
+                        raise APIValidationError({"invoice_ids": f"Invoice {invoice.invoice_number} has no outstanding balance."})
+                    payment = SupplierPayment.objects.create(
+                        supplier=data["supplier"], invoice=invoice,
+                        payment_date=data["payment_date"], amount=outstanding,
+                        notes=f"Bulk payment {batch}\n{data['notes']}".strip(),
+                        receipt=(payments[0].receipt.name if payments and payments[0].receipt else data.get("receipt") if not payments else None),
+                    )
+                    payments.append(payment)
+                    total += outstanding
+        except ModelValidationError as exc:
+            raise APIValidationError(getattr(exc, "message_dict", exc.messages))
+        return Response({
+            "batch": batch, "total": str(total), "count": len(payments),
+            "payments": self.get_serializer(payments, many=True).data,
+        }, status=201)
+
+
 class CustomerPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     confidential_paths = ('customer__is_confidential', 'invoice__house__customer__is_confidential', 'invoice__special_project__house__customer__is_confidential')
     def perform_create(self, serializer):
@@ -402,6 +476,11 @@ class CustomerPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
             raise PermissionDenied("You do not have permission to add payments.")
         try:
             with transaction.atomic():
+                customer = serializer.validated_data["customer"]
+                if customer.is_confidential:
+                    raise APIValidationError({"customer": "Select an accessible customer."})
+                if serializer.validated_data.get("invoice") is not None:
+                    raise APIValidationError({"invoice": "Register a general customer payment without an invoice."})
                 serializer.save()
         except ModelValidationError as exc:
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
@@ -1016,7 +1095,7 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                         raise APIValidationError('Fuel must be a company expense without a construction project.')
                     fuel_serializer = CompanyGasSerializer(data={
                         'employee': request.data.get('fuel_employee'),
-                        'gas_type': request.data.get('gas_type'),
+                        'gas_type': request.data.get('gas_type') or 'other',
                         'price_total': request.data.get('amount'),
                         'date': request.data.get('invoice_date'),
                         'notes': ' '.join(filter(None, [

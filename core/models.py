@@ -819,7 +819,7 @@ class IkaGift(MonthlyEmployeeExpense):
 
 class Company_Gas(models.Model):
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="gas_records")
-    gas_type = models.CharField(max_length=20, choices=[("petrol", "Petrol (Unleaded)"), ("diesel", "Diesel"), ("lpg", "LPG"), ("other", "Other")])
+    gas_type = models.CharField(max_length=20, choices=[("petrol", "Petrol (Unleaded)"), ("diesel", "Diesel"), ("lpg", "LPG"), ("other", "Other")], default="other")
     price_total = models.DecimalField(max_digits=12, decimal_places=2, validators=MONEY_VALIDATORS)
     date = models.DateField()
     invoice_pdf = models.FileField(upload_to="company_gas/%Y/%m/", blank=True, validators=[FileExtensionValidator(["pdf"])])
@@ -1169,8 +1169,8 @@ class Invoice(models.Model):
             self.project_cost_type = ""
         validate_ownership(self)
         if self.pk:
-            if self.company_payments.exclude(supplier_id=self.supplier_id).exists() or (self.ownership != Ownership.COMPANY and self.company_payments.exists()):
-                raise ValidationError("Invoice ownership or supplier conflicts with existing payments.")
+            if self.company_payments.exclude(supplier_id=self.supplier_id).exists():
+                raise ValidationError("Invoice supplier conflicts with existing supplier payments.")
             if self.customer_payments.exists() and (self.ownership != Ownership.CUSTOMER or not self.house_id or self.customer_payments.exclude(customer_id=self.house.customer_id).exists()):
                 raise ValidationError("Invoice ownership or customer conflicts with existing payments.")
 
@@ -1570,8 +1570,8 @@ class SupplierPayment(models.Model):
 
     def clean(self):
         super().clean()
-        if self.invoice_id and (self.invoice.ownership != Ownership.COMPANY or self.invoice.supplier_id != self.supplier_id):
-            raise ValidationError({"invoice": "Select a company invoice belonging to this supplier."})
+        if self.invoice_id and self.invoice.supplier_id != self.supplier_id:
+            raise ValidationError({"invoice": "Select an invoice belonging to this supplier."})
         if self.invoice_id and self.amount is not None:
             paid = type(self).objects.filter(invoice_id=self.invoice_id).exclude(pk=self.pk).aggregate(total=models.Sum("amount"))["total"] or Decimal("0")
             if self.amount > self.invoice.amount - paid:
@@ -2319,3 +2319,4 @@ class PendingInvoice(models.Model):
 
     def __str__(self):
         return f"Invoice inbox #{self.pk} - {self.get_source_display()}"
+

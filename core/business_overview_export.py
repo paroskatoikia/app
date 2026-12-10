@@ -610,13 +610,14 @@ def export_business_overview():
         value = amount(invoice.amount)
         period = month_of(invoice.invoice_date)
 
+        supplier_data[invoice.supplier_id]["invoices"] += value
+        supplier_invoices[invoice.supplier_id].append(invoice)
+
         if invoice.ownership == Ownership.COMPANY:
             monthly[period]["supplier_invoices"] += value
             if invoice.department_id:
                 department_data[invoice.department.name]["invoices"] += value
                 department_performance[invoice.department_id][period]["cost"] += value
-            supplier_data[invoice.supplier_id]["invoices"] += value
-            supplier_invoices[invoice.supplier_id].append(invoice)
         elif invoice.ownership == Ownership.CUSTOMER and invoice.house_id:
             customer_id = invoice.house.customer_id
             customer_data[customer_id]["invoices"] += value
@@ -713,10 +714,7 @@ def export_business_overview():
         ] += value
 
         info = customer_data[payment.customer_id]
-        if payment.invoice_id and payment.invoice.invoice_date <= today:
-            info["paid"] += value
-        elif not payment.invoice_id and not (payment.reference or "").strip():
-            info["paid"] += value
+        info["paid"] += value
         customer_payment_records[payment.customer_id].append(payment)
 
     for payment in supplier_payments:
@@ -894,7 +892,7 @@ def export_business_overview():
             "Revenue includes recorded work-entry customer charges "
             "monthly villa-program revenue and material sales. Recorded gross margin "
             "subtracts employee work-entry costs. The result after "
-            "invoices also subtracts supplier invoice expenses. "
+            "invoices also subtracts company-owned supplier invoice expenses. "
             "The result also subtracts IKA, gifts, fuel and other department costs. "
             "These are management calculations, not audited profit."
         ),
@@ -903,8 +901,7 @@ def export_business_overview():
             "Customer account balances additionally include "
             "villa-linked supplier invoices, matching the dashboard. "
             "These invoice amounts are not counted again as company "
-            "revenue or operating expenses. Invoice payments use direct invoice links; "
-            "unmatched customer references are excluded from allocated balances."
+            "revenue or operating expenses. All customer payments reduce the combined customer account balance."
         ),
     ]
 
@@ -1370,7 +1367,7 @@ def export_business_overview():
                         "Programs missing a start date use the villa creation date. "
                         "Linked payments are assigned to individual invoices. "
                         "Unlinked supplier payments remain supplier-account payments. "
-                        "Unmatched customer references are excluded from allocated balances."
+                        "All customer payments reduce the combined customer account balance. Supplier balances include both ownership types."
                     ),
                     ("heading", "Confidentiality", None),
                     (
@@ -1457,14 +1454,7 @@ def build_customer_financial_analysis(customer, today=None):
                 customer_department[cid][did]["cost"] += ika + gas
     for payment in CustomerPayment.objects.filter(customer=customer, payment_date__lte=today).select_related("invoice"):
         value = amount(payment.amount)
-        if payment.invoice_id and payment.invoice.invoice_date <= today:
-            info["invoice_paid"] += value
-            info["paid"] += value
-        elif not payment.invoice_id and not (payment.reference or "").strip():
-            info["service_paid"] += value
-            info["paid"] += value
-        else:
-            info["unmatched"] += value
+        info["paid"] += value
 
     def performance_totals(source):
         totals = defaultdict(lambda: ZERO)
@@ -1562,9 +1552,7 @@ def build_customer_financial_analysis(customer, today=None):
                     "text", "",
                     f"Villa-linked invoices: "
                     f"{money(info['invoices'])}. "
-                    f"Service payments: {money(info['service_paid'])}. "
-                    f"Invoice payments: {money(info['invoice_paid'])}. "
-                    f"Unmatched payments: {money(info['unmatched'])}. "
+                    f"Customer payments received: {money(info['paid'])}. "
                     f"Balance: "
                     f"{money(revenue + info['additional'] + info['invoices'] - info['paid'])}."
                 ),

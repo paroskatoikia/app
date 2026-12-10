@@ -284,7 +284,7 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
     invoice_total = sum((D(i.amount) for i in invoices), Decimal('0'))
     program_total = sum((D(p.price) * _month_count(p, today) for p in programs), Decimal('0'))
     invoice_ids = {i.pk for i in invoices}
-    paid = sum((D(p.amount) for p in payments if p.invoice_id in invoice_ids or (not p.invoice_id and not (p.reference or '').strip())), Decimal('0'))
+    paid = sum((D(p.amount) for p in payments), Decimal('0'))
     charges = work_total + additional_total + invoice_total + program_total
     balance = charges - paid
     counts = len(works)
@@ -367,11 +367,11 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
                          invoice_rows, [70, 83, 100, 78, 85, 65]))
 
     story.append(Paragraph('PAYMENT HISTORY', h2))
-    pay_rows = [(p.payment_date.isoformat(), (p.invoice.invoice_number if p.invoice_id else ('Unallocated: ' + p.reference if p.reference else 'Services')), p.notes or '—', EURO(p.amount)) for p in payments]
+    pay_rows = [(p.payment_date.isoformat(), (p.invoice.invoice_number if p.invoice_id else (p.reference if p.reference else 'Account payment')), p.notes or '—', EURO(p.amount)) for p in payments]
     story.append(tabular(['Date', 'Reference', 'Notes', 'Amount'], pay_rows, [84, 112, 190, 95]))
     story.extend([Spacer(1, 18), Paragraph('NOTES ON THIS STATEMENT', h2),
                   Paragraph('Balances are calculated as recorded work charges + additional charges + villa-linked supplier invoices + dated monthly villa programs - customer payments. '
-                            'Invoice payments are linked to individual invoices; service payments are account-level. '
+                            'All customer payments reduce the combined account balance. '
                             'Future-dated entries are excluded. The attached invoices are supporting source documents, not proof of payment. '
                             'This is a management statement, not a tax invoice.', muted)])
     doc.build(story)
@@ -516,33 +516,34 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         rows.extend([
             ('SUBTOTAL', '', '', '', '', EURO(entry_net + additional_total)),
             (f'VAT {VAT_RATE:.0%}', '', '', '', '', EURO(entry_vat)),
+            ('SUPPLIER INVOICES', '', '', '', '', EURO(invoice_total)),
             ('PREVIOUS AMOUNT', '', '', '', '', EURO(opening_balance)),
             ('PAYMENTS THIS MONTH (-)', '', '', '', '', EURO(-paid)),
-            ('TOTAL', '', '', '', '', EURO(opening_balance + entry_gross + additional_total - paid)),
+            ('TOTAL', '', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
         ])
         story.append(tabular(['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units',
                               'Work performed', 'Charge'],
-                             rows, [76, 70, 100, 47, 113, 75], footer_count=5,
+                             rows, [76, 70, 100, 47, 113, 75], footer_count=6,
                              highlighted_rows=range(1, program_row_count + 1)))
     else:
         rows.extend([
             ('SUBTOTAL', '', '', '', EURO(entry_net + additional_total)),
             (f'VAT {VAT_RATE:.0%}', '', '', '', EURO(entry_vat)),
+            ('SUPPLIER INVOICES', '', '', '', EURO(invoice_total)),
             ('PREVIOUS AMOUNT', '', '', '', EURO(opening_balance)),
             ('PAYMENTS THIS MONTH (-)', '', '', '', EURO(-paid)),
-            ('TOTAL', '', '', '', EURO(opening_balance + entry_gross + additional_total - paid)),
+            ('TOTAL', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
         ])
         story.append(tabular(['Period / Date', 'Service / Monthly Fee', 'Units',
                               'Work performed', 'Charge'],
-                             rows, [88, 126, 54, 130, 83], footer_count=5,
+                             rows, [88, 126, 54, 130, 83], footer_count=6,
                              highlighted_rows=range(1, program_row_count + 1)))
 
     if split:
         story.append(Paragraph('SUPPLIER INVOICE REIMBURSEMENTS', h2))
         story.append(tabular(['Invoice number', 'Date', 'Amount'], [(i.invoice_number, i.invoice_date.isoformat(), EURO(i.amount)) for i in invoices], [190, 130, 161]))
         story.append(tabular(['Account', 'Opening', 'Charges', 'Payments', 'Closing'], split['rows'], [105,94,94,94,94]))
-        story.append(Paragraph('Unmatched referenced payments (not allocated): ' + EURO(split['unmatched']), body))
-        story.append(Paragraph('Total outstanding (before applying any separate credits): ' + EURO(split['outstanding']), body))
+        story.append(Paragraph('Total outstanding: ' + EURO(split['outstanding']), body))
         doc.build(story)
         return buffer.getvalue()
     story.append(Paragraph('MONTHLY ACCOUNT SUMMARY', h2))
@@ -583,7 +584,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     story.append(Paragraph(
         'Opening balance is the net balance of all recorded charges and payments '
         'before this billing month; it is not a separately posted opening-balance '
-        'transaction. Invoice payments use explicit invoice links; service payments are account-level. '
+        'transaction. All recorded customer payments reduce the combined account balance. '
         'Programs are charged in full for '
         'each overlapping month, without proration. Programs without a start '
         'date are excluded. VAT applies to monthly fees and services only; '
@@ -647,22 +648,9 @@ def export_customer_statement(customer, month=None, output_format="zip"):
         ownership="customer", house_id__in=villa_ids, invoice_date__lt=start
     ).values_list('amount', flat=True)
     old_payments = list(CustomerPayment.objects.filter(customer=customer, payment_date__lt=start))
-    eligible = set(Invoice.objects.filter(
-        ownership="customer", house_id__in=villa_ids, invoice_date__lte=cutoff
-    ).values_list('pk', flat=True))
-
-    def partition(records):
-        service = invoice = unmatched = D(0)
-        for payment in records:
-            if payment.invoice_id in eligible:
-                invoice += D(payment.amount)
-            elif payment.invoice_id or (payment.reference or '').strip():
-                unmatched += D(payment.amount)
-            else:
-                service += D(payment.amount)
-        return service, invoice, unmatched
-    old_service, old_invoice, old_unmatched = partition(old_payments)
-    service_paid, invoice_paid, unmatched = partition(payments)
+    # All recorded customer receipts reduce the same account balance.
+    old_paid = sum((D(p.amount) for p in old_payments), D(0))
+    paid = sum((D(p.amount) for p in payments), D(0))
     old_programs = Decimal('0')
     for program in programs:
         if program.start_date and program.start_date < start:
@@ -677,18 +665,17 @@ def export_customer_statement(customer, month=None, output_format="zip"):
         _vat_parts(historical_taxable_charges)[2]
         + sum((D(v) for v in old_additional), Decimal('0'))
         + material_total(villa_ids, cutoff=start - timedelta(days=1))
-        - old_service
+        + historical_invoice_total
+        - old_paid
     )
 
-    invoice_opening = historical_invoice_total - old_invoice
     service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)) + extra_check_total(villa_ids, start, cutoff))[2] + sum((D(w.additional_charges) for w in works), D(0))
     service_charges += material_total(villa_ids, start, cutoff)
     invoice_charges = sum((D(i.amount) for i in invoices), D(0))
-    service_closing = opening_balance + service_charges - service_paid
-    invoice_closing = invoice_opening + invoice_charges - invoice_paid
-    raw_rows = [('Services', opening_balance, service_charges, service_paid, service_closing), ('Invoices', invoice_opening, invoice_charges, invoice_paid, invoice_closing)]
-    split = {'rows': [(r[0], *(EURO(v) for v in r[1:])) for r in raw_rows], 'raw_rows': raw_rows, 'unmatched': old_unmatched + unmatched, 'outstanding': max(D(0),service_closing)+max(D(0),invoice_closing)}
-    payments = [p for p in payments if not p.invoice_id and not (p.reference or '').strip()]
+    charges = service_charges + invoice_charges
+    closing = opening_balance + charges - paid
+    raw_rows = [('Customer account', opening_balance, charges, paid, closing)]
+    split = {'rows': [(r[0], *(EURO(v) for v in r[1:])) for r in raw_rows], 'raw_rows': raw_rows, 'outstanding': max(D(0), closing)}
     material_rows = [(day.isoformat(), name, category, '', '', EURO(amount))
                      for (day, house_id, name, category), amount in material_groups(villa_ids, start, cutoff)]
     from .models import StorageProduct
@@ -756,8 +743,8 @@ def _statement_sheets(customer, start, opening, works, invoices, programs, payme
         for r in group:
             rows.append([*r[:-1], float(r[-1].replace(' EUR', '').replace(',', ''))])
     rows.extend([[label, '', '', '', '', amount(value)] for label, value in [
-        ('SUBTOTAL', net + extra), (f'VAT {VAT_RATE:.0%}', vat), ('PREVIOUS AMOUNT', opening),
-        ('PAYMENTS THIS MONTH (-)', -paid), ('TOTAL (excluding supplier invoices)', opening + gross + extra - paid)]])
+        ('SUBTOTAL', net + extra), (f'VAT {VAT_RATE:.0%}', vat), ('SUPPLIER INVOICES', sum((D(i.amount) for i in invoices), D(0))), ('PREVIOUS AMOUNT', opening),
+        ('PAYMENTS THIS MONTH (-)', -paid), ('TOTAL', opening + gross + extra + sum((D(i.amount) for i in invoices), D(0)) - paid)]])
     headers = ['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units', 'Work performed', 'Charge (EUR)']
     if villas is not None and len(villas) <= 1:
         headers.pop(1)
@@ -767,7 +754,7 @@ def _statement_sheets(customer, start, opening, works, invoices, programs, payme
              'program_count': len(programs)}]
     if split:
         result.append({'name':'Invoice reimbursements','headers':['Invoice number','Date','Villa','Amount (EUR)','Details'], 'rows': [[i.invoice_number,i.invoice_date.isoformat(),i.house.name,amount(i.amount),str(i.description or '')] for i in invoices], 'customer':customer.name,'month':start.strftime('%m/%Y'),'program_count':0})
-        result.append({'name':'Account balances','headers':['Account','Opening','Charges','Payments','Closing'], 'rows': [[r[0],*(amount(v) for v in r[1:])] for r in split['raw_rows']]+[['Unmatched payments','','','',amount(split['unmatched'])],['Total outstanding','','','',amount(split['outstanding'])]],'customer':customer.name,'month':start.strftime('%m/%Y'),'program_count':0})
+        result.append({'name':'Account balances','headers':['Account','Opening','Charges','Payments','Closing'], 'rows': [[r[0],*(amount(v) for v in r[1:])] for r in split['raw_rows']]+[['Total outstanding','','','',amount(split['outstanding'])]],'customer':customer.name,'month':start.strftime('%m/%Y'),'program_count':0})
     return result
 
 
