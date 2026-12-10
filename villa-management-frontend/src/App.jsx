@@ -743,6 +743,8 @@ const ENDPOINTS = {
   workEntries: "/work-entries/",
   programs: "/programs/",
   invoices: "/invoices/",
+  ledgerInvoices: "/invoices/?scope=supplier-ledger",
+  ledgerPayments: "/supplier-payments/?scope=supplier-ledger",
   companyGas: "/company-gas/",
   ika: "/ika/", ikaGifts: "/ika-gifts/",
   servicePrices: "/service-prices/",
@@ -776,7 +778,7 @@ const emptyData = {
   villas: [], customers: [], employees: [], departments: [],
   services: [], workEntries: [], programs: [], invoices: [],
   servicePrices: [], departmentCosts: [], companyGas: [], ika: [], ikaGifts: [],
-  suppliers: [], supplierPayments: [], customerPayments: [],
+  suppliers: [], supplierPayments: [], customerPayments: [], ledgerInvoices: [], ledgerPayments: [],
 };
 
 
@@ -2416,7 +2418,7 @@ function SupplierAccountPayment({data,ready,apiRequest,onRefresh,onClose}) {
   const mismatch=balance!==outstanding;
   const valid=ready&&!busy&&supplier&&date&&selected.length>0&&selected.length<=500&&amount>0&&amount<=total&&(single||amount===total)&&amount<=balance&&!mismatch;
   function choose(d){setCutoff(d);setPartial("");setError("");}
-  async function submit(e){e.preventDefault();if(!valid)return;if(!window.confirm(`${tr("Save payment")}: ${money(amount/100)} (${selected.length} ${tr("Invoices")})?`))return;setBusy(true);setError("");const feedback=saveFeedbackStart();try{if(single){const body=new FormData();body.append("supplier",supplier);body.append("invoice",selected[0].id);body.append("payment_date",date);body.append("amount",(amount/100).toFixed(2));body.append("notes",notes);if(receipt)body.append("receipt",receipt);await apiRequest("/supplier-payments/",{method:"POST",body});}else{const body=new FormData();body.append("supplier",supplier);selected.forEach(i=>body.append("invoice_ids",String(i.id)));body.append("payment_date",date);body.append("notes",notes);if(receipt)body.append("receipt",receipt);await apiRequest("/supplier-payments/bulk-pay/",{method:"POST",body});}choose("");saveFeedbackSuccess(feedback);onClose();await onRefresh();}catch(e){setError(e.message);saveFeedbackError(feedback,e);}finally{setBusy(false);}}
+  async function submit(e){e.preventDefault();if(!valid)return;if(!window.confirm(`${tr("Save payment")}: ${money(amount/100)} (${selected.length} ${tr("Invoices")})?`))return;setBusy(true);setError("");const feedback=saveFeedbackStart();try{if(single){const body=new FormData();body.append("supplier",supplier);body.append("invoice",selected[0].id);body.append("payment_date",date);body.append("amount",(amount/100).toFixed(2));body.append("notes",notes);if(receipt)body.append("receipt",receipt);await apiRequest("/supplier-payments/?scope=supplier-ledger",{method:"POST",body});}else{const body=new FormData();body.append("supplier",supplier);selected.forEach(i=>body.append("invoice_ids",String(i.id)));body.append("payment_date",date);body.append("notes",notes);if(receipt)body.append("receipt",receipt);await apiRequest("/supplier-payments/bulk-pay/?scope=supplier-ledger",{method:"POST",body});}choose("");saveFeedbackSuccess(feedback);onClose();await onRefresh();}catch(e){setError(e.message);saveFeedbackError(feedback,e);}finally{setBusy(false);}}
   return <section className="panel" style={{maxWidth:1100,margin:"0 auto"}}><button type="button" className="refresh-button" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {tr("Back to payments")}</button><h1>{tr("Add Supplier Payment")}</h1><form onSubmit={submit}><fieldset disabled={busy||!ready} style={{border:0,padding:0,minWidth:0}}><label>{tr("Supplier")}<SearchableSelect required value={supplier} onChange={e=>{setSupplier(e.target.value);setReceipt(null);choose("");}}><option value="">{tr("Select")}</option>{[...data.suppliers].sort((a,b)=>a.name.localeCompare(b.name)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</SearchableSelect></label>{supplier&&<><div style={{display:"flex",flexWrap:"wrap",gap:24,margin:"20px 0"}}>{[["Total invoiced",invoiced],["Total payments",paid],["Outstanding",balance]].map(([label,value])=><div key={label}><div className="muted">{tr(label)}</div><strong style={{fontSize:24}}>{money(value/100)}</strong></div>)}</div>{mismatch&&<p role="alert">{tr("Account balance differs from linked invoice balances. Review general payments before settling invoices.")}</p>}<p>{tr("Select an invoice to pay every outstanding invoice through that date.")}</p><div style={{display:"flex",gap:12,margin:"12px 0"}}><button type="button" className="refresh-button" disabled={!rows.length} onClick={()=>choose(String(rows[rows.length-1].invoice_date))}>{tr("Select all")}</button><button type="button" className="refresh-button" onClick={()=>choose("")}>{tr("Clear selection")}</button></div><div className="table-scroll" style={{maxHeight:420,overflow:"auto"}}><table><thead><tr>{["Select","Invoice","Ownership","Date","Outstanding"].map(x=><th key={x}>{tr(x)}</th>)}</tr></thead><tbody>{rows.map(i=><tr key={i.id} onClick={()=>choose(String(i.invoice_date))} style={{cursor:"pointer",background:cutoff&&String(i.invoice_date)<=cutoff?"#e5f4ef":undefined}}><td><input type="checkbox" aria-label={`${tr("Pay up to here")} ${i.invoice_number}`} checked={Boolean(cutoff&&String(i.invoice_date)<=cutoff)} onClick={e=>e.stopPropagation()} onChange={()=>choose(String(i.invoice_date))}/></td><td><button type="button" className="refresh-button" onClick={e=>{e.stopPropagation();choose(String(i.invoice_date));}}>{i.invoice_number}</button></td><td>{tr(i.ownership==="company"?"Company":"Customer")}</td><td>{dateLabel(i.invoice_date)}</td><td>{money(i.remaining/100)}</td></tr>)}</tbody></table>{!rows.length&&<p>{tr("No outstanding invoices")}</p>}</div><div className="mt-6 overflow-hidden rounded-2xl border border-teal-200 bg-white shadow-sm">
   <div className="grid gap-4 bg-teal-50 p-5 sm:grid-cols-3 sm:p-6">
     <div><p className="m-0 text-xs font-semibold uppercase tracking-wide text-teal-800">{tr("Selected invoices")}</p><p className="mt-2 text-2xl font-bold tabular-nums text-slate-800">{selected.length} <span className="text-sm font-medium text-slate-500">/ {rows.length}</span></p></div>
@@ -4604,21 +4606,21 @@ export default function App() {
               villas={data.villas}
             />
           ) : ["invoices","companyInvoices","customerInvoices"].includes(activePage) ? (
-            <InvoiceAnalytics apiRequest={apiRequest} loadAll={apiRequestAllPages} token={token} key={activePage} ownership={undefined} data={data} onRefresh={loadDashboard} paymentsReady={!loading && !endpointErrors.some(e => ["customerPayments", "supplierPayments", "villas", "invoices"].includes(e.key))} />
+            endpointErrors.some(e=>["ledgerInvoices","ledgerPayments","suppliers"].includes(e.key)) ? <p role="alert">{tr("Supplier ledger unavailable. Refresh before relying on totals.")}</p> : <InvoiceAnalytics apiRequest={apiRequest} loadAll={apiRequestAllPages} token={token} key={activePage} ownership={undefined} data={{...data,invoices:data.ledgerInvoices,supplierPayments:data.ledgerPayments}} onRefresh={loadDashboard} paymentsReady={!loading && !endpointErrors.some(e => ["ledgerInvoices", "ledgerPayments", "suppliers"].includes(e.key))} />
           ) : activePage === "customerPayments" || activePage === "supplierPayments" ? (
-            <PaymentsAnalytics
+            activePage === "supplierPayments" && endpointErrors.some(e=>["ledgerInvoices","ledgerPayments","suppliers"].includes(e.key)) ? <p role="alert">{tr("Supplier ledger unavailable. Refresh before relying on totals.")}</p> : <PaymentsAnalytics
               key={activePage}
               apiRequest={apiRequest}
-              paymentsReady={!loading && !endpointErrors.some(e => (activePage === "supplierPayments" ? ["supplierPayments", "invoices", "suppliers"] : ["customerPayments", "invoices", "customers", "villas"]).includes(e.key))}
+              paymentsReady={!loading && !endpointErrors.some(e => (activePage === "supplierPayments" ? ["ledgerPayments", "ledgerInvoices", "suppliers"] : ["customerPayments", "invoices", "customers", "villas"]).includes(e.key))}
               kind={activePage === "supplierPayments" ? "supplier" : "customer"}
-              data={data}
+              data={activePage === "supplierPayments" ? {...data,invoices:data.ledgerInvoices,supplierPayments:data.ledgerPayments} : data}
               onRefresh={loadDashboard}
             />
           ) : activePage === "suppliers" || activePage === "customers" ? (
-            <AccountAnalytics
+            activePage === "suppliers" && endpointErrors.some(e=>["ledgerInvoices","ledgerPayments","suppliers"].includes(e.key)) ? <p role="alert">{tr("Supplier ledger unavailable. Refresh before relying on totals.")}</p> : <AccountAnalytics
               token={token}
               kind={activePage === "suppliers" ? "supplier" : "customer"}
-              data={data}
+              data={activePage === "suppliers" ? {...data,invoices:data.ledgerInvoices,supplierPayments:data.ledgerPayments} : data}
               onRefresh={loadDashboard}
             />
           ) : activePage === "overview" ? (

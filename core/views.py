@@ -417,6 +417,11 @@ class SupplierViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 
 class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     confidential_paths = ('invoice__house__customer__is_confidential', 'invoice__special_project__house__customer__is_confidential')
+    def get_queryset(self):
+        if self.request.query_params.get("scope") == "supplier-ledger" and not is_technician(self.request.user) and self.action == "list":
+            return self.queryset.all()
+        return super().get_queryset()
+
     def perform_create(self, serializer):
         if not self.request.user.has_perm("core.add_supplierpayment"):
             from rest_framework.exceptions import PermissionDenied
@@ -424,7 +429,7 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
         try:
             with transaction.atomic():
                 invoice = serializer.validated_data.get("invoice")
-                if invoice is not None and not Invoice.objects.filter(pk=invoice.pk).exclude(
+                if invoice is not None and (self.request.query_params.get("scope") != "supplier-ledger" or is_technician(self.request.user)) and not Invoice.objects.filter(pk=invoice.pk).exclude(
                     house__customer__is_confidential=True
                 ).exclude(special_project__house__customer__is_confidential=True).exists():
                     raise APIValidationError({"invoice": "Select an accessible invoice."})
@@ -480,11 +485,13 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
         total = Decimal("0.00")
         try:
             with transaction.atomic():
-                invoices = list(Invoice.objects.select_for_update(of=("self",)).filter(
+                invoice_query = Invoice.objects.select_for_update(of=("self",)).filter(
                     pk__in=ids, supplier=data["supplier"]
-                ).exclude(house__customer__is_confidential=True).exclude(
-                    special_project__house__customer__is_confidential=True
-                ).order_by("pk"))
+                )
+                if request.query_params.get("scope") != "supplier-ledger" or is_technician(request.user):
+                    invoice_query = invoice_query.exclude(house__customer__is_confidential=True).exclude(
+                        special_project__house__customer__is_confidential=True)
+                invoices = list(invoice_query.order_by("pk"))
                 if len(invoices) != len(ids):
                     raise APIValidationError({"invoice_ids": "Select accessible invoices belonging to this supplier."})
                 for invoice in invoices:
@@ -543,6 +550,11 @@ class CustomerPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
 
 class InvoiceViewSet(BaseModelViewSet):
     confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential')
+    def get_queryset(self):
+        if self.request.query_params.get("scope") == "supplier-ledger" and not is_technician(self.request.user) and self.action == "list":
+            return self.queryset.all()
+        return super().get_queryset()
+
     queryset = Invoice.objects.select_related(
         "department", "house__customer", "supplier",
         "special_project__house__customer",
