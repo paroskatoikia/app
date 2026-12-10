@@ -95,8 +95,25 @@ def _work_rows(w):
 
 
 def _activity_groups(works, activities):
-    """Display daily villa supplies once, below the last work entry that day."""
-    groups = [_work_rows(w) for w in works if not w.extra_check_id or D(w.additional_charges) != 0]
+    """Group daily service hours and charges; retain purchases and villa checks."""
+    groups = []
+    daily_work = defaultdict(list)
+    for w in works:
+        if w.extra_check_id:
+            if D(w.additional_charges) != 0:
+                groups.append(_work_rows(w))
+            continue
+        daily_work[(w.work_date, w.house_id, w.service_id, w.special_project_id)].append(w)
+    for entries in daily_work.values():
+        row = _work_rows(entries[0])[0]
+        hours = sum((D(w.hours) for w in entries), D(0))
+        charge = sum((D(w.customer_charge) for w in entries), D(0))
+        descriptions = list(dict.fromkeys(w.description.strip() for w in entries if w.description and w.description.strip()))
+        units = 'Included' if row[3] == 'Included' else f'{hours:,.2f} hours'.replace('.00 hours', ' hours')
+        group = [(row[0], row[1], row[2], units, '\n'.join(descriptions) or '—', EURO(charge))]
+        for w in entries:
+            group.extend(_work_rows(w)[1:])
+        groups.append(group)
     groups.sort(key=lambda g: (g[0][0], g[0][1], g[0][2]))
     work_groups = {}
     for group in groups:
@@ -343,7 +360,7 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
         return tab
 
     story.append(Paragraph('DETAILED WORK STATEMENT', h2))
-    story.append(Paragraph('Work rows use historical customer-charge snapshots; additional purchases appear immediately below their work entry.', muted))
+    story.append(Paragraph('Daily work rows combine hours and historical customer charges by villa, service and project; additional purchases appear below their grouped work.', muted))
     from .models import StorageProduct
     labels = dict(StorageProduct.Category.choices)
     groups = _activity_groups(works, [(day.isoformat(), name, labels.get(category, category), "", "Materials", EURO(value)) for (day, _, name, category), value in material_items])
@@ -816,3 +833,4 @@ def _statement_xlsx(sheets):
     output = BytesIO()
     wb.save(output)
     return output.getvalue()
+
