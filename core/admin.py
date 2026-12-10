@@ -145,6 +145,8 @@ class VillaProgramInline(nested_admin.NestedTabularInline):
 @admin.register(Customer)
 class CustomerAdmin(admin.ModelAdmin):
 
+    list_filter = ("is_confidential",)
+
     list_display = (
         "name",
         "company_name",
@@ -614,7 +616,7 @@ class VillaAdmin(nested_admin.NestedModelAdmin):
         "monthly_program_revenue",
     )
 
-    list_filter = ("customer__company_name", "area", "is_company_property")
+    list_filter = ("customer__is_confidential", "customer__company_name", "area", "is_company_property")
 
     search_fields = (
         "name",
@@ -2197,3 +2199,4 @@ class EmployeeGroupAdmin(admin.ModelAdmin):
     @admin.display(description="Employees")
     def member_count(self, obj):
         return obj.employees.count()
+
