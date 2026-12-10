@@ -569,6 +569,7 @@ class VillaProgram(models.Model):
         ("gardening", "Gardening Maintenance "),
         ("pool", "Pool Maintenance"),
         ("photovoltaic", "Photovoltaic Park Management"),
+        ("desalination", "Υπηρεσίες Αφαλάτωσης"),
     ]
 
     house = models.ForeignKey(
@@ -604,22 +605,36 @@ class VillaProgram(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["program_type"]
+        ordering = ["program_type", "start_date", "pk"]
         constraints = [
-            models.UniqueConstraint(
-                fields=["house", "program_type"],
-                name="unique_villa_program",
-            )
+            models.CheckConstraint(
+                condition=models.Q(start_date__isnull=True) | models.Q(end_date__isnull=True) | models.Q(end_date__gte=models.F("start_date")),
+                name="villa_program_valid_dates",
+            ),
         ]
 
     def clean(self):
-        from django.core.exceptions import ValidationError
+        super().clean()
+        from calendar import monthrange
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError({"end_date": "The end date cannot be earlier than the start date."})
+        if not self.house_id or not self.program_type:
+            return
+        others = type(self).objects.filter(house_id=self.house_id, program_type=self.program_type).exclude(pk=self.pk)
+        if self.start_date:
+            others = others.filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=self.start_date.replace(day=1)))
+        if self.end_date:
+            last_day = self.end_date.replace(day=monthrange(self.end_date.year, self.end_date.month)[1])
+            others = others.filter(models.Q(start_date__isnull=True) | models.Q(start_date__lte=last_day))
+        if others.exists():
+            raise ValidationError("Programs of the same type for this villa cannot overlap in a billing month.")
 
-        if self.start_date and self.end_date:
-            if self.end_date < self.start_date:
-                raise ValidationError({
-                    "end_date": "The end date cannot be earlier than the start date."
-                })
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        if self.house_id:
+            House.objects.select_for_update().get(pk=self.house_id)
+        self.full_clean()
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.house.name} - {self.get_program_type_display()}"
@@ -886,6 +901,13 @@ class WorkEntry(models.Model):
         help_text="Enter purchased items, supplier names and other details.",
     )
 
+    is_special = models.BooleanField(default=False, help_text="Use an agreed flat customer charge instead of hourly pricing.")
+    special_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=MONEY_VALIDATORS,
+        help_text="Agreed service charge for this entry, excluding additional charges.",
+    )
+
     # Employee-cost snapshot: what the company pays for this employee's work.
     employee_salary_type_snapshot = models.CharField(
         max_length=20,
@@ -932,6 +954,13 @@ class WorkEntry(models.Model):
     def clean(self):
         super().clean()
         validate_ownership(self)
+        if self.is_special:
+            if self.ownership != Ownership.CUSTOMER or self.special_project_id or self.extra_check_id:
+                raise ValidationError({"is_special": "Special pricing is only available for ordinary customer work."})
+            if self.special_fee is None or self.special_fee < 0:
+                raise ValidationError({"special_fee": "Enter a non-negative agreed flat fee."})
+        elif self.special_fee is not None:
+            raise ValidationError({"special_fee": "Clear the flat fee when special pricing is disabled."})
         previous = type(self).objects.filter(pk=self.pk).first() if self.pk else None
         if previous and previous.special_project_id != self.special_project_id:
             raise ValidationError({"special_project": "The original project link cannot be changed."})
@@ -1024,9 +1053,14 @@ class WorkEntry(models.Model):
             * (self.customer_hourly_rate_snapshot or Decimal("0.00"))
         )
 
+        if self.is_special:
+            self.customer_charge = self.special_fee
+
         if self.ownership == Ownership.COMPANY:
             self.customer_hourly_rate_snapshot = Decimal("0.00")
             self.customer_charge = Decimal("0.00")
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {"is_special", "special_fee", "customer_charge", "employee_cost", "customer_hourly_rate_snapshot"}
         super().save(*args, **kwargs)
 
     @property

@@ -56,7 +56,7 @@ def get_monthly_program_revenue(house, period_start):
     """
     Calculate monthly revenue for all active villa programs.
 
-    BP, Gardening and Pool all use monthly prices.
+    All villa program types use monthly prices.
     A full monthly price is charged if the program overlaps
     any part of the calendar month. No prorating.
 
@@ -208,6 +208,8 @@ PROGRAM_DEPARTMENTS = {
     "basic property management": "bp",
     "garden maintenance (monthly)": "gardening",
     "pool maintenance (monthly)": "pool",
+    "desalination services": "desalination",
+    "υπηρεσίες αφαλάτωσης": "desalination",
 }
 
 
@@ -215,9 +217,9 @@ def department_program_revenue(department, start, end, house=None):
     kind = PROGRAM_DEPARTMENTS.get(department.name.strip().lower())
     if not kind or end < start:
         return ZERO
-    # Do not duplicate program revenue if department names differ only by case.
+    # Do not duplicate program revenue across aliases of the same program type.
     matching = [d.pk for d in Department.objects.all()
-                if d.name.strip().lower() == department.name.strip().lower()]
+                if PROGRAM_DEPARTMENTS.get(d.name.strip().lower()) == kind]
     if department.pk != min(matching):
         return ZERO
     programs = VillaProgram.objects.filter(program_type=kind,
@@ -778,3 +780,4 @@ def compare_house_water_costs(house):
 
 def ika_accrued_cost(record, today=None):
     return money(record.amount) if record.period and record.period <= (today or timezone.localdate()) else ZERO
+

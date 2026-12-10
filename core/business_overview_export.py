@@ -643,18 +643,20 @@ def export_business_overview():
 
     # Allocate subscription revenue to eligible employee work, once per program/month.
     employee_subscription_months = defaultdict(lambda: defaultdict(lambda: ZERO))
-    program_map = {(p.house_id, p.program_type): p for p in programs}
+    program_map = defaultdict(list)
+    for p in programs:
+        program_map[(p.house_id, p.program_type)].append(p)
     groups = defaultdict(lambda: defaultdict(lambda: ZERO))
     for w in works:
         kind = PROGRAM_DEPARTMENTS.get(w.service.name.strip().lower())
         if (w.ownership != Ownership.CUSTOMER or not kind or not w.service.department_id
                 or PROGRAM_DEPARTMENTS.get(w.service.department.name.strip().lower()) != kind
-                or w.customer_charge != ZERO or w.hours <= ZERO):
+                or w.is_special or w.customer_charge != ZERO or w.hours <= ZERO):
             continue
-        p = program_map.get((w.house_id, kind))
-        if not p or w.work_date < (p.start_date or timezone.localdate(p.house.created_at)) or (p.end_date and w.work_date > p.end_date):
-            continue
-        groups[(p.pk, month_of(w.work_date))][w.employee_id] += w.hours
+        for p in program_map.get((w.house_id, kind), []):
+            if w.work_date < (p.start_date or timezone.localdate(p.house.created_at)) or (p.end_date and w.work_date > p.end_date):
+                continue
+            groups[(p.pk, month_of(w.work_date))][w.employee_id] += w.hours
     prices = {p.pk: p.price for p in programs}
     for (pid, period), weights in groups.items():
         total = sum(weights.values(), ZERO)

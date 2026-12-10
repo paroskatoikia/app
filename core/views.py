@@ -279,19 +279,58 @@ class WorkEntryViewSet(BaseModelViewSet):
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
         return Response({"check": check_serializer.data, "entries": serializer.data}, status=201)
 
-    @action(detail=False, methods=["post"])
-    def batch(self, request):
+    def _create_batch(self, request):
         from .signals import batch_financial_refresh
-        if not isinstance(request.data, list) or not 1 <= len(request.data) <= 50:
+        from rest_framework import serializers
+        from decimal import Decimal
+        incoming = request.data
+        group_fee = None
+        if isinstance(incoming, dict):
+            class GroupInput(serializers.Serializer):
+                entries = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=50)
+                special_fee = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"))
+            payload = GroupInput(data=incoming)
+            payload.is_valid(raise_exception=True)
+            incoming = payload.validated_data["entries"]
+            group_fee = payload.validated_data["special_fee"]
+        if not isinstance(incoming, list) or not 1 <= len(incoming) <= 50 or any(not isinstance(row, dict) for row in incoming):
             raise APIValidationError("Submit between 1 and 50 work entries.")
-        serializer = self.get_serializer(data=request.data, many=True)
+        if group_fee is not None:
+            incoming = [dict(row, is_special=True, special_fee="0.00") for row in incoming]
+        serializer = self.get_serializer(data=incoming, many=True)
         serializer.is_valid(raise_exception=True)
+        rows = serializer.validated_data
+        if group_fee is not None:
+            first = rows[0]
+            if any(any(row.get(key) != first.get(key) for key in ("house", "service", "work_date", "ownership")) for row in rows):
+                raise APIValidationError("A flat-fee group must share the same villa, service and work date.")
+            employees = [row["employee"].pk for row in rows]
+            if len(set(employees)) != len(employees):
+                raise APIValidationError("Each employee may appear only once per flat-fee job.")
+            weights = [row.get("hours", Decimal("0")) for row in rows]
+            if not sum(weights):
+                weights = [Decimal(1)] * len(rows)
+            cents = int(group_fee * 100)
+            total_weight = sum(weights)
+            exact = [Decimal(cents) * weight / total_weight for weight in weights]
+            shares = [int(value) for value in exact]
+            order = sorted(range(len(rows)), key=lambda i: exact[i] - shares[i], reverse=True)
+            for i in order[:cents - sum(shares)]:
+                shares[i] += 1
+            for row, share in zip(rows, shares):
+                row["special_fee"] = Decimal(share) / 100
+        elif len(rows) > 1 and any(row.get("is_special") for row in rows):
+            raise APIValidationError("Submit one group special_fee with entries for a flat-fee group.")
         try:
             with transaction.atomic(), batch_financial_refresh():
                 serializer.save()
         except ModelValidationError as exc:
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
         return Response(serializer.data, status=201)
+
+    @action(detail=False, methods=["post"])
+    def batch(self, request):
+        return self._create_batch(request)
 
 
     queryset = WorkEntry.objects.select_related(
@@ -315,6 +354,7 @@ class WorkEntryViewSet(BaseModelViewSet):
         "work_date",
         "special_project",
         "extra_check",
+        "is_special",
     ]
 
     search_fields = [
@@ -335,7 +375,9 @@ class WorkEntryViewSet(BaseModelViewSet):
     ]
 
     def create(self, request, *args, **kwargs):
-        many = isinstance(request.data, list)
+        if isinstance(request.data, list):
+            return self._create_batch(request)
+        many = False
 
         serializer = self.get_serializer(
             data=request.data,
@@ -1142,3 +1184,4 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         except IntegrityError as exc:
             raise APIValidationError('Invoice could not be registered. Check for duplicate supplier and invoice number.') from exc
         return Response(InvoiceSerializer(invoice, context=self.get_serializer_context()).data, status=201)
+

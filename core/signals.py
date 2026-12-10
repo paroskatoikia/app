@@ -54,29 +54,59 @@ def refresh_work_entry_related_periods(work_entry):
 # VILLA PROGRAMS
 # --------------------------------------------------
 
-def _refresh_program_summaries(house_ids):
-    PendingFinancialRefresh.objects.bulk_create([
-        PendingFinancialRefresh(house_key=house_id) for house_id in set(house_ids) if house_id
-    ])
+def _program_values(instance):
+    return {"house_id": instance.house_id, "start_date": instance.start_date,
+            "end_date": instance.end_date}
+
+
+def _refresh_program_summaries(*records):
+    # Queue both house rebuilds and affected calendar months. Old periods
+    # must also be refreshed when a seasonal program is shortened or deleted.
+    from .services import get_next_month
+    today = timezone.localdate()
+    houses = set()
+    months = set()
+    for record in records:
+        if not record or not record["house_id"]:
+            continue
+        house_id = record["house_id"]
+        houses.add(house_id)
+        start = record["start_date"]
+        if start is None:
+            created = House.objects.filter(pk=house_id).values_list("created_at", flat=True).first()
+            if created is None:
+                continue
+            start = timezone.localdate(created)
+        end = min(record["end_date"] or today, today)
+        if start > end:
+            continue
+        month = start.replace(day=1)
+        while month <= end:
+            months.add(month)
+            month = get_next_month(month)
+    PendingFinancialRefresh.objects.bulk_create(
+        [PendingFinancialRefresh(house_key=h) for h in sorted(houses)] +
+        [PendingFinancialRefresh(period=m) for m in sorted(months)]
+    )
 
 
 @receiver(pre_save, sender=VillaProgram)
 def remember_old_program_house(sender, instance, **kwargs):
     if not kwargs.get("raw", False):
-        instance._old_program_house = sender.objects.filter(pk=instance.pk).values_list("house_id", flat=True).first() if instance.pk else None
+        instance._old_program_values = sender.objects.filter(pk=instance.pk).values(
+            "house_id", "start_date", "end_date").first() if instance.pk else None
 
 
 @receiver(post_save, sender=VillaProgram)
 def update_villa_program_finances(sender, instance, **kwargs):
     if not kwargs.get("raw", False):
-        _refresh_program_summaries({instance.house_id, getattr(instance, "_old_program_house", None)} - {None})
+        _refresh_program_summaries(getattr(instance, "_old_program_values", None), _program_values(instance))
 
 
 @receiver(post_delete, sender=VillaProgram)
 def delete_villa_program_finances(sender, instance, **kwargs):
     if not kwargs.get("raw", False):
-        house_id = instance.house_id
-        _refresh_program_summaries({house_id})
+        _refresh_program_summaries(_program_values(instance))
 
 
 # --------------------------------------------------

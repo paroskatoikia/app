@@ -59,7 +59,7 @@ class HouseSerializer(ModelCleanSerializer):
         fields = "__all__"
 
 
-class VillaProgramSerializer(serializers.ModelSerializer):
+class VillaProgramSerializer(ModelCleanSerializer):
     house_name = serializers.CharField(
         source="house",
         read_only=True,
@@ -69,22 +69,6 @@ class VillaProgramSerializer(serializers.ModelSerializer):
         model = VillaProgram
         fields = "__all__"
 
-    def validate(self, attrs):
-        start_date = attrs.get(
-            "start_date",
-            getattr(self.instance, "start_date", None),
-        )
-        end_date = attrs.get(
-            "end_date",
-            getattr(self.instance, "end_date", None),
-        )
-
-        if start_date and end_date and end_date < start_date:
-            raise serializers.ValidationError({
-                "end_date": "The end date cannot be earlier than the start date."
-            })
-
-        return attrs
 
 
 class DepartmentSerializer(serializers.ModelSerializer):
@@ -206,6 +190,9 @@ class WorkEntrySerializer(ModelCleanSerializer):
         ]
 
     def validate(self, attrs):
+        # Clear an old override when explicitly switching back to hourly pricing.
+        if attrs.get("is_special") is False and "special_fee" not in attrs:
+            attrs["special_fee"] = None
         project = attrs.get("special_project", getattr(self.instance, "special_project", None))
         check = attrs.get("extra_check", getattr(self.instance, "extra_check", None))
         if project and check:

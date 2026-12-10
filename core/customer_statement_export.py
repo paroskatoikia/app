@@ -103,14 +103,15 @@ def _activity_groups(works, activities):
             if D(w.additional_charges) != 0:
                 groups.append(_work_rows(w))
             continue
-        daily_work[(w.work_date, w.house_id, w.service_id, w.special_project_id)].append(w)
+        daily_work[(w.work_date, w.house_id, w.service_id, w.special_project_id, w.is_special)].append(w)
     for entries in daily_work.values():
         row = _work_rows(entries[0])[0]
         hours = sum((D(w.hours) for w in entries), D(0))
         charge = sum((D(w.customer_charge) for w in entries), D(0))
         descriptions = list(dict.fromkeys(w.description.strip() for w in entries if w.description and w.description.strip()))
         units = 'Included' if row[3] == 'Included' else f'{hours:,.2f} hours'.replace('.00 hours', ' hours')
-        group = [(row[0], row[1], row[2], units, '\n'.join(descriptions) or '—', EURO(charge))]
+        label = row[2] + (' (Flat fee)' if entries[0].is_special else '')
+        group = [(row[0], row[1], label, units, '\n'.join(descriptions) or '—', EURO(charge))]
         for w in entries:
             group.extend(_work_rows(w)[1:])
         groups.append(group)
@@ -833,4 +834,3 @@ def _statement_xlsx(sheets):
     output = BytesIO()
     wb.save(output)
     return output.getvalue()
-

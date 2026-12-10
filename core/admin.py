@@ -126,8 +126,30 @@ class SupplierAdmin(admin.ModelAdmin):
 # VILLA PROGRAM INLINE
 # ==================================================
 
+class VillaProgramInlineFormSet(nested_admin.NestedInlineFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        periods = {}
+        for form in self.forms:
+            data = getattr(form, "cleaned_data", {})
+            if not data or data.get("DELETE") or not data.get("program_type"):
+                continue
+            start = data.get("start_date")
+            end = data.get("end_date")
+            first = (start.year, start.month) if start else (1, 1)
+            last = (end.year, end.month) if end else (9999, 12)
+            kind = data["program_type"]
+            for previous_first, previous_last in periods.get(kind, []):
+                if first <= previous_last and previous_first <= last:
+                    raise ValidationError("Programs of the same type cannot overlap in a billing month.")
+            periods.setdefault(kind, []).append((first, last))
+
+
 class VillaProgramInline(nested_admin.NestedTabularInline):
     model = VillaProgram
+    formset = VillaProgramInlineFormSet
     extra = 1
 
     fields = (
@@ -431,7 +453,7 @@ class CustomerAdmin(admin.ModelAdmin):
             "<p>Work charges: <strong>€{}</strong></p>"
             "<p>Additional charges (including materials): <strong>€{}</strong></p>"
 
-            "<p>BP / Gardening / Pool: "
+            "<p>Monthly villa programs: "
             "<strong>€{}</strong></p>"
 
             "<p>Reimbursable villa invoices: "
@@ -977,8 +999,21 @@ class EmployeeAdmin(admin.ModelAdmin):
 # WORK ENTRY ADMIN
 # ==================================================
 
+class WorkEntryAdminForm(forms.ModelForm):
+    class Meta:
+        model = WorkEntry
+        fields = "__all__"
+
+    def clean(self):
+        data = super().clean()
+        if not data.get("is_special"):
+            data["special_fee"] = None
+        return data
+
+
 @admin.register(WorkEntry)
 class WorkEntryAdmin(admin.ModelAdmin):
+    form = WorkEntryAdminForm
 
     list_display = (
         "work_date",
@@ -987,6 +1022,7 @@ class WorkEntryAdmin(admin.ModelAdmin):
         "house",
         "service",
         "hours",
+        "is_special",
         "customer_hourly_rate_snapshot",
         "customer_charge",
         "additional_charges",
@@ -997,6 +1033,7 @@ class WorkEntryAdmin(admin.ModelAdmin):
     )
 
     list_filter = (
+        "is_special",
         "ownership",
         "work_date",
         "employee",
@@ -1029,6 +1066,8 @@ class WorkEntryAdmin(admin.ModelAdmin):
         ("Work information", {"fields": (
             "ownership", "employee", "house", "service", "work_date", "hours", "description",
         )}),
+        ("Special pricing", {"fields": ("is_special", "special_fee"),
+            "description": "Flat customer charge for this individual entry. For group jobs, this is only the allocated share of the agreed fee."}),
         ("Additional charges", {"fields": (
             "additional_charges", "additional_charges_notes",
         )}),
@@ -2199,4 +2238,3 @@ class EmployeeGroupAdmin(admin.ModelAdmin):
     @admin.display(description="Employees")
     def member_count(self, obj):
         return obj.employees.count()
-
