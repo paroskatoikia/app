@@ -247,12 +247,15 @@ class WorkEntryViewSet(BaseModelViewSet):
 
     @action(detail=False, methods=["post"], url_path="extra-check")
     def create_extra_check(self, request):
+        return self._create_extra_check(request.data)
+
+    def _create_extra_check(self, incoming):
         """Create one flat-fee check and all its employee entries atomically."""
         from .signals import batch_financial_refresh
-        if not isinstance(request.data, dict):
+        if not isinstance(incoming, dict):
             raise APIValidationError("Submit a check and its work entries.")
-        check_data = request.data.get("check")
-        entries = request.data.get("entries")
+        check_data = incoming.get("check")
+        entries = incoming.get("entries")
         if not isinstance(check_data, dict) or not isinstance(entries, list) or not 1 <= len(entries) <= 50:
             raise APIValidationError("Submit a check and between 1 and 50 work entries.")
         if any(not isinstance(row, dict) for row in entries):
@@ -279,11 +282,11 @@ class WorkEntryViewSet(BaseModelViewSet):
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
         return Response({"check": check_serializer.data, "entries": serializer.data}, status=201)
 
-    def _create_batch(self, request):
+    def _create_batch(self, request, incoming=None):
         from .signals import batch_financial_refresh
         from rest_framework import serializers
         from decimal import Decimal
-        incoming = request.data
+        incoming = request.data if incoming is None else incoming
         group_fee = None
         if isinstance(incoming, dict):
             class GroupInput(serializers.Serializer):
@@ -327,6 +330,37 @@ class WorkEntryViewSet(BaseModelViewSet):
         except ModelValidationError as exc:
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
         return Response(serializer.data, status=201)
+
+    @action(detail=False, methods=["post"], url_path="multi-job")
+    def multi_job(self, request):
+        """Save several independent jobs, each with its own pricing, together."""
+        from .signals import batch_financial_refresh
+        jobs = request.data.get("jobs") if isinstance(request.data, dict) else None
+        if not isinstance(jobs, list) or not 1 <= len(jobs) <= 50:
+            raise APIValidationError("Submit between 1 and 50 jobs.")
+        count = 0
+        for job in jobs:
+            if not isinstance(job, dict) or job.get("kind") not in ("work", "extra"):
+                raise APIValidationError("Invalid job type.")
+            payload = job.get("payload")
+            rows = payload.get("entries") if isinstance(payload, dict) else payload
+            if not isinstance(rows, list) or not 1 <= len(rows) <= 50:
+                raise APIValidationError("Each job needs between 1 and 50 employee entries.")
+            count += len(rows)
+        if count > 500:
+            raise APIValidationError("Maximum 500 employee entries per submission.")
+        results = []
+        with transaction.atomic(), batch_financial_refresh():
+            for index, job in enumerate(jobs):
+                try:
+                    if job["kind"] == "extra":
+                        result = self._create_extra_check(job["payload"])
+                    else:
+                        result = self._create_batch(request, job["payload"])
+                    results.append(result.data)
+                except APIValidationError as exc:
+                    raise APIValidationError({"job": index + 1, "errors": exc.detail}) from exc
+        return Response({"count": len(results), "jobs": results}, status=201)
 
     @action(detail=False, methods=["post"])
     def batch(self, request):
@@ -646,6 +680,34 @@ class HouseInspectionViewSet(BaseModelViewSet):
                 raise APIValidationError(getattr(exc, "message_dict", exc.messages))
         else:
             super().perform_create(serializer)
+
+    @action(detail=False, methods=["post"], url_path="batch")
+    def batch(self, request):
+        """Register several house inspections in a single transaction."""
+        rows = request.data
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 50 or any(not isinstance(row, dict) for row in rows):
+            raise APIValidationError("Submit between 1 and 50 inspections.")
+        serializers = []
+        seen = set()
+        for index, row in enumerate(rows):
+            serializer = self.get_serializer(data=row)
+            try:
+                serializer.is_valid(raise_exception=True)
+            except APIValidationError as exc:
+                raise APIValidationError({"check": index + 1, "errors": exc.detail}) from exc
+            house = serializer.validated_data["house"]
+            key = (house.pk, serializer.validated_data.get("inspection_date"))
+            if key in seen:
+                raise APIValidationError({"check": index + 1, "errors": "Duplicate villa and inspection time."})
+            seen.add(key)
+            serializers.append(serializer)
+        with transaction.atomic():
+            for index, serializer in enumerate(serializers):
+                try:
+                    self.perform_create(serializer)
+                except APIValidationError as exc:
+                    raise APIValidationError({"check": index + 1, "errors": exc.detail}) from exc
+        return Response([serializer.data for serializer in serializers], status=201)
 
     @action(detail=True, methods=["post"], permission_classes=[BusinessAccess], url_path="review")
     def review(self, request, pk=None):
@@ -1196,4 +1258,3 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         except IntegrityError as exc:
             raise APIValidationError('Invoice could not be registered. Check for duplicate supplier and invoice number.') from exc
         return Response(InvoiceSerializer(invoice, context=self.get_serializer_context()).data, status=201)
-
