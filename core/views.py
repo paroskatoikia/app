@@ -685,6 +685,15 @@ class HouseInspectionViewSet(BaseModelViewSet):
     def batch(self, request):
         """Register several house inspections in a single transaction."""
         rows = request.data
+        if request.content_type.startswith("multipart/form-data"):
+            import json
+            try:
+                rows = json.loads(request.data.get("rows", ""))
+            except (ValueError, TypeError):
+                raise APIValidationError("Invalid inspection rows.")
+            if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                for index, row in enumerate(rows):
+                    row["attachment_files"] = request.FILES.getlist(f"files_{index}")
         if not isinstance(rows, list) or not 1 <= len(rows) <= 50 or any(not isinstance(row, dict) for row in rows):
             raise APIValidationError("Submit between 1 and 50 inspections.")
         serializers = []
