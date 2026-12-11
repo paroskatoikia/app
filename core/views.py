@@ -225,6 +225,73 @@ class EmployeeViewSet(BaseModelViewSet):
     ordering_fields = ["first_name", "last_name", "hire_date"]
 
 
+    @action(detail=False, methods=['get', 'post'], url_path='attendance', permission_classes=[BusinessAccess])
+    def attendance(self, request):
+        from datetime import date
+        from django.db.models import Sum
+        from .models import EmployeeAttendance
+        from .serializers import EmployeeAttendanceSerializer
+        payload = request.query_params if request.method == 'GET' else request.data
+        if not hasattr(payload, 'get'):
+            raise APIValidationError('Expected an object.')
+        try:
+            day = date.fromisoformat(payload.get('date', ''))
+        except (ValueError, TypeError):
+            raise APIValidationError({'date': 'Enter a valid date (YYYY-MM-DD).'})
+        if request.method == 'POST':
+            rows = payload.get('entries')
+            if not isinstance(rows, list) or not 1 <= len(rows) <= 500:
+                raise APIValidationError('Submit between 1 and 500 attendance entries.')
+            seen = set()
+            with transaction.atomic():
+                for row in rows:
+                    if not isinstance(row, dict):
+                        raise APIValidationError('Invalid attendance entry.')
+                    try:
+                        employee_id = int(row.get('employee'))
+                    except (ValueError, TypeError):
+                        raise APIValidationError('Invalid employee.')
+                    if employee_id in seen:
+                        raise APIValidationError('Duplicate employee in submission.')
+                    seen.add(employee_id)
+                employees = {e.pk: e for e in Employee.objects.select_for_update().filter(pk__in=seen).order_by('pk')}
+                for row in rows:
+                    employee_id = int(row['employee'])
+                    employee = employees.get(employee_id)
+                    existing = EmployeeAttendance.objects.filter(employee_id=employee_id, date=day).first()
+                    if employee is None or (not employee.is_active and existing is None):
+                        raise APIValidationError({'employee': f'Employee {employee_id} is unavailable.'})
+                    data = {k: row[k] for k in ('status', 'hours', 'notes') if k in row}
+                    data.update(employee=employee_id, date=day.isoformat())
+                    serializer = EmployeeAttendanceSerializer(existing, data=data, context=self.get_serializer_context())
+                    serializer.is_valid(raise_exception=True)
+                    serializer.save()
+        records = {r.employee_id: r for r in EmployeeAttendance.objects.filter(date=day).select_related('employee')}
+        from django.db.models import Q
+        employees = Employee.objects.filter(Q(is_active=True) | Q(pk__in=records)).order_by('last_name', 'first_name', 'pk')
+        totals = dict(WorkEntry.objects.filter(work_date=day).values('employee_id').annotate(total=Sum('hours')).values_list('employee_id', 'total'))
+        return Response({'date': day.isoformat(), 'entries': [
+            {'employee': e.pk, 'employee_name': str(e), 'salary_type': records[e.pk].salary_type if e.pk in records else e.salary_type,
+             'suggested_hours': str(totals.get(e.pk, 0)),
+             'attendance': EmployeeAttendanceSerializer(records[e.pk]).data if e.pk in records else None}
+            for e in employees if e.pk in records or not e.hire_date or e.hire_date <= day
+        ]})
+
+    @action(detail=False, methods=['get'], url_path='attendance-month', permission_classes=[BusinessAccess])
+    def attendance_month(self, request):
+        from datetime import date
+        from calendar import monthrange
+        from .models import EmployeeAttendance
+        from .serializers import EmployeeAttendanceSerializer
+        try:
+            start = date.fromisoformat(request.query_params.get('month', '') + '-01')
+            end = start.replace(day=monthrange(start.year, start.month)[1])
+        except (ValueError, TypeError):
+            raise APIValidationError({'month': 'Enter a valid month (YYYY-MM).'})
+        records = EmployeeAttendance.objects.filter(date__range=(start, end)).select_related('employee')
+        return Response({'month': start.strftime('%Y-%m'), 'days': end.day,
+                         'entries': EmployeeAttendanceSerializer(records, many=True).data})
+
 from rest_framework.response import Response
 from rest_framework import status
 

@@ -29,6 +29,7 @@ from .models import (
     ServiceCategory,
     VillaServicePrice,
     Employee,
+    EmployeeAttendance,
     EmployeeGroup,
     IKA,
     Company_Gas,
@@ -2238,3 +2239,29 @@ class EmployeeGroupAdmin(admin.ModelAdmin):
     @admin.display(description="Employees")
     def member_count(self, obj):
         return obj.employees.count()
+
+
+@admin.register(EmployeeAttendance)
+class EmployeeAttendanceAdmin(admin.ModelAdmin):
+    list_display = ("date", "employee", "salary_type", "status", "hours", "updated_at")
+    list_filter = ("date", "salary_type", "status", "employee__department")
+    search_fields = ("employee__first_name", "employee__last_name", "notes")
+    autocomplete_fields = ("employee",)
+    list_select_related = ("employee", "employee__department")
+    date_hierarchy = "date"
+    ordering = ("-date", "employee__last_name", "employee__first_name")
+    fields = ("employee", "date", "salary_type", "status", "hours", "notes", "updated_at")
+    readonly_fields = ("salary_type", "updated_at")
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return (*fields, "employee", "date") if obj else fields
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if "hours" in form.base_fields:
+            form.base_fields["hours"].help_text = (
+                "Hourly employees: enter actual hours for present days (up to 24). "
+                "Leave blank for salaried employees and non-working days."
+            )
+        return form

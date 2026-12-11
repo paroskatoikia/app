@@ -686,3 +686,35 @@ class PendingInvoiceConfirmationSerializer(InvoiceSerializer):
     """The confirmation view supplies the original inbox attachment."""
     class Meta(InvoiceSerializer.Meta):
         read_only_fields = ("attachment", "created_at")
+
+
+from .models import EmployeeAttendance
+
+
+class EmployeeAttendanceSerializer(ModelCleanSerializer):
+    employee_name = serializers.StringRelatedField(source='employee', read_only=True)
+
+    class Meta:
+        model = EmployeeAttendance
+        fields = ('id', 'employee', 'employee_name', 'date', 'salary_type',
+                  'status', 'hours', 'notes', 'updated_at')
+        read_only_fields = ('id', 'employee_name', 'salary_type', 'updated_at')
+
+    def validate(self, attrs):
+        if self.instance is not None:
+            for field in ('employee', 'date'):
+                if field in attrs and attrs[field] != getattr(self.instance, field):
+                    raise serializers.ValidationError({field: 'Cannot change the identity of an attendance record.'})
+        return super().validate(attrs)
+
+    def create(self, validated_data):
+        try:
+            return super().create(validated_data)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages) from exc
+
+    def update(self, instance, validated_data):
+        try:
+            return super().update(instance, validated_data)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages) from exc

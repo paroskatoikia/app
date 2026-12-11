@@ -2354,3 +2354,46 @@ class PendingInvoice(models.Model):
     def __str__(self):
         return f"Invoice inbox #{self.pk} - {self.get_source_display()}"
 
+
+
+class EmployeeAttendance(models.Model):
+    class Status(models.TextChoices):
+        PRESENT = 'present', 'Present'
+        ABSENT = 'absent', 'Absent'
+        LEAVE = 'leave', 'Annual leave'
+        SICK = 'sick', 'Sick leave'
+        OFF = 'off', 'Day off'
+
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='attendance_records')
+    date = models.DateField(db_index=True)
+    salary_type = models.CharField(max_length=20, choices=Employee.SALARY_TYPES, editable=False)
+    status = models.CharField(max_length=12, choices=Status.choices)
+    hours = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
+    notes = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-date', 'employee__last_name', 'employee__first_name']
+        constraints = [models.UniqueConstraint(fields=['employee', 'date'], name='unique_employee_attendance_date')]
+
+    def clean(self):
+        super().clean()
+        if not self.salary_type and self.employee_id:
+            self.salary_type = self.employee.salary_type
+        if self.salary_type == 'hourly':
+            if self.status == self.Status.PRESENT:
+                if self.hours is None or not Decimal('0') < self.hours <= Decimal('24'):
+                    raise ValidationError({'hours': 'Enter working hours greater than zero and at most 24.'})
+            elif self.hours not in (None, Decimal('0')):
+                raise ValidationError({'hours': 'Non-working days cannot have working hours.'})
+        elif self.hours is not None:
+            raise ValidationError({'hours': 'Daily and monthly employees use attendance status only.'})
+
+    def save(self, *args, **kwargs):
+        if not self.salary_type and self.employee_id:
+            self.salary_type = self.employee.salary_type
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.employee} - {self.date} - {self.get_status_display()}'
