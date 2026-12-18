@@ -1561,6 +1561,7 @@ class PoolMaintenanceView(APIView):
         return Response({
             "houses": list(houses.order_by("name", "pk").values(
                 "id", "name", "area", "customer__name", "customer__company_name",
+                "customer__is_confidential",
             )),
             "week_start": monday.isoformat(),
             "through_date": today.isoformat(),
@@ -1575,7 +1576,7 @@ class PoolMaintenanceView(APIView):
                  "maintenance_date": item.maintenance_date.isoformat()}
                 for item in visits
             ],
-        })
+        }, headers={"Cache-Control": "private, no-store"})
 
     @transaction.atomic
     def put(self, request):

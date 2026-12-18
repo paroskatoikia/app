@@ -2867,7 +2867,7 @@ function PoolMaintenancePage({ apiRequest }) {
     setRows(days.map((_,day)=>(result.schedule||[]).filter(r=>r.weekday===day).map(r=>String(r.house_id))));
     setDirty(false); setConfirmed(false);
   }
-  useEffect(()=>{let alive=true; apiRequest('/pool-maintenance/').then(result=>{if(alive)apply(result);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setBusy(false);});return()=>{alive=false;};},[]);
+  useEffect(()=>{let alive=true; apiRequest('/pool-maintenance/',{cache:'no-store'}).then(result=>{if(alive)apply(result);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setBusy(false);});return()=>{alive=false;};},[]);
   function change(day, fn) {setRows(prev=>prev.map((r,i)=>i===day?fn(r):r));setDirty(true);setConfirmed(false);setNotice('');}
   async function save() {
     if(busy||!data||!dirty)return;
@@ -2886,11 +2886,12 @@ function PoolMaintenancePage({ apiRequest }) {
       <h2>{t('Permanent Pool Schedule','Μόνιμο πρόγραμμα πισίνας')}</h2>
       <p className="muted">{t('Assign villas to recurring weekdays. Save once; edit later in Django Admin.','Αντιστοιχίστε βίλες στις ημέρες της εβδομάδας. Αποθηκεύστε μία φορά και επεξεργαστείτε αργότερα στο Django Admin.')}</p>
       {data && <>
+        <p className="muted">{(data.houses||[]).length} {t("available villas (including confidential customers)","διαθέσιμες βίλες (και εμπιστευτικοί πελάτες)")} · {(data.houses||[]).filter(h=>h.customer__is_confidential).length} {t("confidential villas","εμπιστευτικές βίλες")}</p>
         <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,290px),1fr))',gap:16,margin:'20px 0'}}>
           {days.map((day,i)=><div key={day} style={{border:'1px solid #99d5d5',borderRadius:14,padding:16,background:'white',color:'#164e63'}}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}><strong>{tr(day)}</strong><span style={{fontSize:12}}>{rows[i].filter(Boolean).length} {t('villas','βίλες')}</span></div>
             {rows[i].map((id,j)=><div key={j} style={{display:'flex',gap:8,alignItems:'center',marginBottom:8}}>
-              <div style={{flex:1,minWidth:0}}><SearchableSelect searchText={value=>{const h=(data.houses||[]).find(h=>String(h.id)===String(value));return h?[h.name,h.area,h.customer__name,h.customer__company_name]:"";}} aria-label={`${tr(day)} ${j+1}`} value={id} disabled={busy} onChange={e=>change(i,r=>r.map((v,k)=>k===j?e.target.value:v))}><option value="">{t('Select villa','Επιλέξτε βίλα')}</option>{(data.houses||[]).filter(h=>String(h.id)===id||!rows[i].includes(String(h.id))).map(h=><option key={h.id} value={String(h.id)}>{h.name}</option>)}</SearchableSelect></div>
+              <div style={{flex:1,minWidth:0}}><SearchableSelect searchText={value=>{const h=(data.houses||[]).find(h=>String(h.id)===String(value));return h?[h.name,h.area,h.customer__name,h.customer__company_name]:"";}} aria-label={`${tr(day)} ${j+1}`} value={id} disabled={busy} onChange={e=>change(i,r=>r.map((v,k)=>k===j?e.target.value:v))}><option value="">{t('Select villa','Επιλέξτε βίλα')}</option>{(data.houses||[]).filter(h=>String(h.id)===id||!rows[i].includes(String(h.id))).map(h=><option key={h.id} value={String(h.id)}>{[h.name,h.customer__name,h.customer__company_name,h.area].filter(Boolean).join(" — ")}</option>)}</SearchableSelect></div>
               <button type="button" className="refresh-button" disabled={busy} aria-label={t('Remove villa','Αφαίρεση βίλας')} onClick={()=>change(i,r=>r.filter((_,k)=>k!==j))}>×</button>
             </div>)}
             <button type="button" className="refresh-button" style={{width:'100%',marginTop:8}} disabled={busy||rows[i].length>=(data.houses||[]).length} onClick={()=>change(i,r=>[...r,''])}>+ {t('Add more villas','Προσθήκη βιλών')}</button>
