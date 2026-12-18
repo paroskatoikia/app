@@ -2880,6 +2880,7 @@ function PoolMaintenancePage({ apiRequest }) {
   const [rows, setRows] = useState(Array.from({length:7},()=>[]));
   const [busy, setBusy] = useState(true);
   const [dirty, setDirty] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -2897,17 +2898,27 @@ function PoolMaintenancePage({ apiRequest }) {
     if(rows.some(r=>r.some(v=>!v)||new Set(r).size!==r.length)){setError(t('Select a different villa in every row, or remove empty rows.','Επιλέξτε διαφορετική βίλα σε κάθε γραμμή ή αφαιρέστε τις κενές γραμμές.'));return;}
     if(!window.confirm(t('Save this permanent schedule? It replaces the existing schedule.','Αποθήκευση μόνιμου προγράμματος; Αντικαθιστά το υπάρχον πρόγραμμα.')))return;
     setBusy(true);setError('');setNotice('');
-    try {apply(await apiRequest('/pool-maintenance/',{method:'PUT',body:JSON.stringify({schedule:rows.flatMap((r,weekday)=>r.map(id=>({house_id:Number(id),weekday})))})}));setNotice(t('Permanent schedule saved.','Το μόνιμο πρόγραμμα αποθηκεύτηκε.'));}catch(e){setError(e.message);}finally{setBusy(false);}
+    try {apply(await apiRequest('/pool-maintenance/',{method:'PUT',body:JSON.stringify({schedule:rows.flatMap((r,weekday)=>r.map(id=>({house_id:Number(id),weekday})))})}));setEditing(false);setNotice(t('Permanent schedule saved.','Το μόνιμο πρόγραμμα αποθηκεύτηκε.'));}catch(e){setError(e.message);}finally{setBusy(false);}
   }
   async function register(){
-    if(busy||dirty||!confirmed||!data)return;
+    if(busy||editing||dirty||!confirmed||!data)return;
     setBusy(true);setError('');setNotice('');setConfirmed(false);
     try{await apiRequest('/pool-maintenance/',{method:'POST',body:JSON.stringify({confirmed:true})});setNotice(t('Weekly maintenance registered.','Η εβδομαδιαία συντήρηση καταχωρίστηκε.'));}catch(e){setError(e.message);}finally{setBusy(false);}
   }
   return <>
     <PoolFinancialDashboard apiRequest={apiRequest}/>
     <section className="panel" style={{padding:20}}>
-      <h2>{t('Permanent Pool Schedule','Μόνιμο πρόγραμμα πισίνας')}</h2>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+        <h2>{t('Permanent Pool Schedule','Μόνιμο πρόγραμμα πισίνας')}</h2>
+        {data&&!editing&&<button type="button" className="refresh-button" disabled={busy} onClick={()=>{setEditing(true);setConfirmed(false);setNotice('');setError('');}}>{t('Edit schedule','Επεξεργασία προγράμματος')}</button>}
+      </div>
+      {data&&!editing&&<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,240px),1fr))',gap:16,margin:'20px 0'}}>
+        {days.map((day,i)=>{const scheduled=(data.schedule||[]).filter(r=>r.weekday===i).slice().sort((a,b)=>a.house_name.localeCompare(b.house_name));return <div key={day} style={{border:'1px solid #99d5d5',borderRadius:14,overflow:'hidden',background:'white',color:'#164e63'}}>
+          <div style={{background:'#e0f2f1',padding:'12px 16px',display:'flex',justifyContent:'space-between',gap:8}}><strong>{tr(day)}</strong><span>{scheduled.length} {t('villas','βίλες')}</span></div>
+          <div style={{padding:'8px 16px'}}>{scheduled.length?scheduled.map((r,j)=><div key={r.house_id} style={{padding:'10px 0',borderBottom:j===scheduled.length-1?'none':'1px solid #e2e8f0'}}><strong>{r.house_name}</strong></div>):<p style={{color:'#64748b'}}>{t('No villas scheduled','Δεν υπάρχουν προγραμματισμένες βίλες')}</p>}</div>
+        </div>;})}
+      </div>}
+      {editing&&<>
       <p className="muted">{t('Assign villas to recurring weekdays. Save once; edit later in Django Admin.','Αντιστοιχίστε βίλες στις ημέρες της εβδομάδας. Αποθηκεύστε μία φορά και επεξεργαστείτε αργότερα στο Django Admin.')}</p>
       {data && <>
         <p className="muted">{(data.houses||[]).length} {t("available villas (including confidential customers)","διαθέσιμες βίλες (και εμπιστευτικοί πελάτες)")} · {(data.houses||[]).filter(h=>h.customer__is_confidential).length} {t("confidential villas","εμπιστευτικές βίλες")}</p>
@@ -2923,14 +2934,16 @@ function PoolMaintenancePage({ apiRequest }) {
         </div>
         <button type="button" className="refresh-button" disabled={busy||!dirty} onClick={save}>{t('Save permanent schedule','Αποθήκευση μόνιμου προγράμματος')}</button>
       </>}
+      {data&&<button type="button" className="refresh-button" style={{marginLeft:8}} disabled={busy} onClick={()=>{if(dirty&&!window.confirm(t('Discard unsaved changes?','Απόρριψη μη αποθηκευμένων αλλαγών;')))return;apply(data);setEditing(false);setError('');setNotice('');}}>{t('Cancel','Ακύρωση')}</button>}
+      </>}
       {busy&&<p>{tr('Loading records from Django...')}</p>}
       {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     </section>
     <section className="panel" style={{padding:20,marginTop:16}}>
       <h2>{tr('Register weekly pool maintenance')}</h2>
       <p className="muted">{tr('Register only if all eligible scheduled visits through today were completed. No extra customer charges.')}</p>
-      <label style={{display:'flex',gap:8,alignItems:'center',marginBottom:12}}><input type="checkbox" checked={confirmed} disabled={busy||dirty||!data} onChange={e=>setConfirmed(e.target.checked)}/>{tr('I confirm that all eligible scheduled visits through today were completed.')}</label>
-      <button className="refresh-button" disabled={busy||dirty||!data||!confirmed} onClick={register}>{tr('Register weekly pool maintenance')}</button>
+      <label style={{display:'flex',gap:8,alignItems:'center',marginBottom:12}}><input type="checkbox" checked={confirmed} disabled={busy||editing||dirty||!data} onChange={e=>setConfirmed(e.target.checked)}/>{tr('I confirm that all eligible scheduled visits through today were completed.')}</label>
+      <button className="refresh-button" disabled={busy||editing||dirty||!data||!confirmed} onClick={register}>{tr('Register weekly pool maintenance')}</button>
     </section>
   </>;
 }
