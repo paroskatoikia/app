@@ -1,4 +1,4 @@
-"""Generate due pool visits for an explicitly confirmed calendar week."""
+"""Generate due recurring pool visits without additional billing."""
 from datetime import timedelta
 
 from django.db import transaction
@@ -11,20 +11,24 @@ from .models import PoolMaintenance, PoolSchedule, VillaProgram
 
 @transaction.atomic
 def generate_weekly_pool_maintenance(*, house_ids, through_date=None):
-    """Record due visits in the selected week for permitted villas only.
-
-    Call only after an authorized user confirms the scheduled work took place.
-    No billing records are created. Existing visits are left unchanged.
-    """
+    """Compatibility entry point for the existing weekly API."""
     today = timezone.localdate()
     through_date = through_date or today
     if through_date > today:
         raise ValueError('Cannot register future pool maintenance.')
     monday = through_date - timedelta(days=through_date.weekday())
+    return generate_pool_maintenance_for_period(house_ids=house_ids, start=monday, through_date=through_date)
+
+
+@transaction.atomic
+def generate_pool_maintenance_for_period(*, house_ids, start, through_date):
+    """Record assumed recurring visits for the requested period through today."""
+    through_date = min(through_date, timezone.localdate())
+    house_ids = list(house_ids)
     created = 0
     existing = 0
-    for offset in range(through_date.weekday() + 1):
-        day = monday + timedelta(days=offset)
+    for offset in range((through_date - start).days + 1):
+        day = start + timedelta(days=offset)
         if is_company_day_off(day):
             continue
         active_houses = VillaProgram.objects.filter(
@@ -46,4 +50,4 @@ def generate_weekly_pool_maintenance(*, house_ids, through_date=None):
             else:
                 existing += 1
     return {'created': created, 'existing': existing,
-            'week_start': monday.isoformat(), 'through_date': through_date.isoformat()}
+            'week_start': start.isoformat(), 'through_date': through_date.isoformat()}

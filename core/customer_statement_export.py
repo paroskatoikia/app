@@ -34,6 +34,7 @@ from .models import (
 
 from .material_billing import material_groups, material_total
 from .services import extra_check_total
+from .pool_maintenance import generate_pool_maintenance_for_period
 
 D = lambda value: Decimal(str(value or '0'))
 EURO = lambda value: f"{D(value):,.2f} EUR"
@@ -264,6 +265,9 @@ def _customer_check_activity(villa_ids, start, cutoff):
             item.tank.house.name, 'Water tank measurement', 'Included', details, EURO(0),
         ))
 
+    generate_pool_maintenance_for_period(
+        house_ids=villa_ids, start=start, through_date=cutoff,
+    )
     pool_visits = (PoolMaintenance.objects.filter(
         house_id__in=villa_ids,
         maintenance_date__range=(start, cutoff),
@@ -272,7 +276,7 @@ def _customer_check_activity(villa_ids, start, cutoff):
         activities.append((
             item.maintenance_date.isoformat(),
             item.house.name, 'Pool maintenance', 'Included',
-            'Included in monthly pool program', EURO(0),
+            'Recurring scheduled service; included in monthly pool program', EURO(0),
         ))
 
     return sorted(activities, key=lambda row: (row[0], row[1], row[2]))
