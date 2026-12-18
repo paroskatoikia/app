@@ -374,6 +374,46 @@ class HouseViewSet(BaseModelViewSet):
     filterset_fields = ["customer", "is_company_property"]
     ordering_fields = ["name", "created_at"]
 
+    @action(detail=False, methods=["post"], url_path="group-directory", permission_classes=[BusinessAccess])
+    def group_directory(self, request):
+        """Discover active complexes and plots without a preselected villa.
+
+        A directory entry includes a server-chosen anchor for the existing
+        group-preview/posting contract. It never silently removes confidential
+        owners or permits a Greek-mode exact-name lookup without the name.
+        """
+        if is_technician(request.user):
+            raise PermissionDenied("Villa groups are available to business staff only.")
+        if not hasattr(request.data, "get"):
+            raise APIValidationError("Submit a language selection.")
+        english = request.data.get("language") == "en"
+        groups = []
+        unavailable = False
+        for group in VillaGroup.objects.filter(is_active=True).prefetch_related("plot_links").order_by("name", "pk"):
+            houses = _villa_group_houses(group)
+            if not houses:
+                continue
+            # A directory is not an exact-name search: in Greek mode even the
+            # internally chosen anchor must be non-confidential.
+            if any(not h.customer_id or h.is_company_property or
+                   (not english and h.customer.is_confidential) for h in houses):
+                unavailable = True
+                continue
+            anchor = houses[0]
+            groups.append({
+                "id": group.pk,
+                "name": group.name,
+                "kind": group.kind,
+                "villa_count": len(houses),
+                "anchor": {"id": anchor.pk, "name": anchor.name},
+                "plot_ids": [link.plot_group_id for link in group.plot_links.all()]
+                if group.kind == VillaGroup.Kind.COMPLEX else [],
+            })
+        visible_ids = {row["id"] for row in groups}
+        for row in groups:
+            row["plot_ids"] = [pk for pk in row["plot_ids"] if pk in visible_ids]
+        return _villa_group_response({"groups": groups, "unavailable_groups": unavailable})
+
     @action(detail=False, methods=["post"], url_path="group-options", permission_classes=[BusinessAccess])
     def group_options(self, request):
         """Suggest plots, complexes and custom groups containing the selected villa."""
