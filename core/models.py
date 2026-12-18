@@ -88,6 +88,48 @@ class House(models.Model):
         return self.name
 
 
+class GroupedVilla(models.Model):
+    name = models.CharField(max_length=200, unique=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Grouped Villa"
+        verbose_name_plural = "Grouped Villas"
+
+    def __str__(self):
+        return self.name
+
+
+class GroupedVillaMember(models.Model):
+    group = models.ForeignKey(
+        GroupedVilla,
+        on_delete=models.CASCADE,
+        related_name="members",
+    )
+    house = models.ForeignKey(
+        House,
+        on_delete=models.PROTECT,
+        related_name="villa_group_memberships",
+    )
+    xiliosta = models.DecimalField(
+        max_digits=7,
+        decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+        verbose_name="Χιλιοστά",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["group", "house"],
+                name="unique_grouped_villa_member",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.group.name} - {self.house.name} ({self.xiliosta})"
+
+
 class HouseInfo(models.Model):
     house = models.OneToOneField(
         House,

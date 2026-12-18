@@ -349,11 +349,85 @@ class WorkEntryViewSet(BaseModelViewSet):
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
         return Response({"check": check_serializer.data, "entries": serializer.data}, status=201)
 
+    def _create_grouped_batch(self, incoming):
+        from .signals import batch_financial_refresh
+        from rest_framework import serializers
+        from decimal import Decimal
+
+        class GroupInput(serializers.Serializer):
+            grouped_villa = serializers.IntegerField(min_value=1)
+            entries = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=50)
+            special_fee = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0'), required=False)
+
+        def split(amount, weights):
+            units = int(amount * 100)
+            exact = [Decimal(units) * w / sum(weights) for w in weights]
+            parts = [int(x) for x in exact]
+            order = sorted(range(len(parts)), key=lambda i: exact[i] - parts[i], reverse=True)
+            for i in order[:units - sum(parts)]:
+                parts[i] += 1
+            return [Decimal(p) / 100 for p in parts]
+
+        payload = GroupInput(data=incoming)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        fee = data.get('special_fee')
+        with transaction.atomic(), batch_financial_refresh():
+            group = GroupedVilla.objects.select_for_update().filter(pk=data['grouped_villa']).first()
+            if group is None:
+                raise APIValidationError({'grouped_villa': 'Select an existing villa group.'})
+            members = list(group.members.select_related('house__customer').order_by('pk'))
+            weights = [m.xiliosta for m in members]
+            if not members or any(w <= 0 for w in weights) or sum(weights) != 1000:
+                raise APIValidationError({'grouped_villa': 'Group xiliosta must total 1000.'})
+            if any(m.house.customer_id and m.house.customer.is_confidential for m in members):
+                raise APIValidationError({'grouped_villa': 'This group is unavailable.'})
+            if len(members) * len(data['entries']) > 500:
+                raise APIValidationError('Maximum 500 allocated entries per job.')
+            source = []
+            for row in data['entries']:
+                if row.get('special_project') or row.get('extra_check') or row.get('ownership', 'customer') != 'customer':
+                    raise APIValidationError('Grouped villas support ordinary customer work only.')
+                if fee is None and (row.get('is_special') or row.get('special_fee') is not None):
+                    raise APIValidationError('Submit one agreed special_fee for the whole job.')
+                source.append(dict(row, house=members[0].house_id, ownership='customer',
+                                   is_special=fee is not None, special_fee='0.00' if fee is not None else None))
+            original = self.get_serializer(data=source, many=True)
+            original.is_valid(raise_exception=True)
+            rows = original.validated_data
+            first = rows[0]
+            if any(r['service'] != first['service'] or r['work_date'] != first['work_date'] for r in rows):
+                raise APIValidationError('A grouped job must share the same service and date.')
+            if len({r['employee'].pk for r in rows}) != len(rows):
+                raise APIValidationError('Each employee may appear only once per job.')
+            if fee is None:
+                rates = dict(VillaServicePrice.objects.filter(house_id__in=[m.house_id for m in members],
+                    service=first['service']).values_list('house_id', 'hourly_price'))
+                if len(rates) != len(members) or len(set(rates.values())) != 1:
+                    raise APIValidationError('All villas need the same service rate, or enter an agreed price.')
+            employee_weights = [r.get('hours', Decimal('0')) for r in rows]
+            employee_fees = split(fee, employee_weights if sum(employee_weights) else [Decimal(1)] * len(rows)) if fee is not None else [None] * len(rows)
+            allocated = []
+            for row, employee_fee in zip(rows, employee_fees):
+                hours = split(row.get('hours', Decimal('0')), weights)
+                extras = split(row.get('additional_charges', Decimal('0')), weights)
+                fees = split(employee_fee, weights) if employee_fee is not None else [None] * len(members)
+                for member, h, extra, share in zip(members, hours, extras, fees):
+                    item = dict(row, house=member.house, hours=h, additional_charges=extra, special_fee=share)
+                    allocated.append(item)
+            try:
+                saved = [WorkEntry.objects.create(**row) for row in allocated]
+            except ModelValidationError as exc:
+                raise APIValidationError(getattr(exc, 'message_dict', exc.messages)) from exc
+            return Response(self.get_serializer(saved, many=True).data, status=201)
+
     def _create_batch(self, request, incoming=None):
         from .signals import batch_financial_refresh
         from rest_framework import serializers
         from decimal import Decimal
         incoming = request.data if incoming is None else incoming
+        if isinstance(incoming, dict) and "grouped_villa" in incoming:
+            return self._create_grouped_batch(incoming)
         group_fee = None
         if isinstance(incoming, dict):
             class GroupInput(serializers.Serializer):
@@ -664,6 +738,88 @@ class InvoiceViewSet(BaseModelViewSet):
     filterset_fields = ["ownership", "department", "house", "house__customer", "supplier", "invoice_date", "special_project", "project_cost_type"]
     search_fields = ["supplier__name", "invoice_number", "description", "house__name", "house__customer__name", "special_project__title", "special_project__house__name", "special_project__house__customer__name"]
     ordering_fields = ["invoice_date", "amount", "supplier"]
+
+
+    @action(detail=False, methods=['post'], url_path='grouped')
+    def create_grouped(self, request):
+        saved_files = []
+        try:
+            with transaction.atomic():
+                invoices = create_grouped_invoice_records(request.data, request.FILES.get('attachment'), self.get_serializer_context(), saved_files)
+                result = self.get_serializer(invoices, many=True).data
+        except Exception:
+            for storage, name in saved_files:
+                storage.delete(name)
+            raise
+        return Response(result, status=201)
+
+
+def create_grouped_invoice_records(data_in, attachment, context, saved_files):
+    from decimal import Decimal
+    from django.db import IntegrityError
+    from rest_framework import serializers
+    from .signals import batch_financial_refresh
+
+    group_id = serializers.IntegerField(min_value=1).run_validation(data_in.get('grouped_villa'))
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0')).run_validation(data_in.get('amount'))
+    number = serializers.CharField(max_length=99).run_validation(data_in.get('invoice_number'))
+    supplier_id = serializers.IntegerField(min_value=1).run_validation(data_in.get('supplier'))
+    if data_in.get('special_project') not in (None, '', 'null'):
+        raise APIValidationError({'special_project': 'Grouped invoices cannot be linked to a special project.'})
+
+    def suffix(index):
+        result = ''
+        while index:
+            index, remainder = divmod(index - 1, 26)
+            result = chr(97 + remainder) + result
+        return result
+
+    try:
+        with transaction.atomic(), batch_financial_refresh():
+            group = GroupedVilla.objects.select_for_update().filter(pk=group_id).first()
+            if group is None:
+                raise APIValidationError({'grouped_villa': 'Select an existing villa group.'})
+            members = list(group.members.select_related('house__customer').order_by('pk'))
+            weights = [member.xiliosta for member in members]
+            if not weights or any(w <= 0 for w in weights) or sum(weights) != Decimal('1000'):
+                raise APIValidationError({'grouped_villa': 'Group allocations must total 1000.'})
+            if any(not m.house.customer_id or m.house.is_company_property or m.house.customer.is_confidential for m in members):
+                raise APIValidationError({'grouped_villa': 'Select a group of accessible customer villas.'})
+            units = int(amount * 100)
+            exact = [Decimal(units) * w / 1000 for w in weights]
+            parts = [int(x) for x in exact]
+            order = sorted(range(len(parts)), key=lambda i: exact[i] - parts[i], reverse=True)
+            for i in order[:units - sum(parts)]:
+                parts[i] += 1
+            numbers = [number + suffix(i + 1) for i in range(len(members))]
+            if any(len(n) > 100 for n in numbers):
+                raise APIValidationError({'invoice_number': 'Invoice number is too long for the group suffix.'})
+            if Invoice.objects.filter(supplier_id=supplier_id, invoice_number__in=[number, *numbers]).exists():
+                raise APIValidationError({'invoice_number': 'An invoice with this number or one of its allocations already exists.'})
+            rows = []
+            for i, member in enumerate(members):
+                data = {key: data_in[key] for key in ('department', 'invoice_date', 'description') if key in data_in}
+                data.update(supplier=supplier_id, ownership='customer', house=member.house_id,
+                            invoice_number=numbers[i], amount=str(Decimal(parts[i]) / 100))
+                if attachment is not None:
+                    data['attachment'] = attachment
+                serializer = InvoiceSerializer(data=data, context=context)
+                serializer.is_valid(raise_exception=True)
+                rows.append(serializer)
+            for serializer in rows:
+                upload = serializer.validated_data.get('attachment')
+                if upload is not None:
+                    upload.seek(0)
+                serializer.save()
+                attachment = serializer.instance.attachment
+                if attachment:
+                    saved_files.append((attachment.storage, attachment.name))
+            result = [serializer.instance for serializer in rows]
+    except Exception as exc:
+        if isinstance(exc, IntegrityError):
+            raise APIValidationError({'invoice_number': 'An invoice allocation conflicts with an existing record.'}) from exc
+        raise
+    return result
 
 
 class DepartmentCostViewSet(BaseModelViewSet):
@@ -1276,12 +1432,24 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         from django.shortcuts import get_object_or_404
         if not isinstance(request.data, dict) or request.data.get('confirmed') is not True:
             raise APIValidationError('Explicit invoice confirmation is required.')
+        saved_files = []
         try:
             with transaction.atomic():
                 pending = get_object_or_404(PendingInvoice.objects.select_for_update(), pk=pk)
                 self.check_object_permissions(request, pending)
                 if pending.confirmed_at is not None:
                     raise APIValidationError('This document has already been confirmed.')
+                if request.data.get('grouped_villa'):
+                    if request.data.get('ownership') != 'customer' or request.data.get('company_fuel') or request.data.get('special_project') or request.data.get('house'):
+                        raise APIValidationError('Grouped invoices require a normal customer invoice without an individual villa.')
+                    with pending.attachment.open('rb') as original:
+                        attachment = ContentFile(original.read(), name='invoice' + Path(pending.attachment.name).suffix.lower())
+                    invoices = create_grouped_invoice_records(request.data, attachment, self.get_serializer_context(), saved_files)
+                    pending.registered_invoice = invoices[0]
+                    pending.confirmed_at = timezone.now()
+                    pending.confirmed_by = request.user
+                    pending.save(update_fields=['registered_invoice', 'confirmed_at', 'confirmed_by', 'updated_at'])
+                    return Response(InvoiceSerializer(invoices, many=True, context=self.get_serializer_context()).data, status=201)
                 if request.data.get('company_fuel') is True:
                     if request.data.get('ownership') != 'company' or request.data.get('special_project'):
                         raise APIValidationError('Fuel must be a company expense without a construction project.')
@@ -1330,7 +1498,41 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                 pending.confirmed_by = request.user
                 pending.save(update_fields=['registered_invoice', 'confirmed_at', 'confirmed_by', 'updated_at'])
         except ModelValidationError as exc:
+            for storage, name in saved_files:
+                storage.delete(name)
             raise APIValidationError(getattr(exc, 'message_dict', exc.messages))
         except IntegrityError as exc:
+            for storage, name in saved_files:
+                storage.delete(name)
             raise APIValidationError('Invoice could not be registered. Check for duplicate supplier and invoice number.') from exc
+        except Exception:
+            for storage, name in saved_files:
+                storage.delete(name)
+            raise
         return Response(InvoiceSerializer(invoice, context=self.get_serializer_context()).data, status=201)
+
+
+from .models import GroupedVilla
+from .serializers import GroupedVillaSerializer
+
+
+class GroupedVillaViewSet(BaseModelViewSet):
+    confidential_paths = ("members__house__customer__is_confidential",)
+    queryset = GroupedVilla.objects.prefetch_related("members__house").all()
+    serializer_class = GroupedVillaSerializer
+    search_fields = ["name"]
+    ordering_fields = ["name"]
+
+    def _validate_members(self, serializer):
+        for member in serializer.validated_data.get("members", []):
+            house = member["house"]
+            if house.customer_id and house.customer.is_confidential:
+                raise APIValidationError({"members": "Confidential villas cannot be added to a group."})
+
+    def perform_create(self, serializer):
+        self._validate_members(serializer)
+        super().perform_create(serializer)
+
+    def perform_update(self, serializer):
+        self._validate_members(serializer)
+        super().perform_update(serializer)

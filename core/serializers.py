@@ -27,6 +27,8 @@ class ModelCleanSerializer(serializers.ModelSerializer):
 from .models import (
     Customer,
     House,
+    GroupedVilla,
+    GroupedVillaMember,
     VillaProgram,
     Department,
     ServiceCategory,
@@ -718,3 +720,54 @@ class EmployeeAttendanceSerializer(ModelCleanSerializer):
             return super().update(instance, validated_data)
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages) from exc
+
+
+class GroupedVillaMemberSerializer(serializers.ModelSerializer):
+    house_name = serializers.CharField(source="house.name", read_only=True)
+
+    class Meta:
+        model = GroupedVillaMember
+        fields = ("id", "house", "house_name", "xiliosta")
+
+
+class GroupedVillaSerializer(serializers.ModelSerializer):
+    members = GroupedVillaMemberSerializer(many=True, allow_empty=False)
+
+    class Meta:
+        model = GroupedVilla
+        fields = ("id", "name", "members")
+
+    def validate_members(self, members):
+        if not members:
+            raise serializers.ValidationError("Add at least one villa.")
+        house_ids = [member["house"].pk for member in members]
+        if len(house_ids) != len(set(house_ids)):
+            raise serializers.ValidationError("A villa cannot appear twice in a group.")
+        if any(member["xiliosta"] <= 0 for member in members):
+            raise serializers.ValidationError("All xiliosta must be positive.")
+        if sum(member["xiliosta"] for member in members) != 1000:
+            raise serializers.ValidationError("Total xiliosta must equal 1000.")
+        return members
+
+    @transaction.atomic
+    def create(self, validated_data):
+        members = validated_data.pop("members")
+        group = GroupedVilla.objects.create(**validated_data)
+        GroupedVillaMember.objects.bulk_create([
+            GroupedVillaMember(group=group, **member) for member in members
+        ])
+        return group
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        members = validated_data.pop("members", None)
+        instance = GroupedVilla.objects.select_for_update().get(pk=instance.pk)
+        instance = super().update(instance, validated_data)
+        if members is not None:
+            instance.members.all().delete()
+            GroupedVillaMember.objects.bulk_create([
+                GroupedVillaMember(group=instance, **member) for member in members
+            ])
+        return instance
+
+
