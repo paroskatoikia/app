@@ -1542,6 +1542,50 @@ from .models import PoolMaintenance, PoolSchedule
 from .pool_maintenance import generate_weekly_pool_maintenance
 
 
+def pool_financial_dashboard(year):
+    """All customer pool contracts and pool department activity, without confidentiality filtering."""
+    from datetime import date
+    from decimal import Decimal
+    from django.db.models import Sum
+    from .services import get_month_dates, extra_check_total, money
+    from .models import Ownership
+
+    today = timezone.localdate()
+    zero = Decimal('0.00')
+    departments = [d for d in Department.objects.all() if 'pool' in d.name.casefold()]
+    ids = [d.pk for d in departments]
+    employees = Employee.objects.filter(department_id__in=ids)
+    salaried = list(employees.filter(is_active=True, salary_type='monthly'))
+    programs = list(VillaProgram.objects.filter(program_type='pool', house__is_company_property=False, house__customer__isnull=False).select_related('house'))
+    def total(qs, field):
+        return money(qs.aggregate(v=Sum(field))['v'])
+    rows = []
+    for month in range(1, 13):
+        start, end = get_month_dates(year, month)
+        cutoff = min(end, today)
+        def program_total(until):
+            if until < start:
+                return zero
+            return money(sum((p.price for p in programs if (p.start_date or timezone.localdate(p.house.created_at)) <= until and (p.end_date is None or p.end_date >= start)), zero))
+        actual_program = program_total(cutoff)
+        projected_program = program_total(end)
+        work = salary = ika = fuel = zero
+        if cutoff >= start:
+            work = total(WorkEntry.objects.filter(service__department_id__in=ids, ownership=Ownership.CUSTOMER, house__is_company_property=False, house__customer__isnull=False, work_date__range=(start, cutoff)), 'customer_charge')
+            work += sum((extra_check_total(None, start, cutoff, department=d) for d in departments), zero)
+            salary = money(sum((e.monthly_salary for e in salaried if e.hire_date is None or e.hire_date <= cutoff), zero))
+            ika = sum((total(model.objects.filter(employee__in=employees, period=start), 'amount') for model in (IKA, IkaGift)), zero)
+            fuel = total(Company_Gas.objects.filter(employee__in=employees, date__range=(start, cutoff)), 'price_total')
+        projected_salary = money(sum((e.monthly_salary for e in salaried if e.hire_date is None or e.hire_date <= end), zero))
+        revenue = actual_program + work
+        costs = salary + ika + fuel
+        rows.append(dict(month=month, program=actual_program, work=work, revenue=revenue, salary=salary, ika=ika, fuel=fuel, costs=costs, profit=revenue-costs, projected_program=projected_program, projected_salary=projected_salary))
+    keys = [k for k in rows[0] if k != 'month']
+    totals = {k: sum((r[k] for r in rows), zero) for k in keys}
+    totals['projected_revenue'] = totals['projected_program'] + totals['work']
+    return {'year': year, 'current_month': today.month, 'current_year': today.year, 'months': rows, 'totals': totals, 'departments': [d.name for d in departments]}
+
+
 class PoolMaintenanceView(APIView):
     permission_classes = [BusinessAccess]
 
@@ -1552,6 +1596,14 @@ class PoolMaintenanceView(APIView):
 
     def get(self, request):
         today = timezone.localdate()
+        if request.query_params.get("financials") == "1":
+            try:
+                year = int(request.query_params.get("year", today.year))
+                if not 1900 <= year <= 9998:
+                    raise ValueError()
+            except (TypeError, ValueError):
+                raise APIValidationError({"year": "Invalid year."})
+            return Response(pool_financial_dashboard(year), headers={"Cache-Control": "private, no-store"})
         monday = today - timedelta(days=today.weekday())
         houses = self._houses()
         schedules = PoolSchedule.objects.filter(house__in=houses).select_related("house")

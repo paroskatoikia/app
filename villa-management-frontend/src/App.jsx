@@ -2852,6 +2852,29 @@ function openWeeklyFieldProgram({ rows, isWater, generatedAt, printWindow }) {
   printWindow.setTimeout(() => { try { printWindow.print(); } catch (_) { /* use visible button */ } }, 400);
 }
 
+function PoolFinancialDashboard({apiRequest}) {
+  const [year,setYear]=useState(new Date().getFullYear());
+  const [report,setReport]=useState(null);
+  const [showYear,setShowYear]=useState(false);
+  const [error,setError]=useState('');
+  const [loading,setLoading]=useState(true);
+  const t=(en,el)=>uiLanguage==='el'?el:en;
+  useEffect(()=>{let alive=true;setLoading(true);setError('');setReport(null);apiRequest(`/pool-maintenance/?financials=1&year=${year}`,{cache:'no-store'}).then(r=>{if(alive)setReport(r);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[year]);
+  const current=report?.months?.find(r=>r.month===report.current_month);
+  const monthName=m=>new Date(year,m-1,1).toLocaleString(uiLanguage==='el'?'el-GR':'en-GB',{month:'long'});
+  const fields=[['program',t('Monthly pool programs','Μηνιαία προγράμματα πισίνας')],['work',t('Extra pool work','Επιπλέον εργασίες πισίνας')],['revenue',t('Total revenue','Σύνολο εσόδων')],['salary',t('Salaries','Μισθοί')],['ika','IKA'],['fuel',t('Fuel','Καύσιμα')],['costs',t('Total expenses','Σύνολο εξόδων')],['profit',t('Operating profit','Λειτουργικό κέρδος')]];
+  return <section className="panel" style={{padding:20,marginBottom:16}}>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12}}><h2>{t('Pool Department Finances','Οικονομικά τμήματος πισίνας')}</h2><button className="refresh-button" onClick={()=>setShowYear(v=>!v)}>{showYear?t('Hide yearly projection','Απόκρυψη ετήσιας πρόβλεψης'):t('View yearly projection','Ετήσια πρόβλεψη')}</button></div>
+    <p className="muted">{t('All customers, including confidential. Contract fees and extra work; salaries, IKA and fuel.','Όλοι οι πελάτες, και εμπιστευτικοί. Προγράμματα, επιπλέον εργασίες, μισθοί, ΙΚΑ και καύσιμα.')}</p>
+    <label>{t('Year','Έτος')} <select value={year} onChange={e=>setYear(Number(e.target.value))}>{Array.from({length:11},(_,i)=>new Date().getFullYear()-5+i).map(y=><option key={y}>{y}</option>)}</select></label>
+    {loading&&<p>{tr('Loading records from Django...')}</p>}{error&&<p role="alert">{error}</p>}
+    {report&&<><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(160px,1fr))',gap:12,margin:'16px 0'}}>{[['revenue',t('Revenue this year to date','Έσοδα έτους έως σήμερα')],['costs',t('Expenses this year to date','Έξοδα έτους έως σήμερα')],['profit',t('Profit this year to date','Κέρδος έτους έως σήμερα')]].map(([k,label])=><div key={k} style={{padding:16,border:'1px solid #99d5d5',borderRadius:12}}><small>{label}</small><h2 style={{margin:'8px 0',color:k==='profit'&&Number(report.totals[k])<0?'#b91c1c':'#0f766e'}}>{money(report.totals[k])}</h2></div>)}</div>
+    <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th style={{textAlign:'left'}}>{t('Description','Περιγραφή')}</th><th>{monthName(report.current_month)} {year}</th><th>{t('Year to date','Έτος έως σήμερα')}</th></tr></thead><tbody>{fields.map(([k,label])=><tr key={k} style={{borderBottom:'1px solid #d1d5db',fontWeight:['revenue','costs','profit'].includes(k)?700:400}}><td style={{padding:10}}>{label}</td><td style={{textAlign:'right',padding:10}}>{money(current?.[k]||0)}</td><td style={{textAlign:'right',padding:10}}>{money(report.totals[k])}</td></tr>)}</tbody></table></div>
+    {showYear&&<div style={{marginTop:20}}><h3>{t('Yearly contract projection','Ετήσια πρόβλεψη συμβολαίων')} — {year}</h3><p className="muted">{t('Full monthly fee for each overlapping contract month. Extra work includes recorded entries only. Future IKA and fuel are not estimated. Salaries use current active employees and current rates.','Πλήρης μηνιαία χρέωση για κάθε μήνα συμβολαίου. Μόνο καταχωρισμένες επιπλέον εργασίες. Δεν προβλέπονται μελλοντικά ΙΚΑ και καύσιμα. Οι μισθοί βασίζονται στους σημερινούς ενεργούς εργαζόμενους και αποδοχές.')}</p><div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr>{[t('Month','Μήνας'),t('Contract revenue','Έσοδα συμβολαίων'),t('Recorded extra work','Καταχωρισμένες εργασίες'),t('Projected salaries','Προβλεπόμενοι μισθοί'),'IKA',t('Recorded fuel','Καταχωρισμένα καύσιμα')].map((x,i)=><th key={i} style={{padding:8}}>{x}</th>)}</tr></thead><tbody>{report.months.map(r=><tr key={r.month} style={{borderBottom:'1px solid #d1d5db'}}><td style={{padding:8}}>{monthName(r.month)}</td>{['projected_program','work','projected_salary','ika','fuel'].map(k=><td key={k} style={{padding:8,textAlign:'right'}}>{money(r[k])}</td>)}</tr>)}<tr style={{fontWeight:700}}><td>{t('Total','Σύνολο')}</td>{['projected_program','work','projected_salary','ika','fuel'].map(k=><td key={k} style={{padding:8,textAlign:'right'}}>{money(report.totals[k])}</td>)}</tr></tbody></table></div><h3>{t('Projected contract revenue + recorded extra work','Προβλεπόμενα έσοδα συμβολαίων + καταχωρισμένες εργασίες')}: {money(report.totals.projected_revenue)}</h3></div>}
+    </>}
+  </section>;
+}
+
 function PoolMaintenancePage({ apiRequest }) {
   const [data, setData] = useState(null);
   const [rows, setRows] = useState(Array.from({length:7},()=>[]));
@@ -2882,6 +2905,7 @@ function PoolMaintenancePage({ apiRequest }) {
     try{await apiRequest('/pool-maintenance/',{method:'POST',body:JSON.stringify({confirmed:true})});setNotice(t('Weekly maintenance registered.','Η εβδομαδιαία συντήρηση καταχωρίστηκε.'));}catch(e){setError(e.message);}finally{setBusy(false);}
   }
   return <>
+    <PoolFinancialDashboard apiRequest={apiRequest}/>
     <section className="panel" style={{padding:20}}>
       <h2>{t('Permanent Pool Schedule','Μόνιμο πρόγραμμα πισίνας')}</h2>
       <p className="muted">{t('Assign villas to recurring weekdays. Save once; edit later in Django Admin.','Αντιστοιχίστε βίλες στις ημέρες της εβδομάδας. Αποθηκεύστε μία φορά και επεξεργαστείτε αργότερα στο Django Admin.')}</p>
