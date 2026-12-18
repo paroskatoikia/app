@@ -124,6 +124,28 @@ class CustomerViewSet(BaseModelViewSet):
         return response
 
 
+    @action(detail=False, methods=["get"], url_path="shared-allocations", permission_classes=[BusinessAccess])
+    def shared_allocations(self, request):
+        if is_technician(request.user):
+            raise PermissionDenied("Shared financial allocations are available to business staff only.")
+        qs = shared_villa_allocations(end=timezone.localdate()).filter(
+            customer_id__in=self.get_queryset().values("pk")
+        ).select_related(
+            "house", "customer", "charge__department", "charge__invoice__supplier",
+        ).order_by("-charge__charge_date", "-pk")
+        customer_id = request.query_params.get("customer")
+        if customer_id is not None:
+            try:
+                customer_id = int(customer_id)
+            except (TypeError, ValueError):
+                raise APIValidationError({"customer": "Enter a valid customer ID."})
+            qs = qs.filter(customer_id=customer_id)
+        page = self.paginate_queryset(qs)
+        data = VillaSharedAllocationSerializer(page if page is not None else qs, many=True).data
+        response = self.get_paginated_response(data) if page is not None else Response(data)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
     @action(
         detail=True,
         methods=["get"],
@@ -164,6 +186,186 @@ class CustomerViewSet(BaseModelViewSet):
         return self._download_statement_format(request, "excel")
 
 
+# Shared-expense selection, preview and atomic posting.
+from decimal import Decimal
+import unicodedata
+import json
+import logging
+from django.db import IntegrityError
+from django.db.models import Q
+from rest_framework.exceptions import PermissionDenied
+from .models import VillaGroup
+from .serializers import (
+    VillaGroupSelectionInputSerializer, VillaSharedAllocationInputSerializer,
+    VillaSharedWorkInputSerializer, VillaSharedInvoiceInputSerializer,
+    VillaSharedChargeSerializer, VillaSharedAllocationSerializer,
+)
+from .services import calculate_shared_villa_distribution, post_villa_shared_charge, shared_villa_allocations
+
+
+def _villa_group_normalize_name(value):
+    decomposed = unicodedata.normalize("NFD", (value or "").casefold())
+    return " ".join(
+        "".join(c for c in decomposed if not unicodedata.category(c).startswith("M")).split()
+    )
+
+
+def _villa_group_anchor(request, data):
+    if is_technician(request.user):
+        raise PermissionDenied("Villa groups are available to business staff only.")
+    anchor = House.objects.filter(
+        pk=data["house"], customer__isnull=False, is_company_property=False
+    ).select_related("customer").first()
+    english = data.get("language") == "en"
+    if anchor and anchor.customer.is_confidential and not english:
+        entered = _villa_group_normalize_name(data.get("name", ""))
+        if not entered or entered not in (
+            _villa_group_normalize_name(anchor.name),
+            _villa_group_normalize_name(anchor.customer.name),
+        ):
+            anchor = None
+    if anchor is None:
+        raise APIValidationError({"house": "Select an accessible customer villa."})
+    return anchor, english
+
+
+def _villa_group_candidates(anchor):
+    return VillaGroup.objects.filter(is_active=True).filter(
+        Q(members__house_id=anchor.pk)
+        | Q(plot_links__plot_group__members__house_id=anchor.pk)
+    ).distinct().order_by("kind", "name", "pk")
+
+
+def _villa_group_houses(group):
+    return list(group.get_houses().select_related("customer"))
+
+
+def _villa_group_accessible(houses, anchor, english):
+    # Do not silently drop confidential group participants: that alters the split.
+    # In Greek mode only the exact-name-selected confidential anchor is visible.
+    return all(
+        house.customer_id and not house.is_company_property
+        and (english or house.pk == anchor.pk or not house.customer.is_confidential)
+        for house in houses
+    )
+
+
+def _villa_group_display_house(house, weight=None):
+    return {
+        "id": house.pk,
+        "name": house.name,
+        "customer_id": house.customer_id,
+        "customer_name": house.customer.name,
+        "effective_share": None if weight is None else format(weight * Decimal("1000"), "f"),
+    }
+
+
+def _villa_group_weights(group, houses):
+    weights = group.get_ownership_weights()
+    if set(weights) != {house.pk for house in houses}:
+        raise ModelValidationError("Group membership changed. Refresh and try again.")
+    return weights
+
+
+def _resolve_villa_group_selection(request, data, *, lock=False):
+    anchor, english = _villa_group_anchor(request, data)
+    query = VillaGroup.objects.filter(pk=data["group"], is_active=True)
+    if lock:
+        query = query.select_for_update()
+    group = query.first()
+    if group is None:
+        raise APIValidationError({"group": "Select an active group containing the chosen villa."})
+    if lock:
+        list(VillaGroup.objects.select_for_update().filter(
+            pk__in=group.plot_links.values_list("plot_group_id", flat=True)
+        ).order_by("pk"))
+    houses = _villa_group_houses(group)
+    group_ids = {house.pk for house in houses}
+    if anchor.pk not in group_ids:
+        raise APIValidationError({"group": "Select an active group containing the chosen villa."})
+    if not _villa_group_accessible(houses, anchor, english):
+        raise APIValidationError({"group": "The complete group is not available in this mode. Check its members or switch to English."})
+    selected_ids = set(data.get("house_ids", group_ids))
+    if not selected_ids or len(selected_ids) > 500:
+        raise APIValidationError({"house_ids": "Select between 1 and 500 villas."})
+    selected_query = House.objects.filter(pk__in=selected_ids).select_related("customer").order_by("name", "pk")
+    if lock:
+        selected_query = selected_query.select_for_update(of=("self",))
+    selected = list(selected_query)
+    if len(selected) != len(selected_ids) or not _villa_group_accessible(selected, anchor, english):
+        raise APIValidationError({"house_ids": "Select accessible customer villas only."})
+    try:
+        split = calculate_shared_villa_distribution(
+            group, sorted(selected_ids), data["amount"],
+            method=data["method"], excluded_policy=data.get("excluded_policy", ""),
+            custom_shares=data.get("custom_shares"),
+        )
+    except ModelValidationError as exc:
+        raise APIValidationError({"allocation": exc.messages}) from exc
+    return group, houses, selected, split
+
+
+def _post_selected_villa_charge(group, selected, data, **sources):
+    return post_villa_shared_charge(
+        group=group, house_ids=[house.pk for house in selected], amount=data["amount"],
+        method=data["method"], excluded_policy=data.get("excluded_policy", ""),
+        custom_shares=data.get("custom_shares"), **sources
+    )
+
+
+def _require_shared_add_permission(request, model_name):
+    if is_technician(request.user) or not request.user.has_perm(f"core.add_{model_name}"):
+        raise PermissionDenied("You do not have permission to post this shared charge.")
+
+
+def _shared_invoice_input(request):
+    data = request.data
+    if not hasattr(data, "get"):
+        raise APIValidationError("Submit an invoice and its allocation.")
+    allocation = data.get("allocation")
+    if isinstance(allocation, str):
+        try:
+            allocation = json.loads(allocation)
+        except (ValueError, TypeError) as exc:
+            raise APIValidationError({"allocation": "Invalid allocation JSON."}) from exc
+    if not isinstance(allocation, dict):
+        raise APIValidationError({"allocation": "Submit a shared allocation object."})
+    invoice = data.get("invoice")
+    if invoice is None:
+        invoice = {key: data.get(key) for key in (
+            "supplier", "invoice_number", "invoice_date", "amount", "department", "description", "attachment"
+        ) if key in data}
+    elif isinstance(invoice, str):
+        try:
+            invoice = json.loads(invoice)
+        except (ValueError, TypeError) as exc:
+            raise APIValidationError({"invoice": "Invalid invoice JSON."}) from exc
+    if not isinstance(invoice, dict):
+        raise APIValidationError({"invoice": "Submit original supplier invoice fields."})
+    if "attachment" in request.FILES:
+        invoice = {**invoice, "attachment": request.FILES["attachment"]}
+    if data.get("special_project") or data.get("company_fuel"):
+        raise APIValidationError("Construction and fuel invoices cannot use shared villa allocation.")
+    return {"allocation": allocation, "invoice": invoice}
+
+
+def _cleanup_failed_shared_invoice_attachment(invoice):
+    # A DB rollback does not roll back file storage. Remove only the new source.
+    if invoice is None or not invoice.attachment or not invoice.attachment.name:
+        return
+    try:
+        if not Invoice.objects.filter(pk=invoice.pk, attachment=invoice.attachment.name).exists():
+            invoice.attachment.storage.delete(invoice.attachment.name)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not clean up attachment for failed shared invoice.")
+
+
+def _villa_group_response(payload):
+    response = Response(payload)
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
 class HouseViewSet(BaseModelViewSet):
     confidential_paths = ('customer__is_confidential',)
     queryset = House.objects.select_related("customer").all()
@@ -171,6 +373,67 @@ class HouseViewSet(BaseModelViewSet):
     search_fields = ["name", "area", "customer__name"]
     filterset_fields = ["customer", "is_company_property"]
     ordering_fields = ["name", "created_at"]
+
+    @action(detail=False, methods=["post"], url_path="group-options", permission_classes=[BusinessAccess])
+    def group_options(self, request):
+        """Suggest plots, complexes and custom groups containing the selected villa."""
+        serializer = VillaGroupSelectionInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        anchor, english = _villa_group_anchor(request, serializer.validated_data)
+        groups = []
+        unavailable = False
+        for group in _villa_group_candidates(anchor):
+            houses = _villa_group_houses(group)
+            if not _villa_group_accessible(houses, anchor, english):
+                unavailable = True
+                continue
+            try:
+                weights = _villa_group_weights(group, houses)
+                error = None
+            except ModelValidationError as exc:
+                weights = {}
+                error = "; ".join(exc.messages)
+            groups.append({
+                "id": group.pk,
+                "name": group.name,
+                "kind": group.kind,
+                "allocation_method": group.allocation_method,
+                "ownership_ready": error is None,
+                "ownership_error": error,
+                "villas": [
+                    _villa_group_display_house(house, weights.get(house.pk)) for house in houses
+                ],
+            })
+        return _villa_group_response({
+            "house": anchor.pk,
+            "groups": groups,
+            "unavailable_groups": unavailable,
+        })
+
+    @action(detail=False, methods=["post"], url_path="group-preview", permission_classes=[BusinessAccess])
+    def group_preview(self, request):
+        """Calculate a non-posting charge preview, with explicit handling of excluded villas."""
+        serializer = VillaSharedAllocationInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        group, group_houses, selected, split = _resolve_villa_group_selection(request, data)
+        allocations, unallocated = split["amounts"], split["unallocated"]
+        weights = split["weights"] if data["method"] == "ownership" else {}
+        allocated = sum(allocations.values(), Decimal("0.00"))
+        return _villa_group_response({
+            "group": group.pk, "group_name": group.name, "method": data["method"],
+            "excluded_policy": data.get("excluded_policy"),
+            "amount": format(data["amount"], ".2f"),
+            "allocated_amount": format(allocated, ".2f"),
+            "unallocated_amount": format(unallocated, ".2f"),
+            "excluded_count": len({house.pk for house in group_houses} - {house.pk for house in selected}),
+            "allocations": [
+                {**_villa_group_display_house(house, weights.get(house.pk)),
+                 "amount": format(allocations[house.pk], ".2f")}
+                for house in selected
+            ],
+            "preview_only": True,
+        })
 
 
 class VillaProgramViewSet(BaseModelViewSet):
@@ -297,7 +560,45 @@ from rest_framework import status
 
 
 class WorkEntryViewSet(BaseModelViewSet):
-    confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential', 'extra_check__house__customer__is_confidential')
+    confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential', 'extra_check__house__customer__is_confidential',
+                          'shared_villa_source__charge__allocations__customer__is_confidential')
+
+    @action(detail=False, methods=["post"], url_path="group-charge", permission_classes=[BusinessAccess])
+    def group_charge(self, request):
+        return self._create_shared_work(request, request.data)
+
+    def _create_shared_work(self, request, incoming):
+        _require_shared_add_permission(request, "workentry")
+        serializer = VillaSharedWorkInputSerializer(data=incoming, context=self.get_serializer_context())
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        allocation = data["allocation"]
+        from .signals import batch_financial_refresh
+        try:
+            with transaction.atomic(), batch_financial_refresh():
+                group, _, selected, _ = _resolve_villa_group_selection(request, allocation, lock=True)
+                entries = []
+                for row in data["entries"]:
+                    entries.append(WorkEntry.objects.create(
+                        employee=row["employee"], service=row["service"],
+                        work_date=row["work_date"], hours=row["hours"],
+                        description=row.get("description") or data.get("description", ""),
+                        ownership="company", house=None, additional_charges=Decimal("0.00"),
+                    ))
+                charge = _post_selected_villa_charge(
+                    group, selected, allocation, work_entries=entries, description=data.get("description", "")
+                )
+                source_rows = self.queryset.filter(pk__in=[entry.pk for entry in entries]).order_by("pk")
+                payload = {"charge": VillaSharedChargeSerializer(charge).data,
+                           "entries": self.get_serializer(source_rows, many=True).data}
+        except ModelValidationError as exc:
+            raise APIValidationError(getattr(exc, "message_dict", exc.messages)) from exc
+        except IntegrityError as exc:
+            raise APIValidationError("Shared work could not be saved. No partial charges were posted.") from exc
+        response = _villa_group_response(payload)
+        response.status_code = 201
+        return response
+
     @action(detail=False, methods=["get"], url_path="daily-report", permission_classes=[BusinessAccess])
     def daily_report(self, request):
         from datetime import date
@@ -354,6 +655,8 @@ class WorkEntryViewSet(BaseModelViewSet):
         from rest_framework import serializers
         from decimal import Decimal
         incoming = request.data if incoming is None else incoming
+        if isinstance(incoming, dict) and "allocation" in incoming:
+            return self._create_shared_work(request, incoming)
         group_fee = None
         if isinstance(incoming, dict):
             class GroupInput(serializers.Serializer):
@@ -407,7 +710,7 @@ class WorkEntryViewSet(BaseModelViewSet):
             raise APIValidationError("Submit between 1 and 50 jobs.")
         count = 0
         for job in jobs:
-            if not isinstance(job, dict) or job.get("kind") not in ("work", "extra"):
+            if not isinstance(job, dict) or job.get("kind") not in ("work", "extra", "shared"):
                 raise APIValidationError("Invalid job type.")
             payload = job.get("payload")
             rows = payload.get("entries") if isinstance(payload, dict) else payload
@@ -422,6 +725,8 @@ class WorkEntryViewSet(BaseModelViewSet):
                 try:
                     if job["kind"] == "extra":
                         result = self._create_extra_check(job["payload"])
+                    elif job["kind"] == "shared":
+                        result = self._create_shared_work(request, job["payload"])
                     else:
                         result = self._create_batch(request, job["payload"])
                     results.append(result.data)
@@ -441,6 +746,7 @@ class WorkEntryViewSet(BaseModelViewSet):
         "service__department",
         "special_project",
         "extra_check",
+        "shared_villa_source__charge",
     ).all()
 
     serializer_class = WorkEntrySerializer
@@ -517,7 +823,8 @@ class SupplierViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 
 
 class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
-    confidential_paths = ('invoice__house__customer__is_confidential', 'invoice__special_project__house__customer__is_confidential')
+    confidential_paths = ('invoice__house__customer__is_confidential', 'invoice__special_project__house__customer__is_confidential',
+                          'invoice__villa_shared_charge__allocations__customer__is_confidential')
     def get_queryset(self):
         if self.request.query_params.get("scope") == "supplier-ledger" and not is_technician(self.request.user) and self.action == "list":
             return self.queryset.all()
@@ -532,7 +839,9 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
                 invoice = serializer.validated_data.get("invoice")
                 if invoice is not None and (self.request.query_params.get("scope") != "supplier-ledger" or is_technician(self.request.user)) and not Invoice.objects.filter(pk=invoice.pk).exclude(
                     house__customer__is_confidential=True
-                ).exclude(special_project__house__customer__is_confidential=True).exists():
+                ).exclude(special_project__house__customer__is_confidential=True).exclude(
+                    villa_shared_charge__allocations__customer__is_confidential=True
+                ).exists():
                     raise APIValidationError({"invoice": "Select an accessible invoice."})
                 serializer.save()
         except ModelValidationError as exc:
@@ -591,7 +900,8 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
                 )
                 if request.query_params.get("scope") != "supplier-ledger" or is_technician(request.user):
                     invoice_query = invoice_query.exclude(house__customer__is_confidential=True).exclude(
-                        special_project__house__customer__is_confidential=True)
+                        special_project__house__customer__is_confidential=True).exclude(
+                        villa_shared_charge__allocations__customer__is_confidential=True)
                 invoices = list(invoice_query.order_by("pk"))
                 if len(invoices) != len(ids):
                     raise APIValidationError({"invoice_ids": "Select accessible invoices belonging to this supplier."})
@@ -650,7 +960,38 @@ class CustomerPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
 
 
 class InvoiceViewSet(BaseModelViewSet):
-    confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential')
+    confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential',
+                          'villa_shared_charge__allocations__customer__is_confidential')
+
+    @action(detail=False, methods=["post"], url_path="group-charge", permission_classes=[BusinessAccess],
+            parser_classes=[JSONParser, FormParser, MultiPartParser])
+    def group_charge(self, request):
+        _require_shared_add_permission(request, "invoice")
+        payload = VillaSharedInvoiceInputSerializer(data=_shared_invoice_input(request), context=self.get_serializer_context())
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        allocation = data["allocation"]
+        invoice = None
+        try:
+            with transaction.atomic():
+                group, _, selected, _ = _resolve_villa_group_selection(request, allocation, lock=True)
+                invoice = data["invoice_serializer"].save()
+                charge = _post_selected_villa_charge(group, selected, allocation, invoice=invoice)
+                result = {"charge": VillaSharedChargeSerializer(charge).data,
+                          "invoice": self.get_serializer(self.queryset.get(pk=invoice.pk)).data}
+        except ModelValidationError as exc:
+            _cleanup_failed_shared_invoice_attachment(invoice)
+            raise APIValidationError(getattr(exc, "message_dict", exc.messages)) from exc
+        except IntegrityError as exc:
+            _cleanup_failed_shared_invoice_attachment(invoice)
+            raise APIValidationError("Invoice could not be saved. Check for duplicate supplier and invoice number.") from exc
+        except Exception:
+            _cleanup_failed_shared_invoice_attachment(invoice)
+            raise
+        response = _villa_group_response(result)
+        response.status_code = 201
+        return response
+
     def get_queryset(self):
         if self.request.query_params.get("scope") == "supplier-ledger" and not is_technician(self.request.user) and self.action == "list":
             return self.queryset.all()
@@ -658,7 +999,7 @@ class InvoiceViewSet(BaseModelViewSet):
 
     queryset = Invoice.objects.select_related(
         "department", "house__customer", "supplier",
-        "special_project__house__customer",
+        "special_project__house__customer", "villa_shared_charge",
     ).all()
     serializer_class = InvoiceSerializer
     filterset_fields = ["ownership", "department", "house", "house__customer", "supplier", "invoice_date", "special_project", "project_cost_type"]
@@ -1276,12 +1617,42 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         from django.shortcuts import get_object_or_404
         if not isinstance(request.data, dict) or request.data.get('confirmed') is not True:
             raise APIValidationError('Explicit invoice confirmation is required.')
+        shared_invoice = None
         try:
             with transaction.atomic():
                 pending = get_object_or_404(PendingInvoice.objects.select_for_update(), pk=pk)
                 self.check_object_permissions(request, pending)
                 if pending.confirmed_at is not None:
                     raise APIValidationError('This document has already been confirmed.')
+                if request.data.get("allocation") is not None:
+                    _require_shared_add_permission(request, "invoice")
+                    if request.data.get("company_fuel") or request.data.get("special_project"):
+                        raise APIValidationError("Fuel and construction invoices cannot be allocated as shared expenses.")
+                    payload = VillaSharedInvoiceInputSerializer(
+                        data={"allocation": request.data["allocation"], "invoice": {
+                            key: request.data[key] for key in (
+                                "supplier", "invoice_number", "invoice_date", "amount", "department", "description"
+                            ) if key in request.data
+                        }},
+                        context=self.get_serializer_context(),
+                    )
+                    payload.is_valid(raise_exception=True)
+                    data = payload.validated_data
+                    allocation = data["allocation"]
+                    group, _, selected, _ = _resolve_villa_group_selection(request, allocation, lock=True)
+                    with pending.attachment.open("rb") as original:
+                        attachment = ContentFile(original.read(), name="invoice" + Path(pending.attachment.name).suffix.lower())
+                    shared_invoice = data["invoice_serializer"].save(attachment=attachment)
+                    charge = _post_selected_villa_charge(group, selected, allocation, invoice=shared_invoice)
+                    pending.registered_invoice = shared_invoice
+                    pending.confirmed_at = timezone.now()
+                    pending.confirmed_by = request.user
+                    pending.save(update_fields=["registered_invoice", "confirmed_at", "confirmed_by", "updated_at"])
+                    result = {"invoice": InvoiceSerializer(Invoice.objects.select_related("villa_shared_charge").get(pk=shared_invoice.pk), context=self.get_serializer_context()).data,
+                              "charge": VillaSharedChargeSerializer(charge).data}
+                    response = _villa_group_response(result)
+                    response.status_code = 201
+                    return response
                 if request.data.get('company_fuel') is True:
                     if request.data.get('ownership') != 'company' or request.data.get('special_project'):
                         raise APIValidationError('Fuel must be a company expense without a construction project.')
@@ -1330,7 +1701,12 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                 pending.confirmed_by = request.user
                 pending.save(update_fields=['registered_invoice', 'confirmed_at', 'confirmed_by', 'updated_at'])
         except ModelValidationError as exc:
+            _cleanup_failed_shared_invoice_attachment(shared_invoice)
             raise APIValidationError(getattr(exc, 'message_dict', exc.messages))
         except IntegrityError as exc:
+            _cleanup_failed_shared_invoice_attachment(shared_invoice)
             raise APIValidationError('Invoice could not be registered. Check for duplicate supplier and invoice number.') from exc
+        except Exception:
+            _cleanup_failed_shared_invoice_attachment(shared_invoice)
+            raise
         return Response(InvoiceSerializer(invoice, context=self.get_serializer_context()).data, status=201)

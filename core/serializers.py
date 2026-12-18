@@ -145,7 +145,23 @@ class ExtraCheckSerializer(ModelCleanSerializer):
         read_only_fields = ("created_at",)
 
 
+
+
+def _posted_shared_invoice(obj):
+    charge = getattr(obj, "villa_shared_charge", None)
+    return charge if charge is not None and charge.posted_at else None
+
+
+def _posted_shared_work(obj):
+    source = getattr(obj, "shared_villa_source", None)
+    if source is None or not source.charge.posted_at:
+        return None
+    return source.charge
+
+
 class WorkEntrySerializer(ModelCleanSerializer):
+    shared_charge_id = serializers.SerializerMethodField()
+    billing_scope = serializers.SerializerMethodField()
     extra_check_title = serializers.CharField(source="extra_check.title", read_only=True, default=None)
     special_project_title = serializers.CharField(source="special_project.title", read_only=True, default=None)
     ownership = serializers.ChoiceField(choices=(("company", "Company"), ("customer", "Customer")))
@@ -204,8 +220,19 @@ class WorkEntrySerializer(ModelCleanSerializer):
     def get_employee_name(self, obj):
         return str(obj.employee)
 
+    def get_shared_charge_id(self, obj):
+        charge = _posted_shared_work(obj)
+        return charge.pk if charge else None
+
+    def get_billing_scope(self, obj):
+        return "shared" if _posted_shared_work(obj) else obj.ownership
+
 
 class InvoiceSerializer(ModelCleanSerializer):
+    shared_charge_id = serializers.SerializerMethodField()
+    billing_scope = serializers.SerializerMethodField()
+    shared_allocated_amount = serializers.SerializerMethodField()
+    shared_unallocated_amount = serializers.SerializerMethodField()
     ownership = serializers.ChoiceField(choices=(("company", "Company"), ("customer", "Customer")), required=False)
     special_project_title = serializers.CharField(source="special_project.title", read_only=True, default=None)
     special_project_billing_method = serializers.CharField(source="special_project.billing_method", read_only=True, default=None)
@@ -242,6 +269,22 @@ class InvoiceSerializer(ModelCleanSerializer):
                 raise serializers.ValidationError({"ownership": "Select invoice ownership."})
             attrs["project_cost_type"] = ""
         return super().validate(attrs)
+
+
+    def get_shared_charge_id(self, obj):
+        charge = _posted_shared_invoice(obj)
+        return charge.pk if charge else None
+
+    def get_billing_scope(self, obj):
+        return "shared" if _posted_shared_invoice(obj) else obj.ownership
+
+    def get_shared_allocated_amount(self, obj):
+        charge = _posted_shared_invoice(obj)
+        return format(charge.total_amount - charge.unallocated_amount, ".2f") if charge else None
+
+    def get_shared_unallocated_amount(self, obj):
+        charge = _posted_shared_invoice(obj)
+        return format(charge.unallocated_amount, ".2f") if charge else None
 
 
 class DepartmentCostSerializer(serializers.ModelSerializer):
@@ -718,3 +761,185 @@ class EmployeeAttendanceSerializer(ModelCleanSerializer):
             return super().update(instance, validated_data)
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages) from exc
+
+
+# --------------------------------------------------
+# SHARED VILLA CHARGES / ΚΟΙΝΟΧΡΗΣΤΑ
+# --------------------------------------------------
+
+from decimal import Decimal
+from .models import VillaSharedCharge, VillaSharedAllocation
+
+
+class VillaGroupSelectionInputSerializer(serializers.Serializer):
+    # The selected villa is the anchor for discovering eligible groups.
+    # The view must apply the existing exact-name/English visibility policy.
+    house = serializers.IntegerField(min_value=1)
+    language = serializers.CharField(required=False, default="el", max_length=10)
+    name = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)
+
+
+class VillaSharedAllocationInputSerializer(VillaGroupSelectionInputSerializer):
+    group = serializers.IntegerField(min_value=1)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"))
+    method = serializers.ChoiceField(choices=VillaSharedCharge.Method.values, default="ownership")
+    house_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=False,
+        max_length=500,
+    )
+    excluded_policy = serializers.ChoiceField(
+        choices=("redistribute", "retain"), required=False
+    )
+    custom_shares = serializers.DictField(
+        child=serializers.DecimalField(
+            max_digits=7, decimal_places=3,
+            min_value=Decimal("0"), max_value=Decimal("1000"),
+        ),
+        required=False,
+    )
+
+    def validate(self, attrs):
+        ids = attrs.get("house_ids")
+        if ids is not None and len(ids) != len(set(ids)):
+            raise serializers.ValidationError({"house_ids": "Each villa may appear only once."})
+        method = attrs["method"]
+        shares = attrs.get("custom_shares")
+        if method == "custom":
+            if not shares or len(shares) > 500:
+                raise serializers.ValidationError({"custom_shares": "Enter a share for every selected villa."})
+            # DictField keys are strings. Normalize only canonical positive IDs,
+            # rejecting ambiguous keys and duplicate integer representations.
+            normalized = {}
+            for key, value in shares.items():
+                try:
+                    house_id = int(key)
+                except (TypeError, ValueError):
+                    raise serializers.ValidationError({"custom_shares": "Invalid villa ID."})
+                if house_id <= 0 or str(house_id) != key or house_id in normalized:
+                    raise serializers.ValidationError({"custom_shares": "Invalid or duplicate villa ID."})
+                normalized[house_id] = value
+            if ids is not None and set(normalized) != set(ids):
+                raise serializers.ValidationError({"custom_shares": "Enter exactly one share for each selected villa."})
+            if sum(normalized.values(), Decimal("0")) != Decimal("1000"):
+                raise serializers.ValidationError({"custom_shares": "Custom shares must total 1000."})
+            attrs["custom_shares"] = normalized
+        elif shares is not None:
+            raise serializers.ValidationError({"custom_shares": "Custom shares require custom allocation."})
+        if method != "ownership" and "excluded_policy" in attrs:
+            raise serializers.ValidationError({"excluded_policy": "This option only applies to ownership allocation."})
+        return attrs
+
+
+class VillaSharedWorkSourceInputSerializer(serializers.Serializer):
+    employee = serializers.PrimaryKeyRelatedField(queryset=Employee.objects.filter(is_active=True))
+    service = serializers.PrimaryKeyRelatedField(
+        queryset=ServiceCategory.objects.exclude(name__in=("Construction Work", "Extra Check"))
+    )
+    work_date = serializers.DateField()
+    hours = serializers.DecimalField(
+        max_digits=8, decimal_places=2, min_value=Decimal("0.01"), max_value=Decimal("24")
+    )
+    description = serializers.CharField(required=False, default="", allow_blank=True, max_length=10000)
+
+
+class VillaSharedWorkInputSerializer(serializers.Serializer):
+    allocation = VillaSharedAllocationInputSerializer()
+    entries = VillaSharedWorkSourceInputSerializer(many=True, allow_empty=False, max_length=50)
+    description = serializers.CharField(required=False, default="", allow_blank=True, max_length=10000)
+
+    def validate(self, attrs):
+        rows = attrs["entries"]
+        first = rows[0]
+        employees = [row["employee"].pk for row in rows]
+        if len(employees) != len(set(employees)):
+            raise serializers.ValidationError({"entries": "Record each employee only once per shared job."})
+        if any(row["service"].pk != first["service"].pk or row["work_date"] != first["work_date"] for row in rows):
+            raise serializers.ValidationError({"entries": "All shared work entries must use the same service and date."})
+        return attrs
+
+
+class VillaSharedInvoiceInputSerializer(serializers.Serializer):
+    # The view constructs the nested invoice object for JSON or from multipart
+    # form fields. Only the original supplier invoice is stored.
+    allocation = VillaSharedAllocationInputSerializer()
+    invoice = serializers.DictField(allow_empty=False)
+
+    def validate(self, attrs):
+        source_data = attrs["invoice"]
+        allowed = {"supplier", "invoice_number", "invoice_date", "amount", "department", "description", "attachment"}
+        # Reject special project ownership and per-villa source data rather than
+        # silently converting existing ordinary or unrelated customer invoices.
+        unexpected = set(source_data) - allowed
+        if unexpected:
+            raise serializers.ValidationError({"invoice": "Shared invoices must use the original supplier invoice fields only."})
+        total = attrs["allocation"]["amount"]
+        if "amount" in source_data:
+            amount_field = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"))
+            if amount_field.run_validation(source_data["amount"]) != total:
+                raise serializers.ValidationError({"invoice": "The original invoice amount must equal the allocation total."})
+        validated_source = InvoiceSerializer(
+            data={**source_data, "amount": total, "ownership": "company", "house": None},
+            context=self.context,
+        )
+        validated_source.is_valid(raise_exception=True)
+        # The view calls .save() only inside the same transaction as the shared
+        # charge posting service (including validation of group visibility).
+        attrs["invoice_serializer"] = validated_source
+        return attrs
+
+
+class VillaSharedAllocationSerializer(serializers.ModelSerializer):
+    """Individual posted customer ledger line. No other owners are exposed."""
+    house_name = serializers.CharField(source="house.name", read_only=True)
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    group_name = serializers.CharField(source="charge.group_name_snapshot", read_only=True)
+    kind = serializers.CharField(source="charge.kind", read_only=True)
+    charge_date = serializers.DateField(source="charge.charge_date", read_only=True)
+    description = serializers.CharField(source="charge.description", read_only=True)
+    department = serializers.IntegerField(source="charge.department_id", read_only=True)
+    department_name = serializers.CharField(source="charge.department.name", read_only=True)
+    invoice_id = serializers.IntegerField(source="charge.invoice_id", read_only=True, allow_null=True)
+    invoice_number = serializers.CharField(source="charge.invoice.invoice_number", read_only=True, default=None, allow_null=True)
+    supplier_name = serializers.CharField(source="charge.invoice.supplier.name", read_only=True, default=None, allow_null=True)
+
+    class Meta:
+        model = VillaSharedAllocation
+        fields = (
+            "id", "charge", "house", "house_name", "customer", "customer_name",
+            "group_name", "kind", "charge_date", "description", "department",
+            "department_name", "invoice_id", "invoice_number", "supplier_name", "amount",
+        )
+        read_only_fields = fields
+
+
+class VillaSharedChargeSerializer(serializers.ModelSerializer):
+    """Complete posted group result; restrict to authorized group operations."""
+    group_name = serializers.CharField(source="group_name_snapshot", read_only=True)
+    department_name = serializers.CharField(source="department.name", read_only=True)
+    allocated_amount = serializers.SerializerMethodField()
+    allocations = VillaSharedAllocationSerializer(many=True, read_only=True)
+    work_entry_ids = serializers.SerializerMethodField()
+    actual_employee_hours = serializers.SerializerMethodField()
+
+    class Meta:
+        model = VillaSharedCharge
+        fields = (
+            "id", "group", "group_name", "kind", "method", "excluded_policy",
+            "department", "department_name", "charge_date", "description", "invoice",
+            "total_amount", "allocated_amount", "unallocated_amount",
+            "allocations", "work_entry_ids", "actual_employee_hours", "posted_at",
+        )
+        read_only_fields = fields
+
+    def get_allocated_amount(self, obj):
+        return format(obj.total_amount - obj.unallocated_amount, ".2f")
+
+    def get_work_entry_ids(self, obj):
+        return [source.work_entry_id for source in obj.work_sources.all()]
+
+    def get_actual_employee_hours(self, obj):
+        # The whole job's actual hours are reported once on the parent record,
+        # not cloned onto each customer allocation or each employee row.
+        return format(sum((source.work_entry.hours for source in obj.work_sources.all()), Decimal("0")), ".2f")

@@ -32,9 +32,10 @@ from .models import (
     HouseWaterDelivery, HouseWaterBill, HouseElectricityBill,
 )
 
-from .customer_statement_export import _build_pdf, _display_date
+from .customer_statement_export import _build_pdf, _display_date, _shared_work_activity_rows
 from .material_billing import customer_movements, money as round_money
-from .services import monthly_employee_expenses, department_program_revenue, PROGRAM_DEPARTMENTS, get_month_dates
+from .services import (monthly_employee_expenses, department_program_revenue, PROGRAM_DEPARTMENTS, get_month_dates,
+                       shared_villa_allocations, _shared_split_cents)
 
 
 ZERO = Decimal("0")
@@ -481,6 +482,62 @@ def program_months(program, today):
     return result
 
 
+def _posted_shared_charges(today):
+    from django.db.models import Prefetch
+    from .models import VillaSharedCharge, VillaSharedAllocation, VillaSharedWorkSource
+    return list(
+        VillaSharedCharge.objects.filter(posted_at__isnull=False, charge_date__lte=today)
+        .select_related("department", "invoice__supplier")
+        .prefetch_related(
+            Prefetch("allocations", queryset=VillaSharedAllocation.objects.select_related("house", "customer").order_by("house_id")),
+            Prefetch("work_sources", queryset=VillaSharedWorkSource.objects.select_related("work_entry__service").order_by("pk")),
+        )
+        .order_by("charge_date", "pk")
+    )
+
+
+def _shared_source_maps(charges):
+    """Keep actual supplier documents and employee work rows unique."""
+    invoices, work_groups, employee_revenue = {}, {}, {}
+    for charge in charges:
+        if charge.kind == "invoice":
+            invoices[charge.invoice_id] = charge
+            continue
+        sources = list(charge.work_sources.all())
+        for source in sources:
+            work_groups[source.work_entry_id] = charge.group_name_snapshot
+        if not sources:
+            continue
+        billed = sum((amount(a.amount) for a in charge.allocations.all()), ZERO)
+        weights = {source.work_entry_id: amount(source.work_entry.hours) for source in sources}
+        if not sum(weights.values(), ZERO):
+            weights = {key: Decimal("1") for key in weights}
+        # Attribution is only for staff-level reporting, never an additional customer charge.
+        employee_revenue.update(_shared_split_cents(billed, weights))
+    return invoices, work_groups, employee_revenue
+
+
+def _apply_shared_customer_line(allocation, customer_info, performance=None, department=None, months=None):
+    """Attribute only the posted share to its frozen billed customer."""
+    charge = allocation.charge
+    value = amount(allocation.amount)
+    if charge.kind == "invoice":
+        customer_info["invoices"] += value
+        return
+    cost = amount(allocation.employee_cost)
+    customer_info["work_revenue"] += value
+    customer_info["employee_cost"] += cost
+    period = month_of(charge.charge_date)
+    if performance is not None:
+        performance[period]["revenue"] += value
+        performance[period]["cost"] += cost
+    if department is not None:
+        department[charge.department_id]["revenue"] += value
+        department[charge.department_id]["cost"] += cost
+    if months is not None:
+        months[period] += value
+
+
 def export_business_overview():
     today = timezone.localdate()
 
@@ -531,6 +588,10 @@ def export_business_overview():
             payment_date__lte=today
         ).select_related("supplier", "invoice")
     )
+
+    posted_charges = _posted_shared_charges(today)
+    shared_invoices_by_id, shared_work_groups, shared_entry_revenue = _shared_source_maps(posted_charges)
+    customer_shared_allocations = defaultdict(list)
 
     monthly = defaultdict(
         lambda: defaultdict(lambda: ZERO)
@@ -614,15 +675,46 @@ def export_business_overview():
         supplier_invoices[invoice.supplier_id].append(invoice)
 
         if invoice.ownership == Ownership.COMPANY:
-            monthly[period]["supplier_invoices"] += value
+            # Supplier balance above retains the full original invoice. Only
+            # the unallocated share of a posted communal invoice is operating cost.
+            shared_charge = shared_invoices_by_id.get(invoice.pk)
+            company_cost = amount(shared_charge.unallocated_amount) if shared_charge else value
+            monthly[period]["supplier_invoices"] += company_cost
             if invoice.department_id:
-                department_data[invoice.department.name]["invoices"] += value
-                department_performance[invoice.department_id][period]["cost"] += value
+                department_data[invoice.department.name]["invoices"] += company_cost
+                department_performance[invoice.department_id][period]["cost"] += company_cost
         elif invoice.ownership == Ownership.CUSTOMER and invoice.house_id:
             customer_id = invoice.house.customer_id
             customer_data[customer_id]["invoices"] += value
             villa_data[invoice.house_id]["invoices"] += value
             customer_invoices[customer_id].append(invoice)
+
+    # The original work and invoice loops already count each physical source once.
+    # Shared allocations supply only customer attribution and earned service revenue.
+    for charge in posted_charges:
+        period = month_of(charge.charge_date)
+        sources = list(charge.work_sources.all()) if charge.kind == "work" else []
+        service = sources[0].work_entry.service.name if sources else "Shared work"
+        for allocation in charge.allocations.all():
+            cid, hid = allocation.customer_id, allocation.house_id
+            value = amount(allocation.amount)
+            customer_shared_allocations[cid].append(allocation)
+            _apply_shared_customer_line(allocation, customer_data[cid])
+            if charge.kind == "invoice":
+                villa_data[hid]["invoices"] += value
+                continue
+            cost = amount(allocation.employee_cost)
+            monthly[period]["work_revenue"] += value
+            villa_data[hid]["work_revenue"] += value
+            villa_data[hid]["employee_cost"] += cost
+            # Move the attributed cost out of the unassigned villa bucket.
+            # Company totals and original employee cost remain unchanged.
+            villa_data[None]["employee_cost"] -= cost
+            department_data[charge.department.name]["revenue"] += value
+            department_performance[charge.department_id][period]["revenue"] += value
+            service_data[service]["revenue"] += value
+        for source in sources:
+            employee_data[source.work_entry.employee_id]["revenue"] += shared_entry_revenue.get(source.work_entry_id, ZERO)
 
     for program in programs:
         if not program.house_id:
@@ -891,19 +983,19 @@ def export_business_overview():
         ("heading", "Financial interpretation", None),
         (
             "text", "",
-            "Revenue includes recorded work-entry customer charges "
+            "Revenue includes individual and shared work customer charges, "
             "monthly villa-program revenue and material sales. Recorded gross margin "
             "subtracts employee work-entry costs. The result after "
-            "invoices also subtracts company-owned supplier invoice expenses. "
+            "invoices also subtracts company-owned supplier invoice expenses and the unreimbursed portion of shared invoices. "
             "The result also subtracts IKA, gifts, fuel and other department costs. "
             "These are management calculations, not audited profit."
         ),
         (
             "text", "",
             "Customer account balances additionally include "
-            "villa-linked supplier invoices, matching the dashboard. "
-            "These invoice amounts are not counted again as company "
-            "revenue or operating expenses. All customer payments reduce the combined customer account balance."
+            "villa-linked supplier invoices and posted shared invoice allocations. "
+            "Reimbursed invoice amounts are not counted again as company "
+            "revenue or operating expenses. These management balances use recorded amounts before any statement VAT adjustment. All customer payments reduce the combined customer account balance."
         ),
     ]
 
@@ -947,18 +1039,18 @@ def export_business_overview():
             [
                 "Date", "Customer", "Villa",
                 "Employee", "Service", "Hours",
-                "Description", "Charge", "Cost"
+                "Description", "Attributed revenue", "Cost"
             ],
             [
                 (
                     w.work_date,
-                    w.house.customer.name if w.house_id and w.house.customer_id else "Company",
-                    w.house.name if w.house_id else "—",
+                    "Shared group" if w.pk in shared_work_groups else (w.house.customer.name if w.house_id and w.house.customer_id else "Company"),
+                    shared_work_groups.get(w.pk, w.house.name if w.house_id else "—"),
                     str(w.employee),
                     w.service.name,
                     w.hours,
                     w.description,
-                    money(w.customer_charge),
+                    money(amount(w.customer_charge) + shared_entry_revenue.get(w.pk, ZERO)),
                     money(w.employee_cost),
                 )
                 for w in works
@@ -1016,6 +1108,7 @@ def export_business_overview():
                 customer_programs[cid],
                 customer_payment_records[cid],
                 today,
+                shared_allocations=customer_shared_allocations[cid],
             )
 
             archive.writestr(
@@ -1041,8 +1134,20 @@ def export_business_overview():
                         money(w.customer_charge),
                     )
                     for w in customer_works[cid]
+                ] + [
+                    (row[0], row[1], "Shared team", row[2], row[3], row[4], row[5])
+                    for row in _shared_work_activity_rows(customer_shared_allocations[cid])
                 ],
             )
+
+            if customer_shared_allocations[cid]:
+                pdf_table(
+                    archive, f"{folder}/Shared_Charges.pdf",
+                    ["Date", "Group", "Villa", "Type", "Reference", "Allocated charge"],
+                    [(a.charge.charge_date, a.charge.group_name_snapshot, a.house.name,
+                      a.charge.get_kind_display(), a.charge.invoice.invoice_number if a.charge.invoice_id else "Shared work",
+                      money(a.amount)) for a in customer_shared_allocations[cid]],
+                )
 
             add_customer_files(archive, folder, owned_villas, customer_invoices[cid], today)
 
@@ -1123,7 +1228,7 @@ def export_business_overview():
                     (
                         i.invoice_date,
                         i.invoice_number,
-                        i.house.name if i.house_id else "General",
+                        shared_invoices_by_id[i.pk].group_name_snapshot if i.pk in shared_invoices_by_id else (i.house.name if i.house_id else "General"),
                         i.department.name,
                         money(i.amount),
                         i.description,
@@ -1190,7 +1295,7 @@ def export_business_overview():
             for work in employee_works[eid]:
                 employee_months[
                     month_of(work.work_date)
-                ] += amount(work.customer_charge)
+                ] += amount(work.customer_charge) + shared_entry_revenue.get(work.pk, ZERO)
 
             archive.writestr(
                 f"{folder}/Staff_Summary.pdf",
@@ -1203,12 +1308,12 @@ def export_business_overview():
                             "text", "",
                             f"Entries: {info['entries']}. "
                             f"Hours: {info['hours']}. "
-                            f"Revenue including allocated subscriptions: {money(info['revenue'])}. "
+                            f"Revenue including allocated subscriptions and shared work: {money(info['revenue'])}. "
                             f"Recorded work cost: {money(info['cost'])}. "
                             f"IKA, gifts and fuel: {money(info['overhead'])}. "
                             f"Net operating profit: {money(info['revenue'] - info['cost'] - info['overhead'])}."
                         ),
-                        ("heading", "Monthly revenue including allocated subscriptions", None),
+                        ("heading", "Monthly attributed revenue", None),
                         (
                             "chart", "",
                             sorted(employee_months.items())[-12:]
@@ -1235,12 +1340,12 @@ def export_business_overview():
                 [
                     (
                         w.work_date,
-                        w.house.customer.name if w.house_id and w.house.customer_id else "Company",
-                        w.house.name if w.house_id else "—",
+                        "Shared group" if w.pk in shared_work_groups else (w.house.customer.name if w.house_id and w.house.customer_id else "Company"),
+                        shared_work_groups.get(w.pk, w.house.name if w.house_id else "—"),
                         w.service.name,
                         w.hours,
                         w.description,
-                        money(w.customer_charge),
+                        money(amount(w.customer_charge) + shared_entry_revenue.get(w.pk, ZERO)),
                         money(w.employee_cost),
                     )
                     for w in employee_works[eid]
@@ -1337,7 +1442,7 @@ def export_business_overview():
                     ("heading", "Revenue", None),
                     (
                         "text", "",
-                        "Revenue is recorded work-entry customer charges "
+                        "Revenue is recorded individual and shared work customer charges "
                         "plus full-month villa-program charges and material sales."
                     ),
                     ("heading", "Gross margin", None),
@@ -1350,15 +1455,15 @@ def export_business_overview():
                     (
                         "text", "",
                         "The calculated result also subtracts "
-                        "company-owned supplier invoice expenses, IKA, gifts, fuel and other department costs. This is not "
+                        "company-owned supplier invoice expenses, unallocated shared invoice amounts, IKA, gifts, fuel and other department costs. This is not "
                         "a complete accounting net profit."
                     ),
                     ("heading", "Customer balances", None),
                     (
                         "text", "",
-                        "Customer balances include villa-linked "
-                        "supplier invoices, matching the dashboard. "
-                        "These are not counted again as business revenue."
+                        "Customer balances include villa-linked supplier invoices and posted shared invoice allocations. "
+                        "These reimbursements are not counted again as business revenue. "
+                        "The overview uses recorded amounts before statement VAT adjustments."
                     ),
                     ("heading", "Reporting limitations", None),
                     (
@@ -1423,6 +1528,14 @@ def build_customer_financial_analysis(customer, today=None):
             bucket["cost"] += cost
     for invoice in Invoice.objects.filter(ownership=Ownership.CUSTOMER, house__customer=customer, invoice_date__lte=today):
         info["invoices"] += amount(invoice.amount)
+    shared_months = defaultdict(lambda: ZERO)
+    shared_work_periods = set()
+    for allocation in shared_villa_allocations(customer_id=cid, end=today).select_related("charge"):
+        _apply_shared_customer_line(
+            allocation, info, customer_performance[cid], customer_department[cid], shared_months
+        )
+        if allocation.charge.kind == "work":
+            shared_work_periods.add(month_of(allocation.charge.charge_date))
     for program in VillaProgram.objects.filter(house_id__in=house_ids).select_related("house"):
         months = program_months(program, today)
         if months:
@@ -1448,6 +1561,7 @@ def build_customer_financial_analysis(customer, today=None):
         customer_department[cid][did]["cost"] += amount(value)
     # Allocations must use company-wide employee hours to preserve original shares.
     periods = {month_of(day) for day in WorkEntry.objects.filter(house_id__in=house_ids, work_date__lte=today, hours__gt=0).values_list("work_date", flat=True)}
+    periods.update(shared_work_periods)
     for period in sorted(periods):
         year, month = map(int, period.split("-"))
         for (hid, did), (ika, gas) in monthly_employee_expenses(year, month).items():
@@ -1526,6 +1640,8 @@ def build_customer_financial_analysis(customer, today=None):
     margin = totals["revenue"] - totals["cost"]
 
     customer_months = defaultdict(lambda: ZERO, customer_material_months[cid])
+    for period, value in shared_months.items():
+        customer_months[period] += value
 
     for work in customer_works[cid]:
         customer_months[month_of(work.work_date)] += (
@@ -1552,10 +1668,10 @@ def build_customer_financial_analysis(customer, today=None):
                 ("heading", "Account balance", None),
                 (
                     "text", "",
-                    f"Villa-linked invoices: "
+                    f"Individual and shared invoice reimbursements: "
                     f"{money(info['invoices'])}. "
                     f"Customer payments received: {money(info['paid'])}. "
-                    f"Balance: "
+                    f"Recorded balance (before statement VAT adjustments): "
                     f"{money(revenue + info['additional'] + info['invoices'] - info['paid'])}."
                 ),
                 ("heading", "Monthly revenue", None),

@@ -33,6 +33,218 @@ def money(value):
     )
 
 
+# --------------------------------------------------
+# SHARED VILLA CHARGES
+# --------------------------------------------------
+
+from fractions import Fraction
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from .models import VillaGroup, VillaSharedCharge, VillaSharedAllocation, VillaSharedWorkSource
+
+
+def _shared_split_cents(amount, weights):
+    """Exact largest-remainder split. Zero is reserved as the overhead bucket."""
+    if amount < ZERO or money(amount) != amount:
+        raise ValidationError("Enter a non-negative amount in whole cents.")
+    fractions = {key: Fraction(weight) for key, weight in weights.items()}
+    if not fractions or any(value < 0 for value in fractions.values()):
+        raise ValidationError("Use non-negative allocation shares.")
+    total = sum(fractions.values(), Fraction(0))
+    if total <= 0:
+        raise ValidationError("The allocation basis must have a positive total.")
+    cents = int(amount * 100)
+    exact = {key: cents * weight / total for key, weight in fractions.items()}
+    rounded = {key: value.numerator // value.denominator for key, value in exact.items()}
+    order = sorted(exact, key=lambda key: (-(exact[key] - rounded[key]), key))
+    for key in order[:cents - sum(rounded.values())]:
+        rounded[key] += 1
+    return {key: money(Decimal(value) / 100) for key, value in rounded.items()}
+
+
+def _fraction_money(value):
+    """Round a Fraction to cents, half up, without intermediate rounding."""
+    cents = abs(value * 100)
+    rounded = (2 * cents.numerator + cents.denominator) // (2 * cents.denominator)
+    return money(Decimal(-rounded if value < 0 else rounded) / 100)
+
+
+def calculate_shared_villa_distribution(group, house_ids, amount, *,
+                                       method="ownership", excluded_policy="", custom_shares=None):
+    """Recompute the allocation on the server; do not trust browser charge amounts."""
+    if not group.pk or not group.is_active:
+        raise ValidationError("Select an active villa group.")
+    amount = Decimal(amount)
+    if not amount.is_finite() or amount < ZERO or money(amount) != amount or amount >= Decimal("10000000000"):
+        raise ValidationError("Enter a valid non-negative charge with at most two decimal places.")
+    group_ids = set(group.get_houses().values_list("pk", flat=True))
+    provided = list(group_ids if house_ids is None else house_ids)
+    selected_ids = set(provided)
+    if not selected_ids or len(selected_ids) > 500 or len(provided) != len(selected_ids):
+        raise ValidationError("Select between one and 500 distinct villas.")
+    if House.objects.filter(pk__in=selected_ids, customer__isnull=False,
+                            is_company_property=False).count() != len(selected_ids):
+        raise ValidationError("Select valid customer villas.")
+    if method not in VillaSharedCharge.Method.values:
+        raise ValidationError("Select a valid allocation method.")
+    if excluded_policy and (method != "ownership" or excluded_policy not in ("retain", "redistribute")):
+        raise ValidationError("Select a valid excluded-villa policy.")
+    if method != "custom" and custom_shares is not None:
+        raise ValidationError("Custom shares require custom allocation.")
+    unallocated = ZERO
+    if method == "ownership":
+        if selected_ids - group_ids:
+            raise ValidationError("Use equal or custom allocation when adding villas outside the group.")
+        original = group.get_ownership_weights()
+        if set(original) != group_ids:
+            raise ValidationError("Group membership changed. Refresh and try again.")
+        if group_ids - selected_ids and not excluded_policy:
+            raise ValidationError("Choose whether excluded shares are retained or redistributed.")
+        weights = {pk: original[pk] for pk in selected_ids}
+        if excluded_policy == "retain":
+            basis = sum(original.values(), Decimal("0"))
+            full = _shared_split_cents(amount, original)
+            amounts = {pk: full[pk] for pk in selected_ids}
+            unallocated = amount - sum(amounts.values(), ZERO)
+        else:
+            basis = sum(weights.values(), Decimal("0"))
+            amounts = _shared_split_cents(amount, weights)
+    elif method == "equal":
+        weights = {pk: Decimal("1") for pk in selected_ids}
+        basis = sum(weights.values(), Decimal("0"))
+        amounts = _shared_split_cents(amount, weights)
+    else:
+        if custom_shares is None or set(custom_shares) != selected_ids:
+            raise ValidationError("Enter exactly one custom share for every selected villa.")
+        weights = {pk: Decimal(share) for pk, share in custom_shares.items()}
+        for weight in weights.values():
+            if (not weight.is_finite() or not ZERO <= weight <= Decimal("1000")
+                    or weight.quantize(Decimal("0.001")) != weight):
+                raise ValidationError("Enter ownership shares between zero and 1000, with at most three decimals.")
+        basis = sum(weights.values(), Decimal("0"))
+        if basis != Decimal("1000"):
+            raise ValidationError("Custom shares must total 1000.")
+        amounts = _shared_split_cents(amount, weights)
+    return {"amounts": amounts, "weights": weights, "basis": basis, "unallocated": unallocated}
+
+
+@transaction.atomic
+def post_villa_shared_charge(*, group, house_ids, amount, method="ownership", excluded_policy="",
+                            custom_shares=None, invoice=None, work_entries=None, description=""):
+    """Internal posting primitive. Call with source creation and refresh scheduling in
+    the same outer transaction. No public endpoint is enabled by this function.
+    """
+    group = VillaGroup.objects.select_for_update().get(pk=group.pk)
+    # Lock linked plot templates too; admin edits save their parent record first.
+    list(VillaGroup.objects.select_for_update().filter(
+        pk__in=group.plot_links.values_list("plot_group_id", flat=True)
+    ).order_by("pk"))
+    work_entries = list(work_entries or [])
+    if bool(invoice) == bool(work_entries):
+        raise ValidationError("Supply one original invoice or a set of original work entries.")
+    distribution = calculate_shared_villa_distribution(
+        group, house_ids, amount, method=method, excluded_policy=excluded_policy, custom_shares=custom_shares
+    )
+    selected_ids = set(distribution["amounts"])
+    houses = {house.pk: house for house in House.objects.select_for_update().filter(pk__in=selected_ids).order_by("pk")}
+    if len(houses) != len(selected_ids) or any(
+        h.is_company_property or not h.customer_id for h in houses.values()
+    ):
+        raise ValidationError("A villa changed. Refresh and try again.")
+
+    if invoice:
+        invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        if VillaSharedCharge.objects.filter(invoice=invoice).exists():
+            raise ValidationError("This supplier invoice already belongs to a shared charge.")
+        if (invoice.ownership != Ownership.COMPANY or invoice.house_id or invoice.special_project_id
+                or invoice.amount != Decimal(amount)):
+            raise ValidationError("The original supplier invoice must be unassigned and match the total amount.")
+        kind = VillaSharedCharge.Kind.INVOICE
+        department_id, day = invoice.department_id, invoice.invoice_date
+        wages = ZERO
+        description = description or invoice.description
+        sources = []
+    else:
+        source_ids = [entry.pk for entry in work_entries]
+        if None in source_ids or len(source_ids) != len(set(source_ids)):
+            raise ValidationError("Select distinct saved employee work entries.")
+        sources = list(WorkEntry.objects.select_for_update().filter(pk__in=source_ids).order_by("pk"))
+        if len(sources) != len(source_ids) or VillaSharedWorkSource.objects.filter(work_entry_id__in=source_ids).exists():
+            raise ValidationError("A work entry is missing or already shared.")
+        first = sources[0]
+        if len({entry.employee_id for entry in sources}) != len(sources):
+            raise ValidationError("Record each employee only once per shared job.")
+        if any(entry.ownership != Ownership.COMPANY or entry.house_id or entry.special_project_id
+               or entry.extra_check_id or entry.is_special or entry.work_date != first.work_date
+               or entry.service_id != first.service_id for entry in sources):
+            raise ValidationError("Use ordinary unassigned work for the same date and service.")
+        kind = VillaSharedCharge.Kind.WORK
+        department_id, day = first.service.department_id, first.work_date
+        wages = sum((entry.employee_cost for entry in sources), ZERO)
+        description = description or first.description
+
+    weights = distribution["weights"]
+    basis = distribution["basis"]
+    cost_weights = dict(weights)
+    remainder = basis - sum(weights.values(), Decimal("0"))
+    if remainder:
+        cost_weights[0] = remainder
+    cost_allocations = _shared_split_cents(money(wages), cost_weights)
+    charge = VillaSharedCharge.objects.create(
+        group=group, group_name_snapshot=group.name, kind=kind, method=method,
+        excluded_policy=excluded_policy, department_id=department_id, charge_date=day,
+        invoice=invoice, description=description, total_amount=amount,
+        unallocated_amount=distribution["unallocated"], basis_total=basis,
+    )
+    for entry in sources:
+        VillaSharedWorkSource.objects.create(charge=charge, work_entry=entry)
+    for pk in sorted(selected_ids):
+        VillaSharedAllocation.objects.create(
+            charge=charge, house=houses[pk], customer_id=houses[pk].customer_id,
+            amount=distribution["amounts"][pk], basis_weight=weights[pk],
+            employee_cost=cost_allocations[pk],
+        )
+    charge.posted_at = timezone.now()
+    charge.save(update_fields=["posted_at"])
+    return charge
+
+
+def shared_villa_allocations(*, house_ids=None, customer_id=None, start=None, end=None,
+                            department=None):
+    """Posted customer-ledger lines; use the frozen billed customer, not today's owner."""
+    qs = VillaSharedAllocation.objects.filter(charge__posted_at__isnull=False)
+    if house_ids is not None:
+        qs = qs.filter(house_id__in=house_ids)
+    if customer_id is not None:
+        qs = qs.filter(customer_id=customer_id)
+    if start is not None:
+        qs = qs.filter(charge__charge_date__gte=start)
+    if end is not None:
+        qs = qs.filter(charge__charge_date__lte=end)
+    if department is not None:
+        qs = qs.filter(charge__department=department)
+    return qs
+
+
+def shared_villa_totals(house_ids=None, start=None, end=None, *, department=None):
+    qs = shared_villa_allocations(house_ids=house_ids, start=start, end=end, department=department)
+    result = qs.aggregate(
+        work_revenue=Sum("amount", filter=Q(charge__kind="work")),
+        invoice_expenses=Sum("amount", filter=Q(charge__kind="invoice")),
+        employee_cost=Sum("employee_cost"),
+    )
+    return {key: money(value) for key, value in result.items()}
+
+
+def shared_unallocated_invoice_cost(start, end, *, department=None):
+    qs = VillaSharedCharge.objects.filter(
+        kind=VillaSharedCharge.Kind.INVOICE, posted_at__isnull=False, charge_date__range=(start, end)
+    )
+    if department is not None:
+        qs = qs.filter(department=department)
+    return money(qs.aggregate(total=Sum("unallocated_amount"))["total"])
+
+
 def extra_check_total(house_ids=None, start=None, end=None, *, department=None):
     """Count each visit fee once; attribute to the first linked work entry's department."""
     checks = ExtraCheck.objects.filter(house__is_company_property=False, house__customer__isnull=False)
@@ -161,18 +373,40 @@ def monthly_employee_expenses(year, month):
         costs.setdefault(key, [ZERO, ZERO])[1] += row.price_total
     allocations = {}
     for (employee_id, department_id), amounts in costs.items():
-        groups = list(WorkEntry.objects.filter(employee_id=employee_id, work_date__range=(start, end), hours__gt=0).values("house_id", "service__department_id").annotate(weight=Sum("hours")).order_by("house_id", "service__department_id"))
+        entries = WorkEntry.objects.filter(employee_id=employee_id, work_date__range=(start, end), hours__gt=0)
+        groups = list(entries.filter(shared_villa_source__charge__posted_at__isnull=True).values("house_id", "service__department_id").annotate(weight=Sum("hours")).order_by("house_id", "service__department_id"))
+        shared_entries = list(entries.filter(shared_villa_source__charge__posted_at__isnull=False)
+                              .select_related("shared_villa_source__charge", "service")
+                              .prefetch_related("shared_villa_source__charge__allocations"))
+        if shared_entries:
+            weights = {(g["house_id"], g["service__department_id"]): Fraction(g["weight"]) for g in groups}
+            for entry in shared_entries:
+                charge = entry.shared_villa_source.charge
+                hours = Fraction(entry.hours)
+                used = Fraction(0)
+                for allocation in charge.allocations.all():
+                    weight = hours * Fraction(allocation.basis_weight) / Fraction(charge.basis_total)
+                    key = (allocation.house_id, entry.service.department_id)
+                    weights[key] = weights.get(key, Fraction(0)) + weight
+                    used += weight
+                if used < hours:
+                    key = (None, entry.service.department_id)
+                    weights[key] = weights.get(key, Fraction(0)) + hours - used
+            groups = [{"house_id": h, "service__department_id": d, "weight": weight}
+                      for (h, d), weight in sorted(weights.items(), key=lambda item: (item[0][0] is None, item[0][0] or 0, item[0][1] or 0))
+                      if weight > 0]
         if not groups:
             groups = [{"house_id": None, "service__department_id": department_id, "weight": Decimal(1)}]
         total = sum(g["weight"] for g in groups)
-        cumulative = ZERO
+        cumulative = Fraction(0) if shared_entries else ZERO
         previous = [ZERO, ZERO]
         for g in groups:
             cumulative += g["weight"]
             key = (g["house_id"], g["service__department_id"] or department_id)
             bucket = allocations.setdefault(key, [ZERO, ZERO])
             for i, amount in enumerate(amounts):
-                current = money(amount * cumulative / total)
+                current = (_fraction_money(Fraction(amount) * cumulative / total)
+                           if shared_entries else money(amount * cumulative / total))
                 bucket[i] += current - previous[i]
                 previous[i] = current
     return allocations
@@ -187,7 +421,7 @@ def allocated_employee_expenses(year, month, house=None, department=None, alloca
 
 
 def company_invoice_queryset(queryset):
-    return queryset.filter(ownership=Ownership.COMPANY)
+    return queryset.filter(ownership=Ownership.COMPANY, villa_shared_charge__posted_at__isnull=True)
 
 
 def get_company_monthly_costs(year, month):
@@ -199,7 +433,7 @@ def get_company_monthly_costs(year, month):
     end = min(end, timezone.localdate())
     ika, gas = allocated_employee_expenses(year, month)
     wages = money(WorkEntry.objects.filter(work_date__range=(start, end)).aggregate(v=Sum("employee_cost"))["v"])
-    invoices = money(company_invoice_queryset(Invoice.objects.filter(invoice_date__range=(start, end))).aggregate(v=Sum("amount"))["v"])
+    invoices = money(company_invoice_queryset(Invoice.objects.filter(invoice_date__range=(start, end))).aggregate(v=Sum("amount"))["v"]) + shared_unallocated_invoice_cost(start, end)
     other = money(DepartmentCost.objects.filter(cost_date__range=(start, end)).aggregate(v=Sum("amount"))["v"])
     return {"employee_cost": wages, "ika_cost": ika, "gas_cost": gas, "company_invoice_cost": invoices, "other_department_cost": other, "total_cost": money(wages + ika + gas + invoices + other)}
 
@@ -255,9 +489,10 @@ def refresh_villa_month(house, year, month, *, allocations=None):
         expenses=Sum("amount"),
     )
 
-    work_revenue = money(work["revenue"]) + extra_check_total([house.pk], period_start, period_end)
-    employee_cost = money(work["employee_cost"])
-    invoice_expenses = money(invoices["expenses"])
+    shared = shared_villa_totals([house.pk], period_start, period_end)
+    work_revenue = money(work["revenue"]) + extra_check_total([house.pk], period_start, period_end) + shared["work_revenue"]
+    employee_cost = money(work["employee_cost"]) + shared["employee_cost"]
+    invoice_expenses = money(invoices["expenses"]) + shared["invoice_expenses"]
 
     ika_cost, gas_cost = allocated_employee_expenses(year, month, house=house, allocations=allocations)
     company_invoice_cost = ZERO  # Company invoices have no villa.
@@ -416,6 +651,9 @@ def rebuild_villa_financial_summaries(house):
         earliest = model.objects.filter(house=house).aggregate(v=Min(field))["v"]
         if earliest:
             first_month = min(first_month, earliest.replace(day=1))
+    earliest_shared = shared_villa_allocations(house_ids=[house.pk]).aggregate(v=Min("charge__charge_date"))["v"]
+    if earliest_shared:
+        first_month = min(first_month, earliest_shared.replace(day=1))
     current_month = first_month
     years = set()
 
@@ -483,9 +721,14 @@ def refresh_department_month(
         expenses=Sum("amount"),
     )
 
-    work_revenue = money(work["revenue"]) + extra_check_total([house.pk] if house is not None else None, period_start, period_end, department=department)
+    shared = shared_villa_totals([house.pk] if house is not None else None, period_start, period_end, department=department)
+    work_revenue = money(work["revenue"]) + extra_check_total([house.pk] if house is not None else None, period_start, period_end, department=department) + shared["work_revenue"]
     employee_cost = money(work["employee_cost"])
     invoice_expenses = money(invoices["expenses"])
+    if house is not None:
+        employee_cost += shared["employee_cost"]
+        invoice_expenses += shared["invoice_expenses"]
+    # Department-wide wage and invoice totals already contain each original source once.
 
     # Customer invoices are reimbursements; only company invoices
     # contribute to operating costs.
@@ -497,6 +740,8 @@ def refresh_department_month(
     total_revenue = work_revenue + program_revenue
     ika_cost, gas_cost = allocated_employee_expenses(year, month, house=house, department=department, allocations=allocations)
     company_invoice_cost = money(company_invoice_queryset(invoice_queryset).aggregate(v=Sum("amount"))["v"])
+    if house is None:
+        company_invoice_cost += shared_unallocated_invoice_cost(period_start, period_end, department=department)
     total_cost = employee_cost + ika_cost + gas_cost + company_invoice_cost + other_department_cost
     gross_margin = money(total_revenue - total_cost)
 
@@ -630,6 +875,10 @@ def rebuild_department_financial_summaries(department):
         for p in VillaProgram.objects.filter(program_type=kind, house__is_company_property=False, house__customer__isnull=False).select_related("house"):
             possible_starts.append(p.start_date or timezone.localdate(p.house.created_at))
             program_houses.add(p.house_id)
+    shared_allocations = shared_villa_allocations(department=department)
+    shared_start = shared_allocations.aggregate(v=Min("charge__charge_date"))["v"]
+    if shared_start:
+        possible_starts.append(shared_start)
     if not possible_starts:
         return
 
@@ -662,6 +911,7 @@ def rebuild_department_financial_summaries(department):
     house_ids.update(invoice_house_ids)
     house_ids.update(old_summary_house_ids)
     house_ids.update(program_houses)
+    house_ids.update(shared_allocations.values_list("house_id", flat=True))
     house_ids.update(DepartmentCost.objects.filter(department=department, house__isnull=False).values_list("house_id", flat=True))
 
     houses = House.objects.filter(
@@ -780,4 +1030,3 @@ def compare_house_water_costs(house):
 
 def ika_accrued_cost(record, today=None):
     return money(record.amount) if record.period and record.period <= (today or timezone.localdate()) else ZERO
-

@@ -18,6 +18,7 @@ from .models import (
     WorkEntry,
     ExtraCheck,
     Invoice,
+    VillaSharedCharge,
     VillaProgram,
     StorageMovement, DepartmentCost,
     VillaFinancialSummary, DepartmentFinancialSummary,
@@ -25,6 +26,7 @@ from .models import (
 
 from .services import (
     monthly_employee_expenses, get_month_dates,
+    shared_villa_allocations,
     PROGRAM_DEPARTMENTS, rebuild_department_financial_summaries,
     refresh_villa_month,
     refresh_villa_year,
@@ -380,6 +382,12 @@ def _refresh_month(period):
     invoices = Invoice.objects.filter(invoice_date__range=(start, end))
     pairs = set(work.values_list("house_id", "service__department_id"))
     pairs.update(invoices.values_list("house_id", "department_id"))
+    # The original shared source has no villa. The posted allocation rows
+    # identify every actual recipient, including villas with no other activity.
+    pairs.update(
+        shared_villa_allocations(start=start, end=end)
+        .values_list("house_id", "charge__department_id")
+    )
     pairs.update(DepartmentCost.objects.filter(cost_date__range=(start, end)).values_list("house_id", "department_id"))
     pairs.update((h, None) for h in ExtraCheck.objects.filter(check_date__range=(start, end)).values_list("house_id", flat=True))
     pairs.update(allocations)
@@ -569,3 +577,20 @@ def update_extra_check_finances(sender, instance, **kwargs):
 @receiver(post_delete, sender=ExtraCheck)
 def delete_extra_check_finances(sender, instance, **kwargs):
     refresh_company_gas_period(instance.check_date)
+
+
+# --------------------------------------------------
+# POSTED SHARED VILLA CHARGES
+# --------------------------------------------------
+
+@receiver(post_save, sender=VillaSharedCharge, dispatch_uid="core.shared_villa_charge_finances")
+def update_shared_villa_charge_finances(sender, instance, **kwargs):
+    if kwargs.get("raw", False) or not instance.posted_at:
+        return
+    # The posting service saves the allocations before setting posted_at.
+    # This append-only request is written in the same DB transaction as
+    # the complete ledger entry, so a failed submission cannot leave a
+    # refresh request behind. The existing worker refreshes the entire
+    # affected month, including every villa and associated department.
+    # Do not use on_commit here: queue creation must be atomic with posting.
+    refresh_company_gas_period(instance.charge_date)
