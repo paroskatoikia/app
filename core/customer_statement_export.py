@@ -33,7 +33,7 @@ from .models import (
 )
 
 from .material_billing import material_groups, material_total
-from .services import extra_check_total, shared_villa_allocations
+from .services import extra_check_total
 
 D = lambda value: Decimal(str(value or '0'))
 EURO = lambda value: f"{D(value):,.2f} EUR"
@@ -202,75 +202,6 @@ def _extra_check_rows(villa_ids, start, cutoff):
 def _extra_row_total(rows):
     return sum((D(r[-1].replace(" EUR", "").replace(",", "")) for r in rows if r[2].startswith("Extra Check - ") and r[3] == "Flat fee"), D(0))
 
-def _customer_shared_allocations(customer, start=None, end=None):
-    """Use the customer recorded when each share was posted, never current group membership."""
-    from django.db.models import Prefetch
-    from .models import VillaSharedWorkSource
-    return list(
-        shared_villa_allocations(customer_id=customer.pk, start=start, end=end)
-        .select_related("house", "charge", "charge__department", "charge__invoice__supplier")
-        .prefetch_related(Prefetch(
-            "charge__work_sources",
-            queryset=VillaSharedWorkSource.objects.select_related("work_entry__service").order_by("pk"),
-        ))
-        .order_by("charge__charge_date", "charge_id", "house_id")
-    )
-
-
-def _shared_statement_totals(allocations):
-    work = sum((D(a.amount) for a in allocations if a.charge.kind == "work"), D(0))
-    invoices = sum((D(a.amount) for a in allocations if a.charge.kind == "invoice"), D(0))
-    return work, invoices
-
-
-def _shared_work_activity_rows(allocations):
-    """One billed share per villa; display whole-job hours only once per customer/job."""
-    rows = []
-    seen = set()
-    # Match the final activity table ordering so the first displayed row for
-    # a shared job carries its group hours, even for multiple owned villas.
-    for allocation in sorted(allocations, key=lambda a: (
-        a.charge.charge_date, a.house.name, a.charge.pk, a.house_id
-    )):
-        charge = allocation.charge
-        if charge.kind != "work":
-            continue
-        sources = list(charge.work_sources.all())
-        service = sources[0].work_entry.service.name if sources else charge.department.name
-        hours = sum((D(source.work_entry.hours) for source in sources), D(0))
-        units = f"{hours:,.2f} h (group)".replace(".00 h", " h") if charge.pk not in seen else "Same job"
-        seen.add(charge.pk)
-        details = f"{charge.group_name_snapshot} — allocated share"
-        if charge.description:
-            details += f"\n{charge.description}"
-        rows.append((charge.charge_date.isoformat(), allocation.house.name,
-                     "Shared work - " + service, units, details, EURO(allocation.amount)))
-    return rows
-
-
-def _shared_invoice_items(allocations):
-    """Customer-specific reimbursements, deliberately never the original full invoice amount."""
-    items = []
-    for allocation in allocations:
-        charge = allocation.charge
-        if charge.kind != "invoice":
-            continue
-        invoice = charge.invoice
-        details = f"Shared expense — {charge.group_name_snapshot}; {invoice.supplier.name}"
-        if charge.description:
-            details += f"\n{charge.description}"
-        items.append((invoice.invoice_number, charge.charge_date.isoformat(),
-                      allocation.house.name, D(allocation.amount), details))
-    return items
-
-
-def _show_statement_villa(villas, allocations):
-    # A historical allocation still belongs to the original billed customer even
-    # if ownership changed; show its villa name without expanding ordinary queries.
-    current = {villa.pk for villa in villas or []}
-    return len(current) > 1 or any(a.house_id not in current for a in allocations)
-
-
 def _customer_check_activity(villa_ids, start, cutoff):
     """Report-only activity rows; never create WorkEntry or add billable charges.
 
@@ -336,10 +267,7 @@ def _customer_check_activity(villa_ids, start, cutoff):
     return sorted(activities, key=lambda row: (row[0], row[1], row[2]))
 
 
-def _build_pdf(customer, villas, works, invoices, programs, payments, today, shared_allocations=None):
-    if shared_allocations is None:
-        shared_allocations = _customer_shared_allocations(customer, end=today)
-    shared_work, shared_invoices = _shared_statement_totals(shared_allocations)
+def _build_pdf(customer, villas, works, invoices, programs, payments, today):
     regular, bold = _font_names()
     buffer = BytesIO()
     doc = BaseDocTemplate(buffer, pagesize=A4, leftMargin=48, rightMargin=48,
@@ -368,10 +296,10 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today, sha
              Paragraph(escape(customer.name), ParagraphStyle('customer', parent=h2, fontSize=16, spaceBefore=0)),
              Paragraph(f'Prepared {today:%d/%m/%Y}  |  All amounts in EUR  |  Through {today:%d/%m/%Y}', muted)]
 
-    work_total = sum((D(w.customer_charge) for w in works), Decimal('0')) + shared_work
+    work_total = sum((D(w.customer_charge) for w in works), Decimal('0'))
     material_items = material_groups([v.pk for v in villas], cutoff=today)
     additional_total = sum((D(w.additional_charges) for w in works), Decimal('0')) + sum((value for _, value in material_items), D(0))
-    invoice_total = sum((D(i.amount) for i in invoices), Decimal('0')) + shared_invoices
+    invoice_total = sum((D(i.amount) for i in invoices), Decimal('0'))
     program_total = sum((D(p.price) * _month_count(p, today) for p in programs), Decimal('0'))
     invoice_ids = {i.pk for i in invoices}
     paid = sum((D(p.amount) for p in payments), Decimal('0'))
@@ -403,9 +331,6 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today, sha
     for inv in invoices:
         dept_totals[inv.department.name if inv.department_id else 'Unassigned'] += D(inv.amount)
         villa_totals[inv.house.name] += D(inv.amount)
-    for allocation in shared_allocations:
-        dept_totals[allocation.charge.department.name] += D(allocation.amount)
-        villa_totals[allocation.house.name] += D(allocation.amount)
     for p in programs:
         val = D(p.price) * _month_count(p, today)
         if val:
@@ -439,7 +364,7 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today, sha
     story.append(Paragraph('Daily work rows combine hours and historical customer charges by villa, service and project; additional purchases appear below their grouped work.', muted))
     from .models import StorageProduct
     labels = dict(StorageProduct.Category.choices)
-    groups = _activity_groups(works, [(day.isoformat(), name, labels.get(category, category), "", "Materials", EURO(value)) for (day, _, name, category), value in material_items] + _shared_work_activity_rows(shared_allocations))
+    groups = _activity_groups(works, [(day.isoformat(), name, labels.get(category, category), "", "Materials", EURO(value)) for (day, _, name, category), value in material_items])
     work_rows = [row for group in sorted(groups, key=lambda g: (g[0][0], g[0][1], g[0][2])) for row in group]
     story.append(tabular(['Date', 'Villa', 'Service', 'Hours', 'Work performed', 'Charge'],
                          work_rows, [64, 75, 88, 43, 120, 91]))
@@ -456,13 +381,6 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today, sha
     story.append(Paragraph('These expenses are included in customer charges to match the current dashboard calculation. Confirm that all such invoices are reimbursable before sharing externally.', muted))
     invoice_rows = [(i.invoice_date.isoformat(), i.invoice_number, i.supplier.name,
                      i.house.name, i.department.name, EURO(i.amount)) for i in invoices]
-    for allocation in shared_allocations:
-        charge = allocation.charge
-        if charge.kind == "invoice":
-            invoice_rows.append((charge.charge_date.isoformat(), charge.invoice.invoice_number + " (shared)",
-                                 charge.invoice.supplier.name, allocation.house.name,
-                                 charge.department.name, EURO(allocation.amount)))
-    invoice_rows.sort(key=lambda row: (row[0], row[1], row[3]))
     story.append(tabular(['Date', 'Invoice #', 'Supplier', 'Villa', 'Department', 'Amount'],
                          invoice_rows, [70, 83, 100, 78, 85, 65]))
 
@@ -480,15 +398,10 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today, sha
 
 
 def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, today,
-               period_start=None, opening_balance=Decimal('0'), check_activities=None, split=None, shared_allocations=None):
+               period_start=None, opening_balance=Decimal('0'), check_activities=None, split=None):
     """Monthly customer statement. Backward compatible with older overview exports."""
     regular, bold = _font_names()
     period_start = period_start or today.replace(day=1)
-    if shared_allocations is None:
-        shared_allocations = _customer_shared_allocations(customer, start=period_start, end=today)
-    shared_work, shared_invoices = _shared_statement_totals(shared_allocations)
-    shared_invoice_items = _shared_invoice_items(shared_allocations)
-    show_villa = _show_statement_villa(villas, shared_allocations)
     period_label = period_start.strftime('%m/%Y')
     buffer = BytesIO()
     doc = BaseDocTemplate(buffer, pagesize=A4, leftMargin=48, rightMargin=48,
@@ -526,9 +439,9 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         Paragraph(f'Billing period: {period_label} | Prepared {timezone.localdate():%d/%m/%Y}', muted),
     ]
 
-    work_total = sum((D(w.customer_charge) for w in works), Decimal('0')) + shared_work
+    work_total = sum((D(w.customer_charge) for w in works), Decimal('0'))
     additional_total = sum((D(w.additional_charges) for w in works), Decimal('0')) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in (check_activities or []) if r[4] == 'Materials'), D(0))
-    invoice_total = sum((D(i.amount) for i in invoices), Decimal('0')) + shared_invoices
+    invoice_total = sum((D(i.amount) for i in invoices), Decimal('0'))
     program_items = [(p, D(p.price)) for p in programs
                      if p.start_date and p.start_date <= today
                      and (p.end_date is None or p.end_date >= period_start)]
@@ -580,7 +493,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         return tab
 
     # Only show the villa chart for customers who actually own multiple villas.
-    if show_villa:
+    if len(villas) > 1:
         villa_totals = defaultdict(lambda: Decimal('0'))
         for w in works:
             villa_totals[w.house.name] += D(w.customer_charge) + D(w.additional_charges)
@@ -589,8 +502,6 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
                 villa_totals[r[1]] += D(r[-1].replace(' EUR', '').replace(',', ''))
         for i in invoices:
             villa_totals[i.house.name] += D(i.amount)
-        for allocation in shared_allocations:
-            villa_totals[allocation.house.name] += D(allocation.amount)
         for p, value in program_items:
             villa_totals[p.house.name] += value
         story.extend([
@@ -604,13 +515,14 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         'Monthly villa programs appear first, followed by recorded work and villa checks. '
         'House inspections and water measurements are included in the subscription at no extra charge.', muted))
     rows = []
+    show_villa = len(villas) > 1
     for p, value in sorted(program_items, key=lambda x: (x[0].house.name, str(x[0].program_type))):
         row = (period_label, p.house.name,
                f'MONTHLY FEE: {p.get_program_type_display()}', 'Monthly',
                'Recurring monthly fee', EURO(value))
         rows.append(row if show_villa else (row[0], *row[2:]))
     program_row_count = len(rows)
-    activity_groups = _activity_groups(works, list(check_activities or []) + _shared_work_activity_rows(shared_allocations))
+    activity_groups = _activity_groups(works, check_activities or [])
     # Sort parent entries, then append their purchase rows without re-sorting.
     for group in sorted(activity_groups, key=lambda g: (g[0][0], g[0][1], g[0][2])):
         for row in group:
@@ -645,20 +557,9 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
                              rows, [88, 126, 54, 130, 83], footer_count=6,
                              highlighted_rows=range(1, program_row_count + 1)))
 
-    if split or shared_invoice_items:
-        story.append(Paragraph('SUPPLIER INVOICE REIMBURSEMENTS', h2))
-        if shared_invoice_items:
-            story.append(Paragraph('Shared supplier expenses show only the allocated amount for your villa. The original source documents are retained by management.', muted))
-            invoice_details = [(i.invoice_number, i.invoice_date.isoformat(), i.house.name,
-                                i.supplier.name, EURO(i.amount)) for i in invoices]
-            invoice_details.extend((number + ' (shared)', day, villa, details, EURO(value))
-                                   for number, day, villa, value, details in shared_invoice_items)
-            invoice_details.sort(key=lambda row: (row[1], row[0], row[2]))
-            story.append(tabular(['Invoice number', 'Date', 'Villa', 'Details', 'Amount'],
-                                 invoice_details, [95, 70, 82, 149, 85]))
-        else:
-            story.append(tabular(['Invoice number', 'Date', 'Amount'], [(i.invoice_number, i.invoice_date.isoformat(), EURO(i.amount)) for i in invoices], [190, 130, 161]))
     if split:
+        story.append(Paragraph('SUPPLIER INVOICE REIMBURSEMENTS', h2))
+        story.append(tabular(['Invoice number', 'Date', 'Amount'], [(i.invoice_number, i.invoice_date.isoformat(), EURO(i.amount)) for i in invoices], [190, 130, 161]))
         story.append(tabular(['Account', 'Opening', 'Charges', 'Payments', 'Closing'], split['rows'], [105,94,94,94,94]))
         story.append(Paragraph('Total outstanding: ' + EURO(split['outstanding']), body))
         doc.build(story)
@@ -674,7 +575,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         [Paragraph('SUPPLIER INVOICES TOTAL', muted),
          Paragraph('INVOICES THIS MONTH', muted)],
         [Paragraph(EURO(invoice_total), body),
-         Paragraph(str(len(invoices) + len(shared_invoice_items)), body)],
+         Paragraph(str(len(invoices)), body)],
         [Paragraph('PAYMENTS THIS MONTH', muted),
          Paragraph('CLOSING BALANCE / AMOUNT DUE' if closing >= 0
                    else 'CLOSING CREDIT BALANCE', muted)],
@@ -745,15 +646,6 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     invoices = list(Invoice.objects.filter(
         ownership="customer", house_id__in=villa_ids, invoice_date__gte=start, invoice_date__lte=cutoff
     ).select_related('house', 'department', 'supplier').order_by('invoice_date', 'pk'))
-    shared_allocations = _customer_shared_allocations(customer, start=start, end=cutoff)
-    shared_work, shared_invoices = _shared_statement_totals(shared_allocations)
-    # Query older charges using the saved billed customer. No current-group lookup.
-    historical_shared = shared_villa_allocations(customer_id=customer.pk, end=min(today, start - timedelta(days=1)))
-    from django.db.models import Sum, Q
-    historical_shared_totals = historical_shared.aggregate(
-        work=Sum("amount", filter=Q(charge__kind="work")),
-        invoices=Sum("amount", filter=Q(charge__kind="invoice")),
-    )
     programs = list(VillaProgram.objects.filter(
         house_id__in=villa_ids
     ).select_related('house').order_by('house__name', 'start_date', 'pk'))
@@ -785,9 +677,8 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     historical_taxable_charges = (
         sum((D(v) for v in old_work), Decimal('0')) + old_programs
         + extra_check_total(villa_ids, end=start - timedelta(days=1))
-        + D(historical_shared_totals["work"])
     )
-    historical_invoice_total = sum((D(v) for v in old_invoices), Decimal('0')) + D(historical_shared_totals['invoices'])
+    historical_invoice_total = sum((D(v) for v in old_invoices), Decimal('0'))
     opening_balance = (
         _vat_parts(historical_taxable_charges)[2]
         + sum((D(v) for v in old_additional), Decimal('0'))
@@ -796,9 +687,9 @@ def export_customer_statement(customer, month=None, output_format="zip"):
         - old_paid
     )
 
-    service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)) + extra_check_total(villa_ids, start, cutoff) + shared_work)[2] + sum((D(w.additional_charges) for w in works), D(0))
+    service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)) + extra_check_total(villa_ids, start, cutoff))[2] + sum((D(w.additional_charges) for w in works), D(0))
     service_charges += material_total(villa_ids, start, cutoff)
-    invoice_charges = sum((D(i.amount) for i in invoices), D(0)) + shared_invoices
+    invoice_charges = sum((D(i.amount) for i in invoices), D(0))
     charges = service_charges + invoice_charges
     closing = opening_balance + charges - paid
     raw_rows = [('Customer account', opening_balance, charges, paid, closing)]
@@ -812,7 +703,7 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     check_activities = _customer_check_activity(villa_ids, start, cutoff) + material_rows + _extra_check_rows(villa_ids, start, cutoff)
     if output_format == 'excel':
         sheets = _statement_sheets(customer, start, opening_balance, works, invoices,
-                                   active_programs, payments, check_activities, villas=villas, split=split, shared_allocations=shared_allocations)
+                                   active_programs, payments, check_activities, villas=villas, split=split)
         response = HttpResponse(_statement_xlsx(sheets), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         response['Content-Disposition'] = f'attachment; filename="Customer_{customer.pk}_Statement_{month}.xlsx"'
         response['Cache-Control'] = 'private, no-store'
@@ -820,14 +711,14 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     pdf = _build_monthly_pdf(customer, villas, works, invoices, active_programs,
                      payments, cutoff, period_start=start,
                       opening_balance=opening_balance,
-                      check_activities=check_activities, split=split, shared_allocations=shared_allocations)
+                      check_activities=check_activities, split=split)
     if output_format == 'pdf':
         response = HttpResponse(pdf, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="Customer_{customer.pk}_Statement_{month}.pdf"'
         response['Cache-Control'] = 'private, no-store'
         return response
     sheets = _statement_sheets(customer, start, opening_balance, works, invoices,
-                               active_programs, payments, check_activities, villas=villas, split=split, shared_allocations=shared_allocations)
+                               active_programs, payments, check_activities, villas=villas, split=split)
     excel = _statement_xlsx(sheets)
     output = BytesIO()
     prefix = f'Customer_{customer.pk}_{_safe(customer.name)}_{month}'
@@ -836,14 +727,9 @@ def export_customer_statement(customer, month=None, output_format="zip"):
         archive.writestr(f'{prefix}/Customer_Statement_{month}.xlsx', excel)
         from .business_overview_export import build_customer_financial_analysis
         archive.writestr(f'{prefix}/Financial_Analysis.pdf', build_customer_financial_analysis(customer, today))
-        if not invoices and not _shared_invoice_items(shared_allocations):
+        if not invoices:
             archive.writestr(f'{prefix}/Invoices/NO_INVOICES.txt',
                              'No villa-linked invoices for this billing month.\n')
-        if _shared_invoice_items(shared_allocations):
-            archive.writestr(f'{prefix}/Invoices/SHARED_EXPENSES.txt',
-                             'The statement lists your allocated shared invoice amounts. '
-                             'Original multi-villa supplier documents are retained by management '
-                             'and are not automatically attached to individual customer statements.\n')
         for invoice in invoices:
             if not invoice.attachment or not invoice.attachment.name:
                 continue
@@ -862,41 +748,30 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     return response
 
 
-def _statement_sheets(customer, start, opening, works, invoices, programs, payments, checks, villas=None, split=None, shared_allocations=None):
-    if shared_allocations is None:
-        _, next_month = _period_bounds(start.strftime('%Y-%m'))
-        shared_allocations = _customer_shared_allocations(customer, start=start, end=min(timezone.localdate(), next_month - timedelta(days=1)))
-    shared_work, shared_invoices = _shared_statement_totals(shared_allocations)
-    invoice_total = sum((D(i.amount) for i in invoices), D(0)) + shared_invoices
-    work = sum((D(w.customer_charge) for w in works), D(0)) + shared_work
+def _statement_sheets(customer, start, opening, works, invoices, programs, payments, checks, villas=None, split=None):
+    work = sum((D(w.customer_charge) for w in works), D(0))
     extra = sum((D(w.additional_charges) for w in works), D(0)) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in checks if r[4] == 'Materials'), D(0))
     fees = sum((D(p.price) for p in programs), D(0))
     paid = sum((D(p.amount) for p in payments), D(0))
     net, vat, gross = _vat_parts(work + fees + _extra_row_total(checks))
     def amount(v): return float(_money(v))
     rows = [[start.strftime('%m/%Y'), p.house.name, 'MONTHLY FEE: ' + p.get_program_type_display(), 'Monthly', 'Recurring monthly fee', amount(p.price)] for p in sorted(programs, key=lambda p: (p.house.name, str(p.program_type)))]
-    groups = _activity_groups(works, list(checks or []) + _shared_work_activity_rows(shared_allocations))
+    groups = _activity_groups(works, checks)
     for group in sorted(groups, key=lambda g: (g[0][0], g[0][1], g[0][2])):
         for r in group:
             rows.append([*r[:-1], float(r[-1].replace(' EUR', '').replace(',', ''))])
     rows.extend([[label, '', '', '', '', amount(value)] for label, value in [
-        ('SUBTOTAL', net + extra), (f'VAT {VAT_RATE:.0%}', vat), ('SUPPLIER INVOICES', invoice_total), ('PREVIOUS AMOUNT', opening),
-        ('PAYMENTS THIS MONTH (-)', -paid), ('TOTAL', opening + gross + extra + invoice_total - paid)]])
+        ('SUBTOTAL', net + extra), (f'VAT {VAT_RATE:.0%}', vat), ('SUPPLIER INVOICES', sum((D(i.amount) for i in invoices), D(0))), ('PREVIOUS AMOUNT', opening),
+        ('PAYMENTS THIS MONTH (-)', -paid), ('TOTAL', opening + gross + extra + sum((D(i.amount) for i in invoices), D(0)) - paid)]])
     headers = ['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units', 'Work performed', 'Charge (EUR)']
-    if villas is not None and not _show_statement_villa(villas, shared_allocations):
+    if villas is not None and len(villas) <= 1:
         headers.pop(1)
         rows = [[r[0], *r[2:]] for r in rows]
     result = [{'name': 'Monthly work statement', 'headers': headers, 'rows': rows,
              'customer': customer.name, 'month': start.strftime('%m/%Y'),
              'program_count': len(programs)}]
-    shared_items = _shared_invoice_items(shared_allocations)
-    if split or shared_items:
-        invoice_rows = [[i.invoice_number, i.invoice_date.isoformat(), i.house.name, amount(i.amount), str(i.description or '')] for i in invoices]
-        invoice_rows.extend([number + ' (shared)', day, villa, amount(value), details]
-                            for number, day, villa, value, details in shared_items)
-        invoice_rows.sort(key=lambda row: (row[1], row[0], row[2]))
-        result.append({'name':'Invoice reimbursements','headers':['Invoice number','Date','Villa','Amount (EUR)','Details'], 'rows': invoice_rows, 'customer':customer.name,'month':start.strftime('%m/%Y'),'program_count':0})
     if split:
+        result.append({'name':'Invoice reimbursements','headers':['Invoice number','Date','Villa','Amount (EUR)','Details'], 'rows': [[i.invoice_number,i.invoice_date.isoformat(),i.house.name,amount(i.amount),str(i.description or '')] for i in invoices], 'customer':customer.name,'month':start.strftime('%m/%Y'),'program_count':0})
         result.append({'name':'Account balances','headers':['Account','Opening','Charges','Payments','Closing'], 'rows': [[r[0],*(amount(v) for v in r[1:])] for r in split['raw_rows']]+[['Total outstanding','','','',amount(split['outstanding'])]],'customer':customer.name,'month':start.strftime('%m/%Y'),'program_count':0})
     return result
 
@@ -932,12 +807,7 @@ def _statement_xlsx(sheets):
         for cell in ws[2]:
             cell.font = Font(bold=True, color='FFFFFF')
             cell.fill = PatternFill('solid', fgColor='203D36')
-        if sheet['name'] == 'Invoice reimbursements':
-            widths = [24, 16, 26, 19, 65]
-        elif sheet['name'] == 'Account balances':
-            widths = [28, 19, 19, 19, 19]
-        else:
-            widths = [19, 22, 33, 14, 65, 19] if len(sheet['headers']) == 6 else [19, 33, 14, 65, 19]
+        widths = [19, 22, 33, 14, 65, 19] if len(sheet['headers']) == 6 else [19, 33, 14, 65, 19]
         for i, width in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(i)].width = width
         from textwrap import wrap
