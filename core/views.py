@@ -1548,7 +1548,6 @@ class PoolMaintenanceView(APIView):
     def _houses(self):
         return House.objects.filter(
             is_company_property=False, customer__isnull=False,
-            customer__is_confidential=False,
         )
 
     def get(self, request):
@@ -1560,7 +1559,9 @@ class PoolMaintenanceView(APIView):
             house__in=houses, maintenance_date__range=(monday, today),
         ).select_related("house")
         return Response({
-            "houses": list(houses.order_by("name", "pk").values("id", "name")),
+            "houses": list(houses.order_by("name", "pk").values(
+                "id", "name", "area", "customer__name", "customer__company_name",
+            )),
             "week_start": monday.isoformat(),
             "through_date": today.isoformat(),
             "schedule": [
