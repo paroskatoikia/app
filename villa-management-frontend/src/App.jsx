@@ -2881,7 +2881,6 @@ function PoolMaintenancePage({ apiRequest }) {
   const [busy, setBusy] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -2889,10 +2888,10 @@ function PoolMaintenancePage({ apiRequest }) {
   function apply(result) {
     setData(result);
     setRows(days.map((_,day)=>(result.schedule||[]).filter(r=>r.weekday===day).map(r=>String(r.house_id))));
-    setDirty(false); setConfirmed(false);
+    setDirty(false);
   }
   useEffect(()=>{let alive=true; apiRequest('/pool-maintenance/',{cache:'no-store'}).then(result=>{if(alive)apply(result);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setBusy(false);});return()=>{alive=false;};},[]);
-  function change(day, fn) {setRows(prev=>prev.map((r,i)=>i===day?fn(r):r));setDirty(true);setConfirmed(false);setNotice('');}
+  function change(day, fn) {setRows(prev=>prev.map((r,i)=>i===day?fn(r):r));setDirty(true);setNotice('');}
   async function save() {
     if(busy||!data||!dirty)return;
     if(rows.some(r=>r.some(v=>!v)||new Set(r).size!==r.length)){setError(t('Select a different villa in every row, or remove empty rows.','Επιλέξτε διαφορετική βίλα σε κάθε γραμμή ή αφαιρέστε τις κενές γραμμές.'));return;}
@@ -2900,24 +2899,25 @@ function PoolMaintenancePage({ apiRequest }) {
     setBusy(true);setError('');setNotice('');
     try {apply(await apiRequest('/pool-maintenance/',{method:'PUT',body:JSON.stringify({schedule:rows.flatMap((r,weekday)=>r.map(id=>({house_id:Number(id),weekday})))})}));setEditing(false);setNotice(t('Permanent schedule saved.','Το μόνιμο πρόγραμμα αποθηκεύτηκε.'));}catch(e){setError(e.message);}finally{setBusy(false);}
   }
-  async function register(){
-    if(busy||editing||dirty||!confirmed||!data)return;
-    setBusy(true);setError('');setNotice('');setConfirmed(false);
-    try{await apiRequest('/pool-maintenance/',{method:'POST',body:JSON.stringify({confirmed:true})});setNotice(t('Weekly maintenance registered.','Η εβδομαδιαία συντήρηση καταχωρίστηκε.'));}catch(e){setError(e.message);}finally{setBusy(false);}
-  }
   return <>
     <PoolFinancialDashboard apiRequest={apiRequest}/>
     <section className="panel" style={{padding:20}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}>
         <h2>{t('Permanent Pool Schedule','Μόνιμο πρόγραμμα πισίνας')}</h2>
-        {data&&!editing&&<button type="button" className="refresh-button" disabled={busy} onClick={()=>{setEditing(true);setConfirmed(false);setNotice('');setError('');}}>{t('Edit schedule','Επεξεργασία προγράμματος')}</button>}
+        {data&&!editing&&<button type="button" className="refresh-button" disabled={busy} onClick={()=>{setEditing(true);setNotice('');setError('');}}>{t('Edit schedule','Επεξεργασία προγράμματος')}</button>}
       </div>
-      {data&&!editing&&<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,240px),1fr))',gap:16,margin:'20px 0'}}>
-        {days.map((day,i)=>{const scheduled=(data.schedule||[]).filter(r=>r.weekday===i).slice().sort((a,b)=>a.house_name.localeCompare(b.house_name));return <div key={day} style={{border:'1px solid #99d5d5',borderRadius:14,overflow:'hidden',background:'white',color:'#164e63'}}>
-          <div style={{background:'#e0f2f1',padding:'12px 16px',display:'flex',justifyContent:'space-between',gap:8}}><strong>{tr(day)}</strong><span>{scheduled.length} {t('villas','βίλες')}</span></div>
-          <div style={{padding:'8px 16px'}}>{scheduled.length?scheduled.map((r,j)=><div key={r.house_id} style={{padding:'10px 0',borderBottom:j===scheduled.length-1?'none':'1px solid #e2e8f0'}}><strong>{r.house_name}</strong></div>):<p style={{color:'#64748b'}}>{t('No villas scheduled','Δεν υπάρχουν προγραμματισμένες βίλες')}</p>}</div>
-        </div>;})}
-      </div>}
+      {data&&!editing&&<>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:12,margin:'18px 0'}}>
+          {[[new Set((data.schedule||[]).map(r=>r.house_id)).size,t('Scheduled villas','Προγραμματισμένες βίλες')],[(data.schedule||[]).length,t('Weekly visits','Εβδομαδιαίες επισκέψεις')],[new Set((data.schedule||[]).map(r=>r.weekday)).size,t('Working days','Ημέρες εργασίας')]].map(([value,label])=><div key={label} style={{background:'#eef6fa',color:'#145a78',padding:14,borderRadius:10}}><strong style={{fontSize:26,display:'block'}}>{value}</strong>{label}</div>)}
+        </div>
+        <div style={{overflowX:'auto',paddingBottom:8}}><div style={{display:'grid',gridTemplateColumns:`repeat(${(data.schedule||[]).some(r=>r.weekday===6)?7:6},minmax(130px,1fr))`,gap:8}}>
+          {days.map((day,i)=>{const scheduled=(data.schedule||[]).filter(r=>r.weekday===i).slice().sort((a,b)=>a.house_name.localeCompare(b.house_name));if(i===6&&!scheduled.length)return null;return <div key={day} style={{background:'#eaf1f5',border:'1px solid #dce7ed',borderRadius:10,overflow:'hidden',color:'#183247'}}>
+            <div style={{background:'#145a78',color:'white',padding:12}}><strong>{tr(day)}</strong><div style={{fontSize:12,marginTop:4}}>{scheduled.length} {t('villas','βίλες')}</div></div>
+            <div style={{padding:7,display:'grid',gap:7}}>{scheduled.map(r=>{const h=(data.houses||[]).find(h=>h.id===r.house_id);return <div key={r.house_id} style={{background:'white',border:'1px solid #d9e7ee',borderLeft:'3px solid #20a6bd',borderRadius:6,padding:10,overflowWrap:'anywhere'}}><strong>{r.house_name}</strong>{h?.area&&<div style={{fontSize:12,color:'#64748b',marginTop:4}}>{h.area}</div>}</div>})}{!scheduled.length&&<small>{t('No villas scheduled','Δεν υπάρχουν προγραμματισμένες βίλες')}</small>}</div>
+          </div>;})}
+        </div></div>
+        <p className="muted">{t('Repeats every week · Maintenance recorded automatically','Επαναλαμβάνεται κάθε εβδομάδα · Αυτόματη καταχώριση συντήρησης')}</p>
+      </>}
       {editing&&<>
       <p className="muted">{t('Assign villas to recurring weekdays. Save once; edit later in Django Admin.','Αντιστοιχίστε βίλες στις ημέρες της εβδομάδας. Αποθηκεύστε μία φορά και επεξεργαστείτε αργότερα στο Django Admin.')}</p>
       {data && <>
@@ -2938,12 +2938,6 @@ function PoolMaintenancePage({ apiRequest }) {
       </>}
       {busy&&<p>{tr('Loading records from Django...')}</p>}
       {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
-    </section>
-    <section className="panel" style={{padding:20,marginTop:16}}>
-      <h2>{tr('Register weekly pool maintenance')}</h2>
-      <p className="muted">{tr('Register only if all eligible scheduled visits through today were completed. No extra customer charges.')}</p>
-      <label style={{display:'flex',gap:8,alignItems:'center',marginBottom:12}}><input type="checkbox" checked={confirmed} disabled={busy||editing||dirty||!data} onChange={e=>setConfirmed(e.target.checked)}/>{tr('I confirm that all eligible scheduled visits through today were completed.')}</label>
-      <button className="refresh-button" disabled={busy||editing||dirty||!data||!confirmed} onClick={register}>{tr('Register weekly pool maintenance')}</button>
     </section>
   </>;
 }
