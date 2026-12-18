@@ -29,7 +29,7 @@ from reportlab.platypus import (
 from reportlab.lib.pagesizes import A4
 from .models import (
     House, WorkEntry, Invoice, VillaProgram, CustomerPayment,
-    HouseInspection, HouseWaterReading, HouseWaterTankReading, ExtraCheck,
+    HouseInspection, HouseWaterReading, HouseWaterTankReading, ExtraCheck, PoolMaintenance,
 )
 
 from .material_billing import material_groups, material_total
@@ -262,6 +262,17 @@ def _customer_check_activity(villa_ids, start, cutoff):
         activities.append((
             timezone.localtime(item.reading_date).date().isoformat(),
             item.tank.house.name, 'Water tank measurement', 'Included', details, EURO(0),
+        ))
+
+    pool_visits = (PoolMaintenance.objects.filter(
+        house_id__in=villa_ids,
+        maintenance_date__range=(start, cutoff),
+    ).select_related('house').order_by('maintenance_date', 'pk'))
+    for item in pool_visits:
+        activities.append((
+            item.maintenance_date.isoformat(),
+            item.house.name, 'Pool maintenance', 'Included',
+            'Included in monthly pool program', EURO(0),
         ))
 
     return sorted(activities, key=lambda row: (row[0], row[1], row[2]))
@@ -513,7 +524,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     story.append(Paragraph('MONTHLY WORK & PROGRAM STATEMENT', h2))
     story.append(Paragraph(
         'Monthly villa programs appear first, followed by recorded work and villa checks. '
-        'House inspections and water measurements are included in the subscription at no extra charge.', muted))
+        'House inspections, water measurements and recorded pool maintenance visits are included in the applicable monthly programs at no extra charge.', muted))
     rows = []
     show_villa = len(villas) > 1
     for p, value in sorted(program_items, key=lambda x: (x[0].house.name, str(x[0].program_type))):

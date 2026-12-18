@@ -110,6 +110,15 @@ const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api").re
 
 let uiLanguage = typeof localStorage !== "undefined" && localStorage.getItem("pk_language") === "el" ? "el" : "en";
 const greek = {
+  "Pool Maintenance — Included": "Συντήρηση πισίνας — Περιλαμβάνεται",
+  "Configured weekly pool schedule": "Εβδομαδιαίο πρόγραμμα πισίνας",
+  "Registered pool visits this week": "Καταχωρισμένες επισκέψεις πισίνας εβδομάδας",
+  "Register weekly pool maintenance": "Καταχώριση εβδομαδιαίας συντήρησης πισίνας",
+  "New visits": "Νέες επισκέψεις",
+  "Already registered": "Ήδη καταχωρισμένες",
+  "Schedules are configured in Django Admin. Only active programs and due dates are registered; holidays are excluded.": "Τα προγράμματα ρυθμίζονται στο Django Admin. Καταχωρίζονται μόνο ενεργά προγράμματα και ημερομηνίες έως σήμερα, εκτός αργιών.",
+  "Register only if all eligible scheduled visits through today were completed. No extra customer charges.": "Καταχωρίστε μόνο εφόσον ολοκληρώθηκαν όλες οι προβλεπόμενες επισκέψεις έως σήμερα. Χωρίς επιπλέον χρέωση πελάτη.",
+  "I confirm that all eligible scheduled visits through today were completed.": "Επιβεβαιώνω ότι ολοκληρώθηκαν όλες οι προβλεπόμενες επισκέψεις έως σήμερα.",
   "Special pricing":"Ειδική τιμολόγηση", "Agreed flat fee":"Συμφωνημένη σταθερή αμοιβή", "One fee for the entire job, including all employees.":"Μία αμοιβή για ολόκληρη την εργασία, για όλους τους εργαζομένους.", "Desalination Services":"Υπηρεσίες Αφαλάτωσης", "Photovoltaic Park Management":"Διαχείριση φωτοβολταϊκού πάρκου", "Basic Property Management":"Βασική διαχείριση κατοικίας", "Gardening Maintenance":"Συντήρηση κήπου", "Pool Maintenance":"Συντήρηση πισίνας", "Seasonal programs must not overlap in billing months.":"Τα εποχικά προγράμματα δεν πρέπει να επικαλύπτονται στους μήνες χρέωσης.",
   "Select an invoice to pay every outstanding invoice through that date.": "Επιλέξτε τιμολόγιο για εξόφληση όλων των ανεξόφλητων τιμολογίων έως και την ημερομηνία του.",
   "Select all":"Επιλογή όλων", "Pay up to here":"Εξόφληση έως εδώ", "Total to pay":"Σύνολο προς πληρωμή", "Remaining supplier balance":"Υπόλοιπο προμηθευτή μετά την πληρωμή", "Maximum 500 invoices per payment. Select a smaller batch.":"Μέγιστο 500 τιμολόγια ανά πληρωμή. Επιλέξτε λιγότερα.", "Account balance differs from linked invoice balances. Review general payments before settling invoices.":"Το υπόλοιπο λογαριασμού διαφέρει από τα υπόλοιπα τιμολογίων. Ελέγξτε τις γενικές πληρωμές πριν την εξόφληση.",
@@ -769,6 +778,7 @@ const navigation = [
   { id: "importantJobs", label: "Important Jobs", icon: Bell, group: "OPERATIONS" },
   { id: "houseChecks", label: "House Checks", icon: ClipboardCheck },
   { id: "waterMeasurements", label: "Water Measurements", icon: Droplets },
+  { id: "poolMaintenance", label: "Pool Maintenance", icon: Droplets },
   { id: "employees", label: "Employees", icon: UserRound },
   { id: "attendance", label: "Employee Attendance", icon: ClipboardCheck },
   { id: "departments", label: "Departments", icon: BriefcaseBusiness },
@@ -2842,6 +2852,64 @@ function openWeeklyFieldProgram({ rows, isWater, generatedAt, printWindow }) {
   printWindow.setTimeout(() => { try { printWindow.print(); } catch (_) { /* use visible button */ } }, 400);
 }
 
+function PoolMaintenancePage({ apiRequest }) {
+  const [data, setData] = useState(null);
+  const [rows, setRows] = useState(Array.from({length:7},()=>[]));
+  const [busy, setBusy] = useState(true);
+  const [dirty, setDirty] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const t = (en,el) => uiLanguage === 'el' ? el : en;
+  function apply(result) {
+    setData(result);
+    setRows(days.map((_,day)=>(result.schedule||[]).filter(r=>r.weekday===day).map(r=>String(r.house_id))));
+    setDirty(false); setConfirmed(false);
+  }
+  useEffect(()=>{let alive=true; apiRequest('/pool-maintenance/').then(result=>{if(alive)apply(result);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setBusy(false);});return()=>{alive=false;};},[]);
+  function change(day, fn) {setRows(prev=>prev.map((r,i)=>i===day?fn(r):r));setDirty(true);setConfirmed(false);setNotice('');}
+  async function save() {
+    if(busy||!data||!dirty)return;
+    if(rows.some(r=>r.some(v=>!v)||new Set(r).size!==r.length)){setError(t('Select a different villa in every row, or remove empty rows.','Επιλέξτε διαφορετική βίλα σε κάθε γραμμή ή αφαιρέστε τις κενές γραμμές.'));return;}
+    if(!window.confirm(t('Save this permanent schedule? It replaces the existing schedule.','Αποθήκευση μόνιμου προγράμματος; Αντικαθιστά το υπάρχον πρόγραμμα.')))return;
+    setBusy(true);setError('');setNotice('');
+    try {apply(await apiRequest('/pool-maintenance/',{method:'PUT',body:JSON.stringify({schedule:rows.flatMap((r,weekday)=>r.map(id=>({house_id:Number(id),weekday})))})}));setNotice(t('Permanent schedule saved.','Το μόνιμο πρόγραμμα αποθηκεύτηκε.'));}catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  async function register(){
+    if(busy||dirty||!confirmed||!data)return;
+    setBusy(true);setError('');setNotice('');setConfirmed(false);
+    try{await apiRequest('/pool-maintenance/',{method:'POST',body:JSON.stringify({confirmed:true})});setNotice(t('Weekly maintenance registered.','Η εβδομαδιαία συντήρηση καταχωρίστηκε.'));}catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  return <>
+    <section className="panel" style={{padding:20}}>
+      <h2>{t('Permanent Pool Schedule','Μόνιμο πρόγραμμα πισίνας')}</h2>
+      <p className="muted">{t('Assign villas to recurring weekdays. Save once; edit later in Django Admin.','Αντιστοιχίστε βίλες στις ημέρες της εβδομάδας. Αποθηκεύστε μία φορά και επεξεργαστείτε αργότερα στο Django Admin.')}</p>
+      {data && <>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,290px),1fr))',gap:16,margin:'20px 0'}}>
+          {days.map((day,i)=><div key={day} style={{border:'1px solid #99d5d5',borderRadius:14,padding:16,background:'white',color:'#164e63'}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}><strong>{tr(day)}</strong><span style={{fontSize:12}}>{rows[i].filter(Boolean).length} {t('villas','βίλες')}</span></div>
+            {rows[i].map((id,j)=><div key={j} style={{display:'flex',gap:8,alignItems:'center',marginBottom:8}}>
+              <div style={{flex:1,minWidth:0}}><SearchableSelect aria-label={`${tr(day)} ${j+1}`} value={id} disabled={busy} onChange={e=>change(i,r=>r.map((v,k)=>k===j?e.target.value:v))}><option value="">{t('Select villa','Επιλέξτε βίλα')}</option>{(data.houses||[]).filter(h=>String(h.id)===id||!rows[i].includes(String(h.id))).map(h=><option key={h.id} value={String(h.id)}>{h.name}</option>)}</SearchableSelect></div>
+              <button type="button" className="refresh-button" disabled={busy} aria-label={t('Remove villa','Αφαίρεση βίλας')} onClick={()=>change(i,r=>r.filter((_,k)=>k!==j))}>×</button>
+            </div>)}
+            <button type="button" className="refresh-button" style={{width:'100%',marginTop:8}} disabled={busy||rows[i].length>=(data.houses||[]).length} onClick={()=>change(i,r=>[...r,''])}>+ {t('Add more villas','Προσθήκη βιλών')}</button>
+          </div>)}
+        </div>
+        <button type="button" className="refresh-button" disabled={busy||!dirty} onClick={save}>{t('Save permanent schedule','Αποθήκευση μόνιμου προγράμματος')}</button>
+      </>}
+      {busy&&<p>{tr('Loading records from Django...')}</p>}
+      {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+    </section>
+    <section className="panel" style={{padding:20,marginTop:16}}>
+      <h2>{tr('Register weekly pool maintenance')}</h2>
+      <p className="muted">{tr('Register only if all eligible scheduled visits through today were completed. No extra customer charges.')}</p>
+      <label style={{display:'flex',gap:8,alignItems:'center',marginBottom:12}}><input type="checkbox" checked={confirmed} disabled={busy||dirty||!data} onChange={e=>setConfirmed(e.target.checked)}/>{tr('I confirm that all eligible scheduled visits through today were completed.')}</label>
+      <button className="refresh-button" disabled={busy||dirty||!data||!confirmed} onClick={register}>{tr('Register weekly pool maintenance')}</button>
+    </section>
+  </>;
+}
+
 function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianUsername = "" }) {
   const isWater = kind === "water";
   const title = isWater ? "Water Measurements" : "House Checks";
@@ -4527,7 +4595,7 @@ export default function App() {
     ? { title: "House Checks" }
     : activePage === "waterMeasurements"
       ? { title: "Water Measurements" }
-      : pageInfo[activePage];
+      : activePage === "poolMaintenance" ? { title: "Pool Maintenance" } : pageInfo[activePage];
 
   return (
     <div className={`app-shell mobile-tables-${mobileTableMode} ${sidebarCompact ? "compact" : ""}`} >
@@ -4681,6 +4749,8 @@ export default function App() {
             <CompanyGasPage token={token} employees={data.employees} />
           ) : activePage === "importantJobs" ? (
             <ImportantJobsPage token={token} customers={data.customers} />
+          ) : activePage === "poolMaintenance" && !technician ? (
+            <PoolMaintenancePage key={token} apiRequest={apiRequest} />
           ) : activePage === "houseChecks" || activePage === "waterMeasurements" ? (
             <WeeklyOperationsPage
               key={`${token}-${activePage}-${weeklyRefresh}`}

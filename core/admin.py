@@ -2265,3 +2265,35 @@ class EmployeeAttendanceAdmin(admin.ModelAdmin):
                 "Leave blank for salaried employees and non-working days."
             )
         return form
+
+
+# Pool schedule and company holidays
+from .models import PoolSchedule, PoolMaintenance, CompanyHoliday
+
+
+@admin.register(PoolSchedule)
+class PoolScheduleAdmin(admin.ModelAdmin):
+    list_display = ("house", "weekday")
+    list_filter = ("weekday",)
+    search_fields = ("house__name",)
+    autocomplete_fields = ("house",)
+    list_select_related = ("house",)
+
+
+@admin.register(PoolMaintenance)
+class PoolMaintenanceAdmin(admin.ModelAdmin):
+    list_display = ("house", "maintenance_date", "created_at")
+    list_filter = ("maintenance_date",)
+    search_fields = ("house__name",)
+    autocomplete_fields = ("house",)
+    list_select_related = ("house",)
+    date_hierarchy = "maintenance_date"
+    readonly_fields = ("created_at",)
+
+
+@admin.register(CompanyHoliday)
+class CompanyHolidayAdmin(admin.ModelAdmin):
+    list_display = ("date", "name", "is_day_off")
+    list_filter = ("is_day_off", "date")
+    search_fields = ("name",)
+    date_hierarchy = "date"

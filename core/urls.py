@@ -17,6 +17,7 @@ from .views import (
 )
 from .views import ExtraCheckViewSet, PendingInvoiceViewSet, EmployeeGroupViewSet
 from .views import GroupedVillaViewSet
+from .views import PoolMaintenanceView
 from .weekly_checks_api import (
     HouseWaterReadingViewSet, HouseWaterTankViewSet, HouseWaterTankReadingViewSet,
 )
@@ -102,6 +103,7 @@ urlpatterns = [
     path('projections/baseline/', ProjectionBaselineView.as_view(), name='projection-baseline'),
     path('business-export/', BusinessOverviewExportView.as_view(), name='business-overview-export'),
     path('weekly-checks/', WeeklyChecksView.as_view(), name='weekly-checks'),
+    path('pool-maintenance/', PoolMaintenanceView.as_view(), name='pool-maintenance'),
     path('storage/', RestrictedStorageManagerView.as_view(), name='storage-manager'),
     path('auth/me/', CurrentUserView.as_view(), name='current-user'),
     path('auth/login/', TokenObtainPairView.as_view(), name='token_obtain_pair'),

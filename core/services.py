@@ -13,6 +13,7 @@ from .models import (
     Company_Gas,
     DepartmentCost,
     Department,
+    Employee,
     WorkEntry,
     ExtraCheck,
     Invoice,
@@ -497,6 +498,28 @@ def refresh_department_month(
     total_revenue = work_revenue + program_revenue
     ika_cost, gas_cost = allocated_employee_expenses(year, month, house=house, department=department, allocations=allocations)
     company_invoice_cost = money(company_invoice_queryset(invoice_queryset).aggregate(v=Sum("amount"))["v"])
+    # Pool maintenance is billed monthly; scheduled visits do not create wages.
+    # Use the department payroll only for the department-wide report.
+    if house is None and PROGRAM_DEPARTMENTS.get(department.name.strip().lower()) == "pool":
+        employees = Employee.objects.filter(department=department)
+        if period_start <= period_end:
+            salaried = employees.filter(is_active=True, salary_type="monthly").filter(
+                Q(hire_date__isnull=True) | Q(hire_date__lte=period_end)
+            )
+            employee_cost = money(salaried.aggregate(v=Sum("monthly_salary"))["v"])
+            ika_cost = money(sum((
+                model.objects.filter(employee__in=employees, period=period_start)
+                .aggregate(v=Sum("amount"))["v"] or ZERO
+                for model in (IKA, IkaGift)
+            ), ZERO))
+            gas_cost = money(Company_Gas.objects.filter(
+                employee__in=employees, date__range=(period_start, period_end)
+            ).aggregate(v=Sum("price_total"))["v"])
+        else:
+            employee_cost = ika_cost = gas_cost = ZERO
+        # This report measures pool service margin against salary, IKA and fuel.
+        company_invoice_cost = other_department_cost = ZERO
+
     total_cost = employee_cost + ika_cost + gas_cost + company_invoice_cost + other_department_cost
     gross_margin = money(total_revenue - total_cost)
 

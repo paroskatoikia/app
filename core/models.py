@@ -2439,3 +2439,49 @@ class EmployeeAttendance(models.Model):
 
     def __str__(self):
         return f'{self.employee} - {self.date} - {self.get_status_display()}'
+
+
+class PoolSchedule(models.Model):
+    class Weekday(models.IntegerChoices):
+        MONDAY = 0, "Monday"
+        TUESDAY = 1, "Tuesday"
+        WEDNESDAY = 2, "Wednesday"
+        THURSDAY = 3, "Thursday"
+        FRIDAY = 4, "Friday"
+        SATURDAY = 5, "Saturday"
+        SUNDAY = 6, "Sunday"
+
+    house = models.ForeignKey(House, on_delete=models.CASCADE, related_name="pool_schedule")
+    weekday = models.PositiveSmallIntegerField(choices=Weekday.choices)
+
+    class Meta:
+        ordering = ["weekday", "house__name"]
+        constraints = [models.UniqueConstraint(fields=["house", "weekday"], name="unique_pool_schedule_weekday")]
+
+    def __str__(self):
+        return f"{self.house} - {self.get_weekday_display()}"
+
+
+class PoolMaintenance(models.Model):
+    house = models.ForeignKey(House, on_delete=models.PROTECT, related_name="pool_maintenance_records")
+    maintenance_date = models.DateField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-maintenance_date", "house__name"]
+        constraints = [models.UniqueConstraint(fields=["house", "maintenance_date"], name="unique_pool_maintenance_date")]
+
+    def __str__(self):
+        return f"{self.house} - {self.maintenance_date}"
+
+
+class CompanyHoliday(models.Model):
+    date = models.DateField(unique=True)
+    name = models.CharField(max_length=200)
+    is_day_off = models.BooleanField(default=True, help_text="Uncheck to allow scheduled work on this date.")
+
+    class Meta:
+        ordering = ["date"]
+
+    def __str__(self):
+        return f"{self.date} - {self.name}"

@@ -1536,3 +1536,77 @@ class GroupedVillaViewSet(BaseModelViewSet):
     def perform_update(self, serializer):
         self._validate_members(serializer)
         super().perform_update(serializer)
+
+
+from .models import PoolMaintenance, PoolSchedule
+from .pool_maintenance import generate_weekly_pool_maintenance
+
+
+class PoolMaintenanceView(APIView):
+    permission_classes = [BusinessAccess]
+
+    def _houses(self):
+        return House.objects.filter(
+            is_company_property=False, customer__isnull=False,
+            customer__is_confidential=False,
+        )
+
+    def get(self, request):
+        today = timezone.localdate()
+        monday = today - timedelta(days=today.weekday())
+        houses = self._houses()
+        schedules = PoolSchedule.objects.filter(house__in=houses).select_related("house")
+        visits = PoolMaintenance.objects.filter(
+            house__in=houses, maintenance_date__range=(monday, today),
+        ).select_related("house")
+        return Response({
+            "houses": list(houses.order_by("name", "pk").values("id", "name")),
+            "week_start": monday.isoformat(),
+            "through_date": today.isoformat(),
+            "schedule": [
+                {"house_id": item.house_id, "house_name": item.house.name,
+                 "weekday": item.weekday}
+                for item in schedules
+            ],
+            "visits": [
+                {"id": item.pk, "house_id": item.house_id,
+                 "house_name": item.house.name,
+                 "maintenance_date": item.maintenance_date.isoformat()}
+                for item in visits
+            ],
+        })
+
+    @transaction.atomic
+    def put(self, request):
+        rows = request.data.get("schedule")
+        if not isinstance(rows, list):
+            raise APIValidationError({"schedule": "Expected a list of villa and weekday assignments."})
+        houses = self._houses()
+        allowed = set(houses.values_list("pk", flat=True))
+        desired = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise APIValidationError({"schedule": "Invalid assignment."})
+            house_id, weekday = row.get("house_id"), row.get("weekday")
+            if type(house_id) is not int or house_id not in allowed:
+                raise APIValidationError({"schedule": "Invalid or unavailable villa."})
+            if type(weekday) is not int or weekday not in range(7):
+                raise APIValidationError({"schedule": "Invalid weekday."})
+            desired.add((house_id, weekday))
+        # Only replace schedules visible to this business endpoint.
+        list(House.objects.select_for_update().filter(pk__in=allowed).order_by("pk").values_list("pk", flat=True))
+        existing = PoolSchedule.objects.filter(house_id__in=allowed)
+        for item in existing:
+            if (item.house_id, item.weekday) not in desired:
+                item.delete()
+        for house_id, weekday in sorted(desired):
+            PoolSchedule.objects.get_or_create(house_id=house_id, weekday=weekday)
+        return self.get(request)
+
+    def post(self, request):
+        if request.data.get("confirmed") is not True:
+            raise APIValidationError({"confirmed": "Confirm that the scheduled maintenance was completed."})
+        result = generate_weekly_pool_maintenance(
+            house_ids=self._houses().values_list("pk", flat=True),
+        )
+        return Response(result)
