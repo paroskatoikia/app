@@ -4274,21 +4274,39 @@ function communalPlotNumber(name) {
 function PlotPrograms({group,programs,apiRequest,onSaved}) {
   const t=(en,el)=>uiLanguage==="el"?el:en;
   const [form,setForm]=useState(null);
+  const rowSequence=useRef(0);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const types=[["bp",t("Basic management","Βασική διαχείριση")],["gardening",t("Gardening","Κηπουρική")],["pool",t("Pool maintenance","Συντήρηση πισίνας")],["photovoltaic",t("Photovoltaic","Φωτοβολταϊκά")],["desalination",t("Desalination","Αφαλάτωση")]];
-  const field="block w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-sm text-slate-800";
+  const field="mt-1.5 block min-w-0 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:bg-slate-100";
+  const newRow=(type="pool",start=getTodayLocalDate(),end="")=>({key:++rowSequence.current,program_type:type,price:"",start_date:start,end_date:end});
   function edit(p) {
     setError("");
-    setForm(p?{...p,end_date:p.end_date||""}:{program_type:"pool",price:"",start_date:getTodayLocalDate(),end_date:""});
+    setForm(p?{id:p.id,rows:[{...p,key:++rowSequence.current,end_date:p.end_date||""}]}:{rows:[newRow()]});
   }
+  function changeRow(key,field,value) {
+    setForm(f=>({...f,rows:f.rows.map(row=>row.key===key?{...row,[field]:value}:row)}));
+  }
+  function addRow() {
+    setForm(f=>{
+      const type=types.find(([key])=>!f.rows.some(row=>row.program_type===key))?.[0]||"pool";
+      const last=f.rows.at(-1);
+      return {...f,rows:[...f.rows,newRow(type,last.start_date,last.end_date)]};
+    });
+  }
+  function removeRow(key) {
+    setForm(f=>({...f,rows:f.rows.filter(row=>row.key!==key)}));
+  }
+  const draftTotal=(form?.rows||[]).reduce((sum,r)=>sum+Math.round(number(r.price)*100),0)/100;
+  const draftFee=(form?.rows||[]).every(r=>r.start_date===form.rows[0].start_date&&r.end_date===form.rows[0].end_date);
   async function save(e) {
     e.preventDefault();
     setBusy(true);setError("");
     try {
+      const rows=form.rows.map(row=>({program_type:row.program_type,price:row.price,start_date:row.start_date,end_date:row.end_date||null}));
       await apiRequest(`/grouped-villas/${group.id}/programs/${form.id?form.id+"/":""}`,{
         method:form.id?"PUT":"POST",
-        body:JSON.stringify({program_type:form.program_type,price:form.price,start_date:form.start_date,end_date:form.end_date||null})
+        body:JSON.stringify(form.id?rows[0]:rows)
       });
       setForm(null);onSaved();
     } catch(e){setError(e.message);} finally{setBusy(false);}
@@ -4306,15 +4324,39 @@ function PlotPrograms({group,programs,apiRequest,onSaved}) {
       <button type="button" className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={busy||!!form} onClick={()=>edit(null)}>+ {t("Add program","Προσθήκη προγράμματος")}</button>
     </div>
     {error&&<p role="alert" className="error-banner mb-3">{error}</p>}
-    {form&&<form onSubmit={save} className="mb-4 rounded-lg border border-teal-200 bg-white p-3">
-      <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="text-sm font-semibold">{t("Program type","Τύπος προγράμματος")}<select className={field} value={form.program_type} onChange={e=>setForm(f=>({...f,program_type:e.target.value}))}>{types.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-        <label className="text-sm font-semibold">{t("Total monthly fee (€)","Μηνιαία χρέωση οικοπέδου (€)")}<input className={field} type="number" step="0.01" min="0" max="99999999.99" required value={form.price} onChange={e=>setForm(f=>({...f,price:e.target.value}))}/></label>
-        <label className="text-sm font-semibold">{t("Start date","Έναρξη")}<input className={field} type="date" required value={form.start_date} onChange={e=>setForm(f=>({...f,start_date:e.target.value}))}/></label>
-        <label className="text-sm font-semibold">{t("End date","Λήξη")}<input className={field} type="date" min={form.start_date} value={form.end_date} onChange={e=>setForm(f=>({...f,end_date:e.target.value}))}/></label>
-        <div className="flex gap-2 sm:col-span-2 lg:col-span-4">
-          <button type="submit" className="primary-button">{t("Save program","Αποθήκευση προγράμματος")}</button>
-          <button type="button" className="refresh-button" onClick={()=>setForm(null)}>{t("Cancel","Ακύρωση")}</button>
+    {form&&<form onSubmit={save} className="mb-5 overflow-hidden rounded-2xl border border-teal-200 bg-white shadow-sm">
+      <fieldset disabled={busy} className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-100 bg-teal-50 px-4 py-4 sm:px-5">
+          <div>
+            <h4 className="text-base font-bold text-teal-950">{form.id?t("Edit program","Επεξεργασία προγράμματος"):t("Add monthly programs","Προσθήκη μηνιαίων προγραμμάτων")}</h4>
+            <p className="mt-0.5 text-sm text-teal-700">{group.name}</p>
+          </div>
+          <div className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-right">
+            <p className="text-xs font-medium text-slate-500">{draftFee?t("Monthly total","Μηνιαίο σύνολο"):t("Sum of entered fees","Άθροισμα χρεώσεων")}</p>
+            <p className="text-xl font-bold tabular-nums text-teal-800">{money(draftTotal)}</p>
+          </div>
+        </div>
+        <div className="space-y-3 p-3 sm:p-5">
+          {form.rows.map((row,index)=><div key={row.key} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h5 className="text-sm font-bold text-slate-800">{t("Program","Πρόγραμμα")} {index+1}</h5>
+              {!form.id&&form.rows.length>1&&<button type="button" className="rounded-lg px-2.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-50" onClick={()=>removeRow(row.key)}>{t("Remove","Αφαίρεση")}</button>}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <label className="min-w-0 text-xs font-semibold text-slate-600">{t("Program type","Τύπος προγράμματος")}<select className={field} value={row.program_type} onChange={e=>changeRow(row.key,"program_type",e.target.value)}>{types.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+              <label className="min-w-0 text-xs font-semibold text-slate-600">{t("Monthly fee (€)","Μηνιαία χρέωση (€)")}<input className={field+" tabular-nums"} placeholder="0.00" type="number" step="0.01" min="0" max="99999999.99" required value={row.price} onChange={e=>changeRow(row.key,"price",e.target.value)}/></label>
+              <label className="min-w-0 text-xs font-semibold text-slate-600">{t("Start date","Έναρξη")}<input className={field} type="date" required value={row.start_date} onChange={e=>changeRow(row.key,"start_date",e.target.value)}/></label>
+              <label className="min-w-0 text-xs font-semibold text-slate-600">{t("End date (optional)","Λήξη (προαιρετική)")}<input className={field} type="date" min={row.start_date} value={row.end_date} onChange={e=>changeRow(row.key,"end_date",e.target.value)}/></label>
+            </div>
+          </div>)}
+          {!form.id&&<button type="button" disabled={form.rows.length>=50} onClick={addRow} className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-teal-200 bg-teal-50/50 px-4 py-3 text-sm font-bold text-teal-800 transition hover:border-teal-500 hover:bg-teal-50 disabled:opacity-50"><span aria-hidden="true" className="text-xl leading-none">+</span>{t("Add more programs","Προσθήκη περισσότερων προγραμμάτων")}</button>}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-4 sm:px-5">
+          <span className="text-sm text-slate-600">{form.rows.length} {t(form.rows.length===1?"program":"programs",form.rows.length===1?"πρόγραμμα":"προγράμματα")}</span>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100" onClick={()=>setForm(null)}>{t("Cancel","Ακύρωση")}</button>
+            <button type="submit" className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-800 disabled:opacity-50"><CheckCircle2 size={17}/>{busy?t("Saving…","Αποθήκευση…"):form.id?t("Save changes","Αποθήκευση αλλαγών"):t("Save all programs","Αποθήκευση όλων των προγραμμάτων")}</button>
+          </div>
         </div>
       </fieldset>
     </form>}

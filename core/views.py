@@ -1772,10 +1772,26 @@ class GroupedVillaViewSet(BaseModelViewSet):
     @action(detail=True, methods=["post"], url_path="programs")
     def add_program(self, request, pk=None):
         group = self.get_object()
-        serializer = self._program_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        # A list creates several plot contracts as one transaction.
+        many = isinstance(request.data, list)
+        serializer = self._program_serializer(
+            data=request.data, many=many,
+            **({"allow_empty": False, "max_length": 50} if many else {}),
+        )
+        if not serializer.is_valid():
+            if many and isinstance(serializer.errors, list):
+                errors = []
+                for i, row in enumerate(serializer.errors, 1):
+                    if row:
+                        errors.append(f"Program {i}: " + "; ".join(
+                            str(message) for messages in row.values() for message in messages
+                        ))
+                raise APIValidationError({"detail": " | ".join(errors)})
+            raise APIValidationError(serializer.errors)
         try:
-            serializer.save(group=group)
+            with transaction.atomic():
+                # Keep the entire batch all-or-nothing, including overlapping dates.
+                serializer.save(group=group)
         except ModelValidationError as exc:
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
         return Response(serializer.data, status=201)
