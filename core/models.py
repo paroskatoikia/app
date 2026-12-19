@@ -904,6 +904,12 @@ class WorkEntry(models.Model):
         House, on_delete=models.PROTECT, related_name="work_entries", null=True, blank=True
     )
 
+    grouped_villa = models.ForeignKey(
+        GroupedVilla, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="shared_work_entries", editable=False,
+    )
+    shared_batch_id = models.UUIDField(null=True, blank=True, db_index=True, editable=False)
+
     service = models.ForeignKey(
         ServiceCategory, on_delete=models.PROTECT, related_name="work_entries"
     )
@@ -1177,6 +1183,12 @@ class Invoice(models.Model):
             "Required for customer invoices; leave blank for company invoices."
         ),
     )
+
+    grouped_villa = models.ForeignKey(
+        GroupedVilla, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="shared_invoices", editable=False,
+    )
+    shared_batch_id = models.UUIDField(null=True, blank=True, db_index=True, editable=False)
 
     supplier = models.ForeignKey(
         Supplier,

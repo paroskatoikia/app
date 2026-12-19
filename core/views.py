@@ -181,6 +181,200 @@ class VillaProgramViewSet(BaseModelViewSet):
     ordering_fields = ["program_type", "price", "start_date", "end_date"]
 
 
+def _pricing_search(value, query):
+    import unicodedata
+
+    def normalize(text):
+        text = unicodedata.normalize("NFD", str(text or ""))
+        return "".join(c for c in text if not unicodedata.category(c).startswith("M")).lower().replace("ς", "σ")
+
+    return all(term in normalize(value) for term in normalize(query).split())
+
+
+def _pricing_pdf(title, subtitle, headers, rows, widths, filename, greek=False, total_row=False, wide=False):
+    """Printable, paginated pricing table using the existing statement PDF font."""
+    from io import BytesIO
+    from xml.sax.saxutils import escape
+    from django.http import HttpResponse
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, LongTable, TableStyle, Spacer
+    from .customer_statement_export import _font_names
+
+    regular, bold = _font_names()
+    teal = colors.HexColor("#115E59")
+    ink = colors.HexColor("#1E293B")
+    page_size = landscape(A4) if wide else A4
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=page_size, leftMargin=28, rightMargin=28,
+                            topMargin=30, bottomMargin=36, title=title)
+    style = ParagraphStyle("pricing", fontName=regular, fontSize=8.5, leading=12,
+                           textColor=ink, splitLongWords=True)
+    heading = ParagraphStyle("pricing-heading", parent=style, fontName=bold,
+                             fontSize=19, leading=24, textColor=teal)
+    sub = ParagraphStyle("pricing-subtitle", parent=style, fontSize=9.5, leading=14,
+                         textColor=colors.HexColor("#475569"))
+    header = ParagraphStyle("pricing-header", parent=style, fontName=bold, textColor=colors.white)
+    emphasis = ParagraphStyle("pricing-total", parent=style, fontName=bold, textColor=teal)
+
+    def cell(value, st=style):
+        return Paragraph(escape(str(value)).replace("\n", "<br/>"), st)
+
+    table_rows = [[cell(value, header) for value in headers]]
+    for i, row in enumerate(rows):
+        table_rows.append([cell(value, emphasis if (total_row and i == len(rows)-1) or j == len(row)-1 and wide else style)
+                           for j, value in enumerate(row)])
+    table = LongTable(table_rows, colWidths=[(doc.width - 12) * portion for portion in widths],
+                      repeatRows=1, splitInRow=1, hAlign="LEFT")
+    commands = [
+        ("BACKGROUND", (0, 0), (-1, 0), teal),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F5F9")]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+    ]
+    if total_row:
+        commands += [("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#CCFBF1")),
+                     ("LINEABOVE", (0, -1), (-1, -1), 1, teal)]
+    table.setStyle(TableStyle(commands))
+
+    def footer(canvas, document):
+        canvas.setStrokeColor(colors.HexColor("#CBD5E1"))
+        canvas.line(28, 29, page_size[0]-28, 29)
+        canvas.setFont(regular, 8)
+        canvas.setFillColor(ink)
+        canvas.drawString(28, 17, "Εμπιστευτική αναφορά" if greek else "Confidential report")
+        canvas.drawRightString(page_size[0]-28, 17, ("Σελίδα " if greek else "Page ") + str(document.page))
+
+    doc.build([cell(title, heading), Spacer(1, 9), cell(subtitle, sub), Spacer(1, 15), table],
+              onFirstPage=footer, onLaterPages=footer)
+    return HttpResponse(buffer.getvalue(), content_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "private, no-store",
+    })
+
+
+def _department_pricing_pdf(records, params):
+    from datetime import date
+    from calendar import monthrange
+    from decimal import Decimal
+    greek = params.get("language") == "el"
+    t = lambda en, el: el if greek else en
+    month = params.get("month", timezone.localdate().strftime("%Y-%m"))
+    try:
+        start = date.fromisoformat(month + "-01")
+        if not 1900 <= start.year <= 9998:
+            raise ValueError()
+        end = start.replace(day=monthrange(start.year, start.month)[1])
+    except ValueError:
+        raise APIValidationError({"month": "Invalid pricing month."})
+    include_other = params.get("include_other") == "1"
+    query = params.get("query", "")
+    customers = {}
+    types = {
+        "bp": t("Basic management", "Βασική διαχείριση"),
+        "gardening": t("Gardening", "Κηπουρική"),
+        "pool": t("Pool", "Πισίνα"),
+        "photovoltaic": t("Photovoltaic", "Φωτοβολταϊκά"),
+        "desalination": t("Desalination", "Αφαλάτωση"),
+    }
+    active_types = {"bp", "gardening", "pool"}
+    for record in records:
+        in_month = bool(record["start_date"] and record["start_date"] <= end and
+                        (not record["end_date"] or record["end_date"] >= start))
+        if not in_month and not include_other:
+            continue
+        customer = customers.setdefault(record["customer_id"], {
+            "name": record["customer_name"], "villas": set(), "programs": {},
+        })
+        key = record["program_type"]
+        types.setdefault(key, key)
+        active_types.add(key)
+        customer["villas"].add(record["house_name"])
+        customer["programs"].setdefault(key, []).append((record, in_month))
+    columns = [key for key in types if key in active_types]
+    matching = [c for c in customers.values() if _pricing_search(
+        " ".join([c["name"], *sorted(c["villas"])]), query)]
+    matching.sort(key=lambda c: c["name"].casefold())
+    def money(value):
+        return f"€{Decimal(value):,.2f}"
+    def display(value):
+        return value.strftime("%d/%m/%Y") if value else "—"
+    totals = [Decimal(0) for _ in columns]
+    rows = []
+    for customer in matching:
+        row = [customer["name"] + "\n" + str(len(customer["villas"])) + " " + t("villas", "βίλες")]
+        customer_total = Decimal(0)
+        for i, key in enumerate(columns):
+            entries = customer["programs"].get(key, [])
+            parts = []
+            subtotal = Decimal(0)
+            for record, in_month in entries:
+                price = Decimal(record["price"])
+                if in_month:
+                    subtotal += price
+                parts.append(money(price) + "\n" + record["house_name"] + "\n" +
+                             display(record["start_date"]) + " – " +
+                             (display(record["end_date"]) if record["end_date"] else t("Open-ended", "Χωρίς λήξη")) +
+                             ("" if in_month else "\n" + t("Outside selected month", "Εκτός επιλεγμένου μήνα")))
+            if len(entries) > 1:
+                parts.append(t("Subtotal", "Υποσύνολο") + ": " + money(subtotal))
+            row.append("\n\n".join(parts) or "—")
+            totals[i] += subtotal
+            customer_total += subtotal
+        rows.append(row + [money(customer_total)])
+    rows.append([t("All matching totals", "Σύνολα αναζήτησης")] +
+                [money(value) for value in totals] + [money(sum(totals))])
+    subtitle = (
+        t("Pricing month", "Μήνας χρέωσης") + ": " + month + "   |   " +
+        str(len(matching)) + " " + t("customers", "πελάτες") + "   |   " +
+        t("Monthly total", "Μηνιαίο σύνολο") + ": " + money(sum(totals)) + "\n" +
+        t("Full monthly fees for contracts overlapping the selected month. Includes confidential customers.",
+          "Πλήρεις μηνιαίες χρεώσεις συμβολαίων που καλύπτουν τον επιλεγμένο μήνα. Περιλαμβάνονται οι εμπιστευτικοί πελάτες.")
+    )
+    if include_other:
+        subtitle += "\n" + t("Other periods are shown and excluded from totals.", "Οι άλλες περίοδοι εμφανίζονται χωρίς να υπολογίζονται στα σύνολα.")
+    if query.strip():
+        subtitle += "\n" + t("Search", "Αναζήτηση") + ": " + query
+    return _pricing_pdf(
+        t("Customer monthly program pricing", "Μηνιαίες χρεώσεις προγραμμάτων ανά πελάτη"),
+        subtitle, [t("Customer", "Πελάτης")] + [types[k] for k in columns] +
+        [t("Monthly total", "Μηνιαίο σύνολο")], rows,
+        [0.18] + [0.70 / len(columns)] * len(columns) + [0.12],
+        f"department-program-pricing-{month}.pdf", greek, total_row=True, wide=True,
+    )
+
+
+def _pool_subscriptions_pdf(records, params):
+    greek = params.get("language") == "el"
+    t = lambda en, el: el if greek else en
+    query = params.get("query", "")
+    records = [r for r in records if _pricing_search(r["house__name"], query)]
+    def display(value):
+        return value.strftime("%d/%m/%Y") if value else "—"
+    from decimal import Decimal
+    rows = [[r["house__name"], f"€{Decimal(r['price']):,.2f}", display(r["start_date"]),
+             display(r["end_date"]) if r["end_date"] else t("No end date", "Χωρίς λήξη")] for r in records]
+    subtitle = (
+        str(len(records)) + " " + t("contracts", "συμβόλαια") + "   |   " +
+        str(len({r["house_id"] for r in records})) + " " + t("villas", "βίλες") + "   |   " +
+        str(sum(not r["end_date"] for r in records)) + " " + t("open-ended contracts", "συμβόλαια χωρίς λήξη") +
+        "\n" + t("Includes all customers, including confidential.", "Περιλαμβάνονται όλοι οι πελάτες, και οι εμπιστευτικοί.")
+    )
+    if query.strip():
+        subtitle += "\n" + t("Search", "Αναζήτηση") + ": " + query
+    if not rows:
+        rows = [[t("No matching pool programs", "Δεν βρέθηκαν προγράμματα πισίνας"), "—", "—", "—"]]
+    return _pricing_pdf(t("Pool subscriptions", "Συνδρομές πισίνας"), subtitle,
+                        [t("Villa", "Βίλα"), t("Monthly subscription", "Μηνιαία συνδρομή"),
+                         t("Start date", "Ημερομηνία έναρξης"), t("End date", "Ημερομηνία λήξης")],
+                        rows, [0.40, 0.23, 0.185, 0.185], "pool-subscriptions.pdf", greek)
+
+
 class DepartmentViewSet(BaseModelViewSet):
     queryset = Department.objects.all()
     serializer_class = DepartmentSerializer
@@ -194,7 +388,7 @@ class DepartmentViewSet(BaseModelViewSet):
         programs = VillaProgram.objects.filter(
             house__is_company_property=False, house__customer__isnull=False,
         ).select_related("house__customer").order_by("house__customer__name", "house__name", "program_type", "start_date", "pk")
-        return Response([
+        records = [
             {
                 "id": program.pk,
                 "customer_id": program.house.customer_id,
@@ -206,7 +400,10 @@ class DepartmentViewSet(BaseModelViewSet):
                 "end_date": program.end_date,
             }
             for program in programs
-        ], headers={"Cache-Control": "private, no-store"})
+        ]
+        if request.query_params.get("output") == "pdf":
+            return _department_pricing_pdf(records, request.query_params)
+        return Response(records, headers={"Cache-Control": "private, no-store"})
 
 
 class ServiceCategoryViewSet(BaseModelViewSet):
@@ -374,6 +571,7 @@ class WorkEntryViewSet(BaseModelViewSet):
         from .signals import batch_financial_refresh
         from rest_framework import serializers
         from decimal import Decimal
+        from uuid import uuid4
 
         class GroupInput(serializers.Serializer):
             grouped_villa = serializers.IntegerField(min_value=1)
@@ -437,7 +635,9 @@ class WorkEntryViewSet(BaseModelViewSet):
                     item = dict(row, house=member.house, hours=h, additional_charges=extra, special_fee=share)
                     allocated.append(item)
             try:
-                saved = [WorkEntry.objects.create(**row) for row in allocated]
+                batch_id = uuid4()
+                saved = [WorkEntry.objects.create(grouped_villa=group, shared_batch_id=batch_id, **row)
+                         for row in allocated]
             except ModelValidationError as exc:
                 raise APIValidationError(getattr(exc, 'message_dict', exc.messages)) from exc
             return Response(self.get_serializer(saved, many=True).data, status=201)
@@ -777,6 +977,7 @@ class InvoiceViewSet(BaseModelViewSet):
 
 def create_grouped_invoice_records(data_in, attachment, context, saved_files):
     from decimal import Decimal
+    from uuid import uuid4
     from django.db import IntegrityError
     from rest_framework import serializers
     from .signals import batch_financial_refresh
@@ -827,11 +1028,12 @@ def create_grouped_invoice_records(data_in, attachment, context, saved_files):
                 serializer = InvoiceSerializer(data=data, context=context)
                 serializer.is_valid(raise_exception=True)
                 rows.append(serializer)
+            batch_id = uuid4()
             for serializer in rows:
                 upload = serializer.validated_data.get('attachment')
                 if upload is not None:
                     upload.seek(0)
-                serializer.save()
+                serializer.save(grouped_villa=group, shared_batch_id=batch_id)
                 attachment = serializer.instance.attachment
                 if attachment:
                     saved_files.append((attachment.storage, attachment.name))
@@ -1544,6 +1746,96 @@ class GroupedVillaViewSet(BaseModelViewSet):
     search_fields = ["name"]
     ordering_fields = ["name"]
 
+    @action(detail=True, methods=["get"], url_path="communal-expenses")
+    def communal_expenses(self, request, pk=None):
+        """Read the actual allocated charges, including older members of this group."""
+        from calendar import monthrange
+        from datetime import date
+        from decimal import Decimal
+        from .customer_statement_export import _vat_parts
+
+        group = self.get_object()
+        try:
+            start = date.fromisoformat(request.query_params.get("month", timezone.localdate().strftime("%Y-%m")) + "-01")
+            end = min(start.replace(day=monthrange(start.year, start.month)[1]), timezone.localdate())
+        except (ValueError, TypeError):
+            raise APIValidationError({"month": "Enter a valid month (YYYY-MM)."})
+
+        zero = Decimal("0.00")
+        villas = {
+            member.house_id: {"id": member.house_id, "name": member.house.name,
+                              "work": zero, "extras": zero, "invoices": zero}
+            for member in group.members.select_related("house")
+        }
+        entries = WorkEntry.objects.filter(grouped_villa=group, shared_batch_id__isnull=False)
+        invoices = Invoice.objects.filter(grouped_villa=group, shared_batch_id__isnull=False)
+        # A villa can become confidential after a job is saved. Hide the entire
+        # corresponding batch so the visible charges never disclose a partial split.
+        blocked_work = entries.filter(house__customer__is_confidential=True).values("shared_batch_id")
+        blocked_invoices = invoices.filter(house__customer__is_confidential=True).values("shared_batch_id")
+        restricted = (
+            entries.filter(shared_batch_id__in=blocked_work, work_date__range=(start, end)).exists()
+            or invoices.filter(shared_batch_id__in=blocked_invoices, invoice_date__range=(start, end)).exists()
+        )
+        entries = entries.exclude(shared_batch_id__in=blocked_work).filter(
+            ownership="customer", house__customer__isnull=False,
+            house__is_company_property=False, work_date__range=(start, end),
+        ).select_related("house", "service")
+        invoices = invoices.exclude(shared_batch_id__in=blocked_invoices).filter(
+            ownership="customer", house__customer__isnull=False,
+            house__is_company_property=False, invoice_date__range=(start, end),
+        ).select_related("house", "supplier")
+
+        batches = {}
+
+        def add(kind, record, day, label, reference, work=zero, extras=zero, invoice=zero):
+            key = (kind, str(record.shared_batch_id), day)
+            item = batches.setdefault(key, {
+                "id": f"{kind}-{record.shared_batch_id}-{day}", "date": day.isoformat(),
+                "kind": kind, "labels": [], "references": [], "descriptions": [],
+                "allocations": {},
+            })
+            for field, value in (("labels", label), ("references", reference),
+                                 ("descriptions", record.description)):
+                if value and value not in item[field]:
+                    item[field].append(value)
+            house = villas.setdefault(record.house_id, {
+                "id": record.house_id, "name": record.house.name,
+                "work": zero, "extras": zero, "invoices": zero,
+            })
+            house["work"] += work
+            house["extras"] += extras
+            house["invoices"] += invoice
+            item["allocations"][record.house_id] = (
+                item["allocations"].get(record.house_id, zero) + work + extras + invoice
+            )
+
+        for entry in entries.order_by("work_date", "pk"):
+            add("work", entry, entry.work_date, entry.service.name, "",
+                work=entry.customer_charge, extras=entry.additional_charges)
+        for invoice in invoices.order_by("invoice_date", "pk"):
+            add("invoice", invoice, invoice.invoice_date, invoice.supplier.name,
+                invoice.invoice_number, invoice=invoice.amount)
+
+        for house in villas.values():
+            # Apply the same VAT convention as the existing customer statement.
+            net, vat, gross = _vat_parts(house["work"])
+            house["work_gross"] = gross
+            house["work_vat"] = vat
+            house["total"] = gross + house["extras"] + house["invoices"]
+
+        items = []
+        for item in batches.values():
+            item["total"] = sum(item["allocations"].values(), zero)
+            items.append(item)
+        return Response({
+            "group": group.name, "month": start.strftime("%Y-%m"), "restricted": restricted,
+            "items": sorted(items, key=lambda row: (row["date"], row["id"])),
+            "villas": sorted(villas.values(), key=lambda row: (row["name"].casefold(), row["id"])),
+            "total": sum((row["total"] for row in villas.values()), zero),
+        }, headers={"Cache-Control": "private, no-store"})
+
+
     def _validate_members(self, serializer):
         for member in serializer.validated_data.get("members", []):
             house = member["house"]
@@ -1627,6 +1919,13 @@ class PoolMaintenanceView(APIView):
             return Response(pool_financial_dashboard(year), headers={"Cache-Control": "private, no-store"})
         monday = today - timedelta(days=today.weekday())
         houses = self._houses()
+        subscriptions = list(VillaProgram.objects.filter(
+                program_type="pool", house__in=houses,
+            ).order_by("house__name", "start_date", "pk").values(
+                "id", "house_id", "house__name", "price", "start_date", "end_date",
+            ))
+        if request.query_params.get("subscriptions_pdf") == "1":
+            return _pool_subscriptions_pdf(subscriptions, request.query_params)
         schedules = PoolSchedule.objects.filter(house__in=houses).select_related("house")
         visits = PoolMaintenance.objects.filter(
             house__in=houses, maintenance_date__range=(monday, today),
@@ -1636,11 +1935,7 @@ class PoolMaintenanceView(APIView):
                 "id", "name", "area", "customer__name", "customer__company_name",
                 "customer__is_confidential",
             )),
-            "subscriptions": list(VillaProgram.objects.filter(
-                program_type="pool", house__in=houses,
-            ).order_by("house__name", "start_date", "pk").values(
-                "id", "house_id", "house__name", "price", "start_date", "end_date",
-            )),
+            "subscriptions": subscriptions,
             "week_start": monday.isoformat(),
             "through_date": today.isoformat(),
             "schedule": [
