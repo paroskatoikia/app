@@ -587,6 +587,7 @@ class WorkEntryViewSet(BaseModelViewSet):
 
         class GroupInput(serializers.Serializer):
             grouped_villa = serializers.IntegerField(min_value=1)
+            grouped_as_normal = serializers.BooleanField(default=False)
             entries = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=50)
             special_fee = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0'), required=False)
 
@@ -648,7 +649,7 @@ class WorkEntryViewSet(BaseModelViewSet):
                     allocated.append(item)
             try:
                 batch_id = uuid4()
-                saved = [WorkEntry.objects.create(grouped_villa=group, shared_batch_id=batch_id, **row)
+                saved = [WorkEntry.objects.create(grouped_villa=group, shared_batch_id=batch_id, grouped_as_normal=data['grouped_as_normal'], **row)
                          for row in allocated]
             except ModelValidationError as exc:
                 raise APIValidationError(getattr(exc, 'message_dict', exc.messages)) from exc
@@ -995,6 +996,7 @@ def create_grouped_invoice_records(data_in, attachment, context, saved_files):
     from .signals import batch_financial_refresh
 
     group_id = serializers.IntegerField(min_value=1).run_validation(data_in.get('grouped_villa'))
+    grouped_as_normal = serializers.BooleanField().run_validation(data_in.get('grouped_as_normal', False))
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0')).run_validation(data_in.get('amount'))
     number = serializers.CharField(max_length=99).run_validation(data_in.get('invoice_number'))
     supplier_id = serializers.IntegerField(min_value=1).run_validation(data_in.get('supplier'))
@@ -1045,7 +1047,7 @@ def create_grouped_invoice_records(data_in, attachment, context, saved_files):
                 upload = serializer.validated_data.get('attachment')
                 if upload is not None:
                     upload.seek(0)
-                serializer.save(grouped_villa=group, shared_batch_id=batch_id)
+                serializer.save(grouped_villa=group, shared_batch_id=batch_id, grouped_as_normal=grouped_as_normal)
                 attachment = serializer.instance.attachment
                 if attachment:
                     saved_files.append((attachment.storage, attachment.name))
@@ -1828,13 +1830,15 @@ class GroupedVillaViewSet(BaseModelViewSet):
             raise APIValidationError({"month": "Enter a valid month (YYYY-MM)."})
 
         zero = Decimal("0.00")
+        members = list(group.members.select_related("house").order_by("house_id"))
         villas = {
             member.house_id: {"id": member.house_id, "name": member.house.name,
+                              "xiliosta": member.xiliosta, "programs": zero,
                               "work": zero, "extras": zero, "invoices": zero}
-            for member in group.members.select_related("house")
+            for member in members
         }
-        entries = WorkEntry.objects.filter(grouped_villa=group, shared_batch_id__isnull=False)
-        invoices = Invoice.objects.filter(grouped_villa=group, shared_batch_id__isnull=False)
+        entries = WorkEntry.objects.filter(grouped_villa=group, shared_batch_id__isnull=False, grouped_as_normal=False)
+        invoices = Invoice.objects.filter(grouped_villa=group, shared_batch_id__isnull=False, grouped_as_normal=False)
         # A villa can become confidential after a job is saved. Hide the entire
         # corresponding batch so the visible charges never disclose a partial split.
         blocked_work = entries.filter(house__customer__is_confidential=True).values("shared_batch_id")
@@ -1867,6 +1871,7 @@ class GroupedVillaViewSet(BaseModelViewSet):
                     item[field].append(value)
             house = villas.setdefault(record.house_id, {
                 "id": record.house_id, "name": record.house.name,
+                "xiliosta": None, "programs": zero,
                 "work": zero, "extras": zero, "invoices": zero,
             })
             house["work"] += work
@@ -1898,6 +1903,23 @@ class GroupedVillaViewSet(BaseModelViewSet):
         program_total = sum((p.price for p in programs if end >= start and
                              p.start_date <= end and (p.end_date is None or p.end_date >= start)), zero)
         program_gross = _vat_parts(program_total)[2]
+        # Allocate the gross monthly plot fee for the report only. Never write
+        # VillaProgram, WorkEntry, Invoice or customer balance records here.
+        # Largest-remainder rounding preserves the exact plot total to the cent.
+        weights = [member.xiliosta for member in members]
+        allocation_valid = bool(weights and all(w > 0 for w in weights) and sum(weights) == 1000)
+        if allocation_valid and program_gross:
+            cents = int(program_gross * 100)
+            exact = [Decimal(cents) * w / Decimal("1000") for w in weights]
+            parts = [int(value) for value in exact]
+            order = sorted(range(len(parts)), key=lambda i: exact[i] - parts[i], reverse=True)
+            for i in order[:cents - sum(parts)]:
+                parts[i] += 1
+            for member, amount in zip(members, parts):
+                share = Decimal(amount) / Decimal("100")
+                villas[member.house_id]["programs"] = share
+                villas[member.house_id]["total"] += share
+        unallocated = zero if allocation_valid else program_gross
         villa_total = sum((row["total"] for row in villas.values()), zero)
         return Response({
             "group": group.name, "month": start.strftime("%Y-%m"), "restricted": restricted,
@@ -1905,9 +1927,11 @@ class GroupedVillaViewSet(BaseModelViewSet):
             "program_total": program_total,
             "program_gross": program_gross,
             "villa_total": villa_total,
+            "program_allocation_valid": allocation_valid,
+            "program_unallocated": unallocated,
             "items": sorted(items, key=lambda row: (row["date"], row["id"])),
             "villas": sorted(villas.values(), key=lambda row: (row["name"].casefold(), row["id"])),
-            "total": villa_total + program_gross,
+            "total": villa_total + unallocated,
         }, headers={"Cache-Control": "private, no-store"})
 
 

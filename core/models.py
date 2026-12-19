@@ -952,6 +952,9 @@ class WorkEntry(models.Model):
         related_name="shared_work_entries", editable=False,
     )
     shared_batch_id = models.UUIDField(null=True, blank=True, db_index=True, editable=False)
+    # False preserves the legacy communal classification for old grouped records.
+    # This field only applies when grouped_villa is set.
+    grouped_as_normal = models.BooleanField(default=False, editable=False)
 
     service = models.ForeignKey(
         ServiceCategory, on_delete=models.PROTECT, related_name="work_entries"
@@ -1232,6 +1235,9 @@ class Invoice(models.Model):
         related_name="shared_invoices", editable=False,
     )
     shared_batch_id = models.UUIDField(null=True, blank=True, db_index=True, editable=False)
+    # False preserves the legacy communal classification for old grouped records.
+    # This field only applies when grouped_villa is set.
+    grouped_as_normal = models.BooleanField(default=False, editable=False)
 
     supplier = models.ForeignKey(
         Supplier,

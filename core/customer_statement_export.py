@@ -657,10 +657,10 @@ def export_customer_statement(customer, month=None, output_format="zip"):
 
     works = list(WorkEntry.objects.filter(
         ownership="customer", house_id__in=villa_ids, work_date__gte=start, work_date__lte=cutoff
-    ).select_related('house', 'service__department', 'special_project', 'extra_check').order_by('work_date', 'pk'))
+    ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).select_related('house', 'service__department', 'special_project', 'extra_check').order_by('work_date', 'pk'))
     invoices = list(Invoice.objects.filter(
         ownership="customer", house_id__in=villa_ids, invoice_date__gte=start, invoice_date__lte=cutoff
-    ).select_related('house', 'department', 'supplier').order_by('invoice_date', 'pk'))
+    ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).select_related('house', 'department', 'supplier').order_by('invoice_date', 'pk'))
     programs = list(VillaProgram.objects.filter(
         house_id__in=villa_ids
     ).select_related('house').order_by('house__name', 'start_date', 'pk'))
@@ -673,13 +673,13 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     # Opening balance uses every historical charge/payment before this month.
     old_work = WorkEntry.objects.filter(
         ownership="customer", house_id__in=villa_ids, work_date__lt=start
-    ).values_list('customer_charge', flat=True)
+    ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).values_list('customer_charge', flat=True)
     old_additional = WorkEntry.objects.filter(
         ownership="customer", house_id__in=villa_ids, work_date__lt=start
-    ).values_list('additional_charges', flat=True)
+    ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).values_list('additional_charges', flat=True)
     old_invoices = Invoice.objects.filter(
         ownership="customer", house_id__in=villa_ids, invoice_date__lt=start
-    ).values_list('amount', flat=True)
+    ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).values_list('amount', flat=True)
     old_payments = list(CustomerPayment.objects.filter(customer=customer, payment_date__lt=start))
     # All recorded customer receipts reduce the same account balance.
     old_paid = sum((D(p.amount) for p in old_payments), D(0))
