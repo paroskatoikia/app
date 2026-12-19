@@ -2921,6 +2921,93 @@ function PoolFinancialDashboard({apiRequest}) {
   </section>;
 }
 
+function PoolYearlyProjection({apiRequest}) {
+  const t=(en,el)=>uiLanguage==="el"?el:en;
+  const thisYear=Number(getTodayLocalDate().slice(0,4));
+  const [year,setYear]=useState(thisYear);
+  const [report,setReport]=useState(null);
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState("");
+  const storageKey=y=>"pool_yearly_fuel_estimate_"+y;
+  const readFuel=y=>{try{return localStorage.getItem(storageKey(y))||"";}catch{return "";}};
+  const [fuel,setFuel]=useState(()=>readFuel(thisYear));
+  function changeYear(value) {
+    const next=Number(value);
+    setYear(next);setFuel(readFuel(next));
+  }
+  function changeFuel(value) {
+    setFuel(value);
+    try {if(value==="")localStorage.removeItem(storageKey(year));else if(Number.isFinite(Number(value))&&Number(value)>=0)localStorage.setItem(storageKey(year),value);}catch{}
+  }
+  useEffect(()=>{
+    let alive=true;
+    const controller=new AbortController();
+    setLoading(true);setError("");setReport(null);
+    apiRequest(`/pool-maintenance/?financials=1&year=${year}`,{cache:"no-store",signal:controller.signal})
+      .then(data=>{if(alive)setReport(data);})
+      .catch(e=>{if(alive)setError(e.message);})
+      .finally(()=>{if(alive)setLoading(false);});
+    return ()=>{alive=false;controller.abort();};
+  },[year]);
+  const projection=Number(report?.year)===year?report.projection:null;
+  const fuelReady=fuel.trim()!==""&&Number.isFinite(Number(fuel))&&Number(fuel)>=0&&Number(fuel)<=99999999.99;
+  const cents=value=>Math.round(number(value)*100);
+  const income=cents(projection?.program_revenue);
+  const wages=cents(projection?.salary);
+  const ika=cents(projection?.ika);
+  const gifts=cents(projection?.gifts);
+  const gas=fuelReady?cents(fuel):0;
+  const staff=wages+ika+gifts;
+  const cost=staff+gas;
+  const profit=income-cost;
+  const fmt=value=>money(value/100);
+  return <section className="panel mb-4 p-5">
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-teal-100 text-teal-800"><Wallet size={22}/></div>
+        <div><h2>{t("Yearly pool projection","Ετήσια πρόβλεψη πισινών")}</h2><p className="muted mt-1">{t("Full calendar year · contracted programs and estimated operating costs.","Ολόκληρο ημερολογιακό έτος · συμβόλαια και εκτιμώμενα λειτουργικά έξοδα.")}</p></div>
+      </div>
+      <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Year","Έτος")}
+        <select value={year} onChange={e=>changeYear(e.target.value)} className="rounded-lg border border-teal-200 bg-white px-4 py-2 font-semibold text-slate-800">
+          {Array.from({length:8},(_,i)=>thisYear-2+i).map(y=><option key={y} value={y}>{y}</option>)}
+        </select>
+      </label>
+    </div>
+    <div className="mt-4 flex flex-wrap items-end gap-3 rounded-xl border border-teal-100 bg-slate-50 p-4">
+      <label className="grid min-w-0 flex-1 gap-1 text-sm font-semibold text-slate-700">{t("Estimated yearly fuel cost (€)","Εκτιμώμενο ετήσιο κόστος καυσίμων (€)")}
+        <input type="number" step="0.01" min="0" max="99999999.99" value={fuel} onChange={e=>changeFuel(e.target.value)} placeholder={t("Enter yearly estimate","Εισάγετε ετήσια εκτίμηση")} className="max-w-sm rounded-lg border border-teal-200 bg-white px-3 py-2.5 text-slate-900 tabular-nums focus:ring-2 focus:ring-teal-500/20"/>
+      </label>
+      <p className="text-xs text-slate-500">{t("One annual estimate, saved on this browser for the selected year.","Μία ετήσια εκτίμηση, αποθηκευμένη σε αυτόν τον browser για το επιλεγμένο έτος.")}</p>
+    </div>
+    {loading?<p className="muted mt-4">{tr("Loading records from Django...")}</p>:error?<p role="alert" className="error-banner mt-4">{error}</p>:!projection?<p role="alert" className="error-banner mt-4">{t("Yearly projection unavailable. Update the backend.","Η ετήσια πρόβλεψη δεν είναι διαθέσιμη. Ενημερώστε τον διακομιστή.")}</p>:<>
+      <div className="my-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {[
+          [t("Annual program revenue","Ετήσια έσοδα προγραμμάτων"),fmt(income),"border-teal-200 bg-teal-50 text-teal-800"],
+          [t("Estimated annual expenses","Εκτιμώμενα ετήσια έξοδα"),fuelReady?fmt(cost):"—","border-slate-200 bg-white text-slate-800"],
+          [t("Projected operating profit","Εκτιμώμενο λειτουργικό κέρδος"),fuelReady?fmt(profit):"—",!fuelReady?"border-slate-200 bg-slate-50 text-slate-700":profit<0?"border-red-200 bg-red-50 text-red-700":"border-teal-700 bg-teal-800 text-white"]
+        ].map(([label,value,classes])=><div key={label} className={"rounded-2xl border p-4 "+classes}><p className="text-sm font-semibold">{label}</p><p className="mt-2 text-2xl font-bold tabular-nums">{value}</p><p className="mt-1 text-xs opacity-70">{year}</p></div>)}
+      </div>
+      <div className="table-scroll rounded-xl border border-teal-200">
+        <table className="w-full text-sm"><thead><tr className="bg-teal-50 text-teal-900"><th scope="col">{t("Description","Περιγραφή")}</th><th scope="col" className="text-right">{year}</th></tr></thead><tbody>
+          {[
+            [t("Villa and plot subscriptions","Συνδρομές βιλών και οικοπέδων"),income],
+            [t("Employee salaries","Μισθοί εργαζομένων"),wages],
+            ["IKA",ika],
+            [t("Employee gifts","Δώρα προσωπικού"),gifts],
+            [t("Total personnel costs","Σύνολο κόστους προσωπικού"),staff],
+            [t("Estimated yearly fuel","Εκτιμώμενα ετήσια καύσιμα"),fuelReady?gas:null],
+            [t("Total estimated expenses","Σύνολο εκτιμώμενων εξόδων"),fuelReady?cost:null],
+            [t("Projected operating profit","Εκτιμώμενο λειτουργικό κέρδος"),fuelReady?profit:null]
+          ].map(([label,value],i)=><tr key={label} className={i===7?(profit<0&&fuelReady?"bg-red-50 font-bold text-red-700":"bg-teal-50 font-bold text-teal-900"):i===0||i===4||i===6?"bg-slate-50 font-bold":"border-t border-slate-100"}><td>{label}</td><td className="text-right tabular-nums font-semibold">{value===null?"—":fmt(value)}</td></tr>)}
+        </tbody></table>
+      </div>
+      {!fuelReady&&<p className="mt-3 text-sm text-slate-600">{t("Enter a yearly fuel estimate to calculate total expenses and profit.","Εισάγετε την ετήσια εκτίμηση καυσίμων για τον υπολογισμό εξόδων και κέρδους.")}</p>}
+      <p className="muted mt-3">{t("Revenue uses full fees for every contract month, including confidential customers and grouped plots. Salaries use current active monthly employees and hire dates. IKA uses recorded months or the latest known monthly amount; gifts use recorded or latest same-calendar-month amounts. Extra work and actual fuel entries are excluded from this projection.","Τα έσοδα υπολογίζονται για κάθε μήνα συμβολαίου, μαζί με εμπιστευτικούς πελάτες και οικόπεδα. Οι μισθοί βασίζονται στους ενεργούς μισθωτούς και τις ημερομηνίες πρόσληψης. Το ΙΚΑ χρησιμοποιεί καταχωρισμένα ποσά ή το τελευταίο μηνιαίο ποσό, ενώ τα δώρα καταχωρισμένα ή τα τελευταία ποσά του ίδιου μήνα. Επιπλέον εργασίες και πραγματικές καταχωρίσεις καυσίμων δεν περιλαμβάνονται στην πρόβλεψη.")}</p>
+      {(projection.missing_ika_employees>0||projection.missing_gift_employees>0||projection.non_monthly_employees>0)&&<p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{t("Some employee costs have no recorded basis and are not estimated. Review missing IKA/gift records and any non-monthly employees before relying on the profit projection.","Ορισμένα κόστη προσωπικού δεν έχουν καταχωρισμένη βάση και δεν εκτιμώνται. Ελέγξτε τυχόν ελλιπείς εγγραφές ΙΚΑ/δώρων και μη μισθωτούς πριν χρησιμοποιήσετε την πρόβλεψη κέρδους.")}</p>}
+    </>}
+  </section>;
+}
+
 // One row per customer, with each villa's individual contract fee.
 function monthlyCustomerPricing(records, month, includeOtherPeriods) {
   const start = month + "-01";
@@ -3243,6 +3330,7 @@ function PoolMaintenancePage({ apiRequest }) {
   }
   return <>
     <PoolFinancialDashboard apiRequest={apiRequest}/>
+    <PoolYearlyProjection apiRequest={apiRequest}/>
     <PoolSubscriptions data={data} apiRequest={apiRequest}/>
     <section className="panel" style={{padding:20}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}>

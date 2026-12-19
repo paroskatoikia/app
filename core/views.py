@@ -1998,7 +1998,52 @@ def pool_financial_dashboard(year):
     keys = [k for k in rows[0] if k != 'month']
     totals = {k: sum((r[k] for r in rows), zero) for k in keys}
     totals['projected_revenue'] = totals['projected_program'] + totals['work']
-    return {'year': year, 'current_month': today.month, 'current_year': today.year, 'months': rows, 'totals': totals, 'departments': [d.name for d in departments]}
+    # Full-calendar-year projection, using the existing monthly contract rule.
+    # Actual monthly reporting above remains unchanged. Forecast only payroll
+    # and contributions from recorded rates, never from guessed tax rules.
+    horizon = min(today, date(year, 12, 31))
+    active = list(employees.filter(is_active=True))
+    eligible = {e.pk: e for e in active if e.hire_date is None or e.hire_date <= date(year, 12, 31)}
+
+    def projected_contributions(model, recurring):
+        history = list(model.objects.filter(employee__in=employees, period__lte=horizon)
+                       .order_by("employee_id", "period", "pk").values_list("employee_id", "period", "amount"))
+        actual = {(employee_id, period): amount for employee_id, period, amount in history if period.year == year}
+        latest = {}
+        seasonal = {}
+        for employee_id, period, amount in history:
+            latest[employee_id] = amount
+            seasonal[(employee_id, period.month)] = amount
+        total_amount = sum(actual.values(), zero)
+        estimated_amount = zero
+        missing_reference = set()
+        for employee_id, employee in eligible.items():
+            has_reference = employee_id in latest
+            for month in range(1, 13):
+                start, end = get_month_dates(year, month)
+                if (employee.hire_date is not None and employee.hire_date > end) or (employee_id, start) in actual:
+                    continue
+                amount = latest.get(employee_id) if recurring else seasonal.get((employee_id, month))
+                if amount is not None:
+                    estimated_amount += amount
+                elif not has_reference:
+                    missing_reference.add(employee_id)
+        return money(total_amount + estimated_amount), money(estimated_amount), len(missing_reference)
+
+    expected_ika, estimated_ika, missing_ika = projected_contributions(IKA, True)
+    expected_gifts, estimated_gifts, missing_gifts = projected_contributions(IkaGift, False)
+    projection = {
+        "program_revenue": totals["projected_program"],
+        "salary": totals["projected_salary"],
+        "ika": expected_ika,
+        "gifts": expected_gifts,
+        "estimated_ika": estimated_ika,
+        "estimated_gifts": estimated_gifts,
+        "missing_ika_employees": missing_ika,
+        "missing_gift_employees": missing_gifts,
+        "non_monthly_employees": sum(e.salary_type != "monthly" for e in eligible.values()),
+    }
+    return {'year': year, 'current_month': today.month, 'current_year': today.year, 'months': rows, 'totals': totals, 'projection': projection, 'departments': [d.name for d in departments]}
 
 
 class PoolMaintenanceView(APIView):
