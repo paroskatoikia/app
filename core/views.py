@@ -350,6 +350,60 @@ def _department_pricing_pdf(records, params):
     )
 
 
+def _merge_pool_subscriptions(records, today):
+    """One display row per villa/plot; keep the original billing contracts intact."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    def month_number(day):
+        return day.year * 12 + day.month - 1
+
+    groups = {}
+    for record in records:
+        row = dict(record)
+        created_at = row.pop("house__created_at", None)
+        effective_start = row["start_date"] or (
+            timezone.localdate(created_at) if created_at else today
+        )
+        groups.setdefault(row["house_id"], []).append((row, effective_start))
+
+    result = []
+    for contracts in groups.values():
+        row = dict(contracts[0][0])
+        row["contract_count"] = len(contracts)
+        row["open_ended_count"] = sum(not r["end_date"] for r, _ in contracts)
+        if len(contracts) > 1:
+            row["start_date"] = min(start for _, start in contracts)
+            row["end_date"] = None if row["open_ended_count"] else max(
+                r["end_date"] for r, _ in contracts
+            )
+            # Count full billing months, exactly as the pool revenue report does.
+            # For an indefinite contract, use a finite 12-month forecast window.
+            window_start = month_number(today)
+            if row["open_ended_count"] and not any(
+                month_number(start) <= window_start + 11
+                and (not r["end_date"] or month_number(r["end_date"]) >= window_start)
+                for r, start in contracts
+            ):
+                window_start = min(month_number(start) for r, start in contracts if not r["end_date"])
+            total = Decimal("0.00")
+            months = 0
+            for contract, start in contracts:
+                first = month_number(start)
+                last = month_number(contract["end_date"]) if contract["end_date"] else window_start + 11
+                if row["open_ended_count"]:
+                    first = max(first, window_start)
+                    last = min(last, window_start + 11)
+                count = max(0, last - first + 1)
+                total += Decimal(contract["price"]) * count
+                months += count
+            if months:
+                row["price"] = (total / months).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                row["average_months"] = months
+                row["average_is_forecast"] = bool(row["open_ended_count"])
+        result.append(row)
+    return result
+
+
 def _pool_subscriptions_pdf(records, params):
     greek = params.get("language") == "el"
     t = lambda en, el: el if greek else en
@@ -358,12 +412,19 @@ def _pool_subscriptions_pdf(records, params):
     def display(value):
         return value.strftime("%d/%m/%Y") if value else "—"
     from decimal import Decimal
-    rows = [[r["house__name"] + (" (" + t("Plot", "Οικόπεδο") + ")" if r.get("is_plot") else ""), f"€{Decimal(r['price']):,.2f}", display(r["start_date"]),
+    def display_price(r):
+        value = f"€{Decimal(r['price']):,.2f}"
+        if r.get("average_months"):
+            value += "\n" + t("Avg.", "Μ.Ο.") + f" · {r['average_months']} " + t("months", "μήνες")
+            if r.get("average_is_forecast"):
+                value += " · " + t("12-month forecast", "12μηνη πρόβλεψη")
+        return value
+    rows = [[r["house__name"] + (" (" + t("Plot", "Οικόπεδο") + ")" if r.get("is_plot") else ""), display_price(r), display(r["start_date"]),
              display(r["end_date"]) if r["end_date"] else t("No end date", "Χωρίς λήξη")] for r in records]
     subtitle = (
-        str(len(records)) + " " + t("contracts", "συμβόλαια") + "   |   " +
+        str(sum(r.get("contract_count", 1) for r in records)) + " " + t("contracts", "συμβόλαια") + "   |   " +
         str(len({r["house_id"] for r in records})) + " " + t("villas / plots", "βίλες / οικόπεδα") + "   |   " +
-        str(sum(not r["end_date"] for r in records)) + " " + t("open-ended contracts", "συμβόλαια χωρίς λήξη") +
+        str(sum(r.get("open_ended_count", int(not r["end_date"])) for r in records)) + " " + t("open-ended contracts", "συμβόλαια χωρίς λήξη") +
         "\n" + t("Includes all customers, including confidential.", "Περιλαμβάνονται όλοι οι πελάτες, και οι εμπιστευτικοί.")
     )
     if query.strip():
@@ -2090,7 +2151,7 @@ class PoolMaintenanceView(APIView):
         subscriptions = list(VillaProgram.objects.filter(
                 program_type="pool", house__in=houses,
             ).order_by("house__name", "start_date", "pk").values(
-                "id", "house_id", "house__name", "price", "start_date", "end_date",
+                "id", "house_id", "house__name", "price", "start_date", "end_date", "house__created_at",
             ))
         subscriptions.extend({
             "id": f"plot-{p.pk}", "house_id": f"plot-{p.group_id}",
@@ -2099,7 +2160,7 @@ class PoolMaintenanceView(APIView):
         } for p in GroupedVillaProgram.objects.filter(program_type="pool").select_related("group"))
         # Order the subscriptions by their first visit in the weekly schedule.
         # A plot can have different member villas on different days; use its earliest
-        # scheduled member. Each contract still appears exactly once.
+        # scheduled member. Merge seasonal contracts after ordering.
         from .models import GroupedVillaMember
         schedules = list(PoolSchedule.objects.filter(house__in=houses)
                          .select_related("house").order_by("weekday", "house__name", "pk"))
@@ -2115,6 +2176,7 @@ class PoolMaintenanceView(APIView):
             rank = (plot_visit if row.get("is_plot") else first_visit).get(row["house_id"], len(schedules))
             return rank, row["house__name"].casefold(), str(row["start_date"] or ""), str(row["id"])
         subscriptions.sort(key=subscription_order)
+        subscriptions = _merge_pool_subscriptions(subscriptions, today)
         if request.query_params.get("subscriptions_pdf") == "1":
             return _pool_subscriptions_pdf(subscriptions, request.query_params)
         visits = PoolMaintenance.objects.filter(

@@ -3240,14 +3240,15 @@ function PoolSubscriptions({data,apiRequest}) {
   const rows=(Array.isArray(subscriptions)?subscriptions:[]).filter(p=>searchMatch(p.house__name,query));
   const pagination=usePricingPagination(rows);
   const villaCount=new Set(rows.map(p=>String(p.house_id))).size;
-  const noEndCount=rows.filter(p=>!p.end_date).length;
+  const contractCount=rows.reduce((sum,p)=>sum+(p.contract_count??1),0);
+  const noEndCount=rows.reduce((sum,p)=>sum+(p.open_ended_count??(!p.end_date?1:0)),0);
   return <section className="panel mb-4 p-5">
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <div className="flex items-start gap-3">
         <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-cyan-100 text-cyan-800"><Droplets size={22}/></div>
         <div>
           <h2>{t('Pool subscriptions','Συνδρομές πισίνας')}</h2>
-          <p className="muted">{t('Monthly fees and program dates for all customers','Μηνιαίες χρεώσεις και ημερομηνίες προγραμμάτων για όλους τους πελάτες')}</p>
+          <p className="muted">{t('Monthly fees and weighted seasonal averages for all customers','Μηνιαίες χρεώσεις και σταθμισμένοι μέσοι όροι εποχικών προγραμμάτων για όλους τους πελάτες')}</p>
         </div>
       </div>
       <div className="relative w-full sm:w-64">
@@ -3263,7 +3264,7 @@ function PoolSubscriptions({data,apiRequest}) {
     </div>
     {Array.isArray(subscriptions)&&<div className="my-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
       {[
-        [t("Matching contracts","Συμβόλαια αναζήτησης"),rows.length,"border-cyan-200 bg-cyan-50 text-cyan-900"],
+        [t("Matching contracts","Συμβόλαια αναζήτησης"),contractCount,"border-cyan-200 bg-cyan-50 text-cyan-900"],
         [t("Villas / plots","Βίλες / οικόπεδα"),villaCount,"border-teal-200 bg-teal-50 text-teal-900"],
         [t("Open-ended contracts","Συμβόλαια χωρίς λήξη"),noEndCount,"border-slate-200 bg-slate-50 text-slate-800"]
       ].map(([label,value,classes])=><div key={label} className={"rounded-xl border p-4 "+classes}>
@@ -3288,7 +3289,12 @@ function PoolSubscriptions({data,apiRequest}) {
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-cyan-50 text-cyan-700"><Building2 size={16}/></span>
                 <span className="font-semibold whitespace-normal text-slate-800">{p.house__name}{p.is_plot&&<span className="ml-2 text-xs font-medium text-teal-700">{t("Plot","Οικόπεδο")}</span>}</span>
               </div></td>
-              <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-2 font-bold tabular-nums text-teal-800">{money(p.price)}</span></td>
+              <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-2 font-bold tabular-nums text-teal-800">{money(p.price)}</span>
+                {p.average_months>0&&<div className="mt-1 text-xs font-medium text-slate-500">
+                  {t("Avg.","Μ.Ο.")} · {p.average_months} {t("months","μήνες")}
+                  {p.average_is_forecast&&<span className="block">{t("12-month forecast","12μηνη πρόβλεψη")}</span>}
+                </div>}
+              </td>
               <td className="px-4 py-3 text-slate-600">{p.start_date?dateLabel(p.start_date):'—'}</td>
               <td className="px-4 py-3 text-slate-600">{p.end_date?dateLabel(p.end_date):<span className="inline-block rounded-full bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800">{t('No end date','Χωρίς λήξη')}</span>}</td>
             </tr>)}
