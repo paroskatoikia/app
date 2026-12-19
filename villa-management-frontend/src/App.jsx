@@ -2923,33 +2923,32 @@ function PoolFinancialDashboard({apiRequest}) {
 
 function PoolYearlyProjection({apiRequest}) {
   const t=(en,el)=>uiLanguage==="el"?el:en;
-  const thisYear=Number(getTodayLocalDate().slice(0,4));
-  const [year,setYear]=useState(thisYear);
+  const today=getTodayLocalDate().slice(0,7);
+  const [startMonth,setStartMonth]=useState(today);
   const [report,setReport]=useState(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState("");
-  const storageKey=y=>"pool_yearly_fuel_estimate_"+y;
-  const readFuel=y=>{try{return localStorage.getItem(storageKey(y))||"";}catch{return "";}};
-  const [fuel,setFuel]=useState(()=>readFuel(thisYear));
-  function changeYear(value) {
-    const next=Number(value);
-    setYear(next);setFuel(readFuel(next));
-  }
+  const storageKey="pool_12_month_fuel_estimate";
+  const [fuel,setFuel]=useState(()=>{try{return localStorage.getItem(storageKey)??localStorage.getItem("pool_yearly_fuel_estimate_"+today.slice(0,4))??"";}catch{return "";}});
   function changeFuel(value) {
     setFuel(value);
-    try {if(value==="")localStorage.removeItem(storageKey(year));else if(Number.isFinite(Number(value))&&Number(value)>=0)localStorage.setItem(storageKey(year),value);}catch{}
+    try {if(value===""||(Number.isFinite(Number(value))&&Number(value)>=0))localStorage.setItem(storageKey,value);}catch{}
   }
+  const [year,month]=startMonth.split("-").map(Number);
+  const locale=uiLanguage==="el"?"el-GR":"en-GB";
+  const monthLabel=d=>d.toLocaleString(locale,{month:"short",year:"numeric"});
+  const periodLabel=monthLabel(new Date(year,month-1,1))+" – "+monthLabel(new Date(year,month+10,1));
   useEffect(()=>{
     let alive=true;
     const controller=new AbortController();
     setLoading(true);setError("");setReport(null);
-    apiRequest(`/pool-maintenance/?financials=1&year=${year}`,{cache:"no-store",signal:controller.signal})
+    apiRequest(`/pool-maintenance/?financials=1&year=${year}&projection_start=${startMonth}`,{cache:"no-store",signal:controller.signal})
       .then(data=>{if(alive)setReport(data);})
       .catch(e=>{if(alive)setError(e.message);})
       .finally(()=>{if(alive)setLoading(false);});
     return ()=>{alive=false;controller.abort();};
-  },[year]);
-  const projection=Number(report?.year)===year?report.projection:null;
+  },[startMonth]);
+  const projection=report?.projection?.start_month===startMonth&&report.projection.month_count===12?report.projection:null;
   const fuelReady=fuel.trim()!==""&&Number.isFinite(Number(fuel))&&Number(fuel)>=0&&Number(fuel)<=99999999.99;
   const cents=value=>Math.round(number(value)*100);
   const income=cents(projection?.program_revenue);
@@ -2965,19 +2964,17 @@ function PoolYearlyProjection({apiRequest}) {
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 items-start gap-3">
         <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-teal-100 text-teal-800"><Wallet size={22}/></div>
-        <div><h2>{t("Yearly pool projection","Ετήσια πρόβλεψη πισινών")}</h2><p className="muted mt-1">{t("Full calendar year · contracted programs and estimated operating costs.","Ολόκληρο ημερολογιακό έτος · συμβόλαια και εκτιμώμενα λειτουργικά έξοδα.")}</p></div>
+        <div><h2>{t("12-month pool projection","Πρόβλεψη πισινών 12 μηνών")}</h2><p className="muted mt-1">{periodLabel}</p></div>
       </div>
-      <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Year","Έτος")}
-        <select value={year} onChange={e=>changeYear(e.target.value)} className="rounded-lg border border-teal-200 bg-white px-4 py-2 font-semibold text-slate-800">
-          {Array.from({length:8},(_,i)=>thisYear-2+i).map(y=><option key={y} value={y}>{y}</option>)}
-        </select>
+      <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Starting month","Μήνας έναρξης")}
+        <input type="month" value={startMonth} min="1900-01" max="9997-12" onChange={e=>{const value=e.target.value;if(/^\d{4}-(0[1-9]|1[0-2])$/.test(value)&&value>="1900-01"&&value<="9997-12")setStartMonth(value);}} className="rounded-lg border border-teal-200 bg-white px-4 py-2 font-semibold text-slate-800"/>
       </label>
     </div>
     <div className="mt-4 flex flex-wrap items-end gap-3 rounded-xl border border-teal-100 bg-slate-50 p-4">
       <label className="grid min-w-0 flex-1 gap-1 text-sm font-semibold text-slate-700">{t("Estimated yearly fuel cost (€)","Εκτιμώμενο ετήσιο κόστος καυσίμων (€)")}
         <input type="number" step="0.01" min="0" max="99999999.99" value={fuel} onChange={e=>changeFuel(e.target.value)} placeholder={t("Enter yearly estimate","Εισάγετε ετήσια εκτίμηση")} className="max-w-sm rounded-lg border border-teal-200 bg-white px-3 py-2.5 text-slate-900 tabular-nums focus:ring-2 focus:ring-teal-500/20"/>
       </label>
-      <p className="text-xs text-slate-500">{t("One annual estimate, saved on this browser for the selected year.","Μία ετήσια εκτίμηση, αποθηκευμένη σε αυτόν τον browser για το επιλεγμένο έτος.")}</p>
+      <p className="text-xs text-slate-500">{t("One fuel estimate for the entire 12-month period, saved on this browser.","Μία εκτίμηση καυσίμων για ολόκληρο το δωδεκάμηνο, αποθηκευμένη σε αυτόν τον browser.")}</p>
     </div>
     {loading?<p className="muted mt-4">{tr("Loading records from Django...")}</p>:error?<p role="alert" className="error-banner mt-4">{error}</p>:!projection?<p role="alert" className="error-banner mt-4">{t("Yearly projection unavailable. Update the backend.","Η ετήσια πρόβλεψη δεν είναι διαθέσιμη. Ενημερώστε τον διακομιστή.")}</p>:<>
       <div className="my-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -2985,10 +2982,10 @@ function PoolYearlyProjection({apiRequest}) {
           [t("Annual program revenue","Ετήσια έσοδα προγραμμάτων"),fmt(income),"border-teal-200 bg-teal-50 text-teal-800"],
           [t("Estimated annual expenses","Εκτιμώμενα ετήσια έξοδα"),fuelReady?fmt(cost):"—","border-slate-200 bg-white text-slate-800"],
           [t("Projected operating profit","Εκτιμώμενο λειτουργικό κέρδος"),fuelReady?fmt(profit):"—",!fuelReady?"border-slate-200 bg-slate-50 text-slate-700":profit<0?"border-red-200 bg-red-50 text-red-700":"border-teal-700 bg-teal-800 text-white"]
-        ].map(([label,value,classes])=><div key={label} className={"rounded-2xl border p-4 "+classes}><p className="text-sm font-semibold">{label}</p><p className="mt-2 text-2xl font-bold tabular-nums">{value}</p><p className="mt-1 text-xs opacity-70">{year}</p></div>)}
+        ].map(([label,value,classes])=><div key={label} className={"rounded-2xl border p-4 "+classes}><p className="text-sm font-semibold">{label}</p><p className="mt-2 text-2xl font-bold tabular-nums">{value}</p><p className="mt-1 text-xs opacity-70">{periodLabel}</p></div>)}
       </div>
       <div className="table-scroll rounded-xl border border-teal-200">
-        <table className="w-full text-sm"><thead><tr className="bg-teal-50 text-teal-900"><th scope="col">{t("Description","Περιγραφή")}</th><th scope="col" className="text-right">{year}</th></tr></thead><tbody>
+        <table className="w-full text-sm"><thead><tr className="bg-teal-50 text-teal-900"><th scope="col">{t("Description","Περιγραφή")}</th><th scope="col" className="text-right">{periodLabel}</th></tr></thead><tbody>
           {[
             [t("Villa and plot subscriptions","Συνδρομές βιλών και οικοπέδων"),income],
             [t("Employee salaries","Μισθοί εργαζομένων"),wages],

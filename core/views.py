@@ -1954,7 +1954,7 @@ from .models import PoolMaintenance, PoolSchedule
 from .pool_maintenance import generate_weekly_pool_maintenance
 
 
-def pool_financial_dashboard(year):
+def pool_financial_dashboard(year, projection_start=None):
     """All customer pool contracts and pool department activity, without confidentiality filtering."""
     from datetime import date
     from decimal import Decimal
@@ -1972,43 +1972,52 @@ def pool_financial_dashboard(year):
     plot_programs = list(GroupedVillaProgram.objects.filter(program_type="pool"))
     def total(qs, field):
         return money(qs.aggregate(v=Sum(field))['v'])
+    def program_total(start, until):
+        if until < start:
+            return zero
+        villa_fees = sum((p.price for p in programs if (p.start_date or timezone.localdate(p.house.created_at)) <= until and (p.end_date is None or p.end_date >= start)), zero)
+        plot_fees = sum((p.price for p in plot_programs if p.start_date <= until and (p.end_date is None or p.end_date >= start)), zero)
+        return money(villa_fees + plot_fees)
+
+    def salary_total(until):
+        return money(sum((e.monthly_salary for e in salaried if e.hire_date is None or e.hire_date <= until), zero))
+
     rows = []
     for month in range(1, 13):
         start, end = get_month_dates(year, month)
         cutoff = min(end, today)
-        def program_total(until):
-            if until < start:
-                return zero
-            villa_fees = sum((p.price for p in programs if (p.start_date or timezone.localdate(p.house.created_at)) <= until and (p.end_date is None or p.end_date >= start)), zero)
-            plot_fees = sum((p.price for p in plot_programs if p.start_date <= until and (p.end_date is None or p.end_date >= start)), zero)
-            return money(villa_fees + plot_fees)
-        actual_program = program_total(cutoff)
-        projected_program = program_total(end)
+        actual_program = program_total(start, cutoff)
+        projected_program = program_total(start, end)
         work = salary = ika = fuel = zero
         if cutoff >= start:
             work = total(WorkEntry.objects.filter(service__department_id__in=ids, ownership=Ownership.CUSTOMER, house__is_company_property=False, house__customer__isnull=False, work_date__range=(start, cutoff)), 'customer_charge')
             work += sum((extra_check_total(None, start, cutoff, department=d) for d in departments), zero)
-            salary = money(sum((e.monthly_salary for e in salaried if e.hire_date is None or e.hire_date <= cutoff), zero))
+            salary = salary_total(cutoff)
             ika = sum((total(model.objects.filter(employee__in=employees, period=start), 'amount') for model in (IKA, IkaGift)), zero)
             fuel = total(Company_Gas.objects.filter(employee__in=employees, date__range=(start, cutoff)), 'price_total')
-        projected_salary = money(sum((e.monthly_salary for e in salaried if e.hire_date is None or e.hire_date <= end), zero))
+        projected_salary = salary_total(end)
         revenue = actual_program + work
         costs = salary + ika + fuel
         rows.append(dict(month=month, program=actual_program, work=work, revenue=revenue, salary=salary, ika=ika, fuel=fuel, costs=costs, profit=revenue-costs, projected_program=projected_program, projected_salary=projected_salary))
     keys = [k for k in rows[0] if k != 'month']
     totals = {k: sum((r[k] for r in rows), zero) for k in keys}
     totals['projected_revenue'] = totals['projected_program'] + totals['work']
-    # Full-calendar-year projection, using the existing monthly contract rule.
-    # Actual monthly reporting above remains unchanged. Forecast only payroll
-    # and contributions from recorded rates, never from guessed tax rules.
-    horizon = min(today, date(year, 12, 31))
+    # Exactly twelve consecutive billing months, possibly across calendar years.
+    # Keep the existing monthly report and legacy calendar-year API unchanged.
+    forecast_start = projection_start or date(year, 1, 1)
+    periods = []
+    for offset in range(12):
+        index = forecast_start.month - 1 + offset
+        periods.append(get_month_dates(forecast_start.year + index // 12, index % 12 + 1))
+    forecast_end = periods[-1][1]
+    horizon = min(today, forecast_end)
     active = list(employees.filter(is_active=True))
-    eligible = {e.pk: e for e in active if e.hire_date is None or e.hire_date <= date(year, 12, 31)}
+    eligible = {e.pk: e for e in active if e.hire_date is None or e.hire_date <= forecast_end}
 
     def projected_contributions(model, recurring):
         history = list(model.objects.filter(employee__in=employees, period__lte=horizon)
                        .order_by("employee_id", "period", "pk").values_list("employee_id", "period", "amount"))
-        actual = {(employee_id, period): amount for employee_id, period, amount in history if period.year == year}
+        actual = {(employee_id, period): amount for employee_id, period, amount in history if forecast_start <= period <= forecast_end}
         latest = {}
         seasonal = {}
         for employee_id, period, amount in history:
@@ -2019,11 +2028,10 @@ def pool_financial_dashboard(year):
         missing_reference = set()
         for employee_id, employee in eligible.items():
             has_reference = employee_id in latest
-            for month in range(1, 13):
-                start, end = get_month_dates(year, month)
+            for start, end in periods:
                 if (employee.hire_date is not None and employee.hire_date > end) or (employee_id, start) in actual:
                     continue
-                amount = latest.get(employee_id) if recurring else seasonal.get((employee_id, month))
+                amount = latest.get(employee_id) if recurring else seasonal.get((employee_id, start.month))
                 if amount is not None:
                     estimated_amount += amount
                 elif not has_reference:
@@ -2033,8 +2041,11 @@ def pool_financial_dashboard(year):
     expected_ika, estimated_ika, missing_ika = projected_contributions(IKA, True)
     expected_gifts, estimated_gifts, missing_gifts = projected_contributions(IkaGift, False)
     projection = {
-        "program_revenue": totals["projected_program"],
-        "salary": totals["projected_salary"],
+        "start_month": forecast_start.strftime("%Y-%m"),
+        "end_month": forecast_end.strftime("%Y-%m"),
+        "month_count": len(periods),
+        "program_revenue": sum((program_total(start, end) for start, end in periods), zero),
+        "salary": sum((salary_total(end) for start, end in periods), zero),
         "ika": expected_ika,
         "gifts": expected_gifts,
         "estimated_ika": estimated_ika,
@@ -2063,7 +2074,17 @@ class PoolMaintenanceView(APIView):
                     raise ValueError()
             except (TypeError, ValueError):
                 raise APIValidationError({"year": "Invalid year."})
-            return Response(pool_financial_dashboard(year), headers={"Cache-Control": "private, no-store"})
+            projection_start = None
+            if "projection_start" in request.query_params:
+                from datetime import date
+                try:
+                    value = request.query_params["projection_start"]
+                    projection_start = date.fromisoformat(value + "-01")
+                    if projection_start.strftime("%Y-%m") != value or not 1900 <= projection_start.year <= 9997:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    raise APIValidationError({"projection_start": "Invalid starting month (YYYY-MM)."})
+            return Response(pool_financial_dashboard(year, projection_start=projection_start), headers={"Cache-Control": "private, no-store"})
         monday = today - timedelta(days=today.weekday())
         houses = self._houses()
         subscriptions = list(VillaProgram.objects.filter(
