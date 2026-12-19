@@ -2031,10 +2031,26 @@ class PoolMaintenanceView(APIView):
             "house__name": p.group.name, "price": p.price,
             "start_date": p.start_date, "end_date": p.end_date, "is_plot": True,
         } for p in GroupedVillaProgram.objects.filter(program_type="pool").select_related("group"))
-        subscriptions.sort(key=lambda r: (r["house__name"].casefold(), str(r["start_date"] or ""), str(r["id"])))
+        # Order the subscriptions by their first visit in the weekly schedule.
+        # A plot can have different member villas on different days; use its earliest
+        # scheduled member. Each contract still appears exactly once.
+        from .models import GroupedVillaMember
+        schedules = list(PoolSchedule.objects.filter(house__in=houses)
+                         .select_related("house").order_by("weekday", "house__name", "pk"))
+        first_visit = {}
+        for index, item in enumerate(schedules):
+            first_visit.setdefault(item.house_id, index)
+        plot_visit = {}
+        for group_id, house_id in GroupedVillaMember.objects.values_list("group_id", "house_id"):
+            if house_id in first_visit:
+                key = f"plot-{group_id}"
+                plot_visit[key] = min(plot_visit.get(key, len(schedules)), first_visit[house_id])
+        def subscription_order(row):
+            rank = (plot_visit if row.get("is_plot") else first_visit).get(row["house_id"], len(schedules))
+            return rank, row["house__name"].casefold(), str(row["start_date"] or ""), str(row["id"])
+        subscriptions.sort(key=subscription_order)
         if request.query_params.get("subscriptions_pdf") == "1":
             return _pool_subscriptions_pdf(subscriptions, request.query_params)
-        schedules = PoolSchedule.objects.filter(house__in=houses).select_related("house")
         visits = PoolMaintenance.objects.filter(
             house__in=houses, maintenance_date__range=(monday, today),
         ).select_related("house")

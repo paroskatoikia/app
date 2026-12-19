@@ -4285,9 +4285,15 @@ function AttendanceWorkspace({apiRequest}) {
 }
 
 function communalPlotNumber(name) {
-  const match=String(name).trim().match(/^plot\s+(\d+)$/i);
+  const normalized=searchNormalize(name);
+  // Accept Greek names including the mixed Latin/Greek spelling "Oικοπέδο".
+  const match=normalized.match(/^(?:plot|[oο]ικοπεδ[οo]υ?)[\s-]*(\d+)(?:\D|$)/u);
   if(match)return Number(match[1]);
-  return searchNormalize(name)==="αμμοσ"?1:null;
+  return normalized==="αμμοσ"?1:null;
+}
+
+function sortCommunalPlots(groups) {
+  return [...groups].sort((a,b)=>(communalPlotNumber(a.name)??Infinity)-(communalPlotNumber(b.name)??Infinity)||a.name.localeCompare(b.name));
 }
 
 function PlotPrograms({group,programs,apiRequest,onSaved}) {
@@ -4415,7 +4421,8 @@ function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen,onSa
 
   const plotNumber=communalPlotNumber(group.name);
   const suffix=searchNormalize(group.name)==="αμμοσ"?" — "+group.name:"";
-  const title=plotNumber!==null?t("Communal expenses — Plot "+plotNumber,"Κοινόχρηστα Οικοπέδου "+plotNumber)+suffix:t("Communal expenses — "+group.name,"Κοινόχρηστα — "+group.name);
+  const legacyName=/^plot\s+\d+$/i.test(group.name.trim())||searchNormalize(group.name)==="αμμοσ";
+  const title=legacyName&&plotNumber!==null?t("Communal expenses — Plot "+plotNumber,"Κοινόχρηστα Οικοπέδου "+plotNumber)+suffix:t("Communal expenses — "+group.name,"Κοινόχρηστα — "+group.name);
   return <article className="overflow-hidden rounded-2xl border border-teal-200 bg-white shadow-sm">
     <button type="button" className="flex w-full flex-wrap items-center justify-between gap-3 bg-teal-50/70 px-4 py-4 text-left hover:bg-teal-100 focus-visible:ring-2 focus-visible:ring-teal-500 sm:px-5" aria-expanded={open} aria-controls={"communal-plot-"+groupId} onClick={()=>setOpen(v=>!v)}>
       <div className="flex min-w-0 items-center gap-3">
@@ -4509,7 +4516,7 @@ function CommunalExpenses({groups,apiRequest}) {
       </div>
     </div>
     <div className="space-y-3">
-      {[...groups].sort((a,b)=>(communalPlotNumber(a.name)??Infinity)-(communalPlotNumber(b.name)??Infinity)||a.name.localeCompare(b.name)).map((group,index)=><CommunalPlotExpenses key={group.id} group={group} month={month} refresh={refresh} apiRequest={apiRequest} initiallyOpen={index===0} onSaved={()=>setRefresh(n=>n+1)}/>)}
+      {sortCommunalPlots(groups).map((group,index)=><CommunalPlotExpenses key={group.id} group={group} month={month} refresh={refresh} apiRequest={apiRequest} initiallyOpen={index===0} onSaved={()=>setRefresh(n=>n+1)}/>)}
       {!groups.length&&<p className="muted">{t("Create a villa group to view its common expenses.","Δημιουργήστε ομάδα βιλών για να δείτε τα κοινόχρηστα.")}</p>}
     </div>
   </section>;
@@ -4521,7 +4528,7 @@ function GroupedVillasPage({data, apiRequest, loadAll, onGroupsChange}) {
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
   const t=(en,el)=>uiLanguage==='el'?el:en;
-  const groups=data.groupedVillas||[];
+  const groups=sortCommunalPlots(data.groupedVillas||[]);
   const total=(form?.members||[]).reduce((sum,m)=>sum+Math.round(Number(m.xiliosta||0)*1000),0);
   function edit(group){setError('');setNotice('');setForm(group?{id:group.id,name:group.name,members:group.members.map(m=>({house:String(m.house),xiliosta:String(m.xiliosta)}))}:{name:'',members:[{house:'',xiliosta:''}]});}
   function memberChange(i,key,value){setForm(old=>({...old,members:old.members.map((m,j)=>j===i?{...m,[key]:value}:m)}));}
