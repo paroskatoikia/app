@@ -2919,6 +2919,53 @@ function monthlyCustomerPricing(records, month, includeOtherPeriods) {
   return [...customers.values()].sort((a,b)=>a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+function pricingPageWindow(totalItems, requestedPage, pageSize) {
+  const totalPages=Math.max(1,Math.ceil(totalItems/pageSize));
+  const page=Math.min(Math.max(1,requestedPage),totalPages);
+  const start=(page-1)*pageSize;
+  const end=Math.min(start+pageSize,totalItems);
+  const firstButton=Math.max(1,Math.min(page-2,totalPages-4));
+  const buttons=Array.from({length:Math.min(5,totalPages)},(_,i)=>firstButton+i);
+  return {page,totalPages,start,end,buttons};
+}
+
+function usePricingPagination(rows) {
+  const [requestedPage,setPage]=useState(1);
+  const [pageSize,setSize]=useState(10);
+  const window=pricingPageWindow(rows.length,requestedPage,pageSize);
+  useEffect(()=>{
+    if(requestedPage!==window.page)setPage(window.page);
+  },[requestedPage,window.page]);
+  return {
+    ...window, pageSize,totalItems:rows.length,visibleRows:rows.slice(window.start,window.end),
+    setPage,resetPage:()=>setPage(1),setPageSize:size=>{setSize(size);setPage(1);},
+  };
+}
+
+function PricingTablePagination({pagination}) {
+  const t=(en,el)=>uiLanguage==='el'?el:en;
+  const {page,totalPages,start,end,totalItems,buttons,pageSize,setPage,setPageSize}=pagination;
+  const buttonClass="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 hover:border-teal-400 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-40";
+  return <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+    <div className="flex flex-wrap items-center gap-3">
+      <span role="status" aria-live="polite" className="text-sm tabular-nums text-slate-600">
+        {totalItems?`${start+1}–${end}`:"0"} {t("of","από")} <strong className="text-slate-800">{totalItems}</strong> {t("records","εγγραφές")}
+      </span>
+      <label className="flex items-center gap-2 text-sm text-slate-600">
+        {t("Rows","Γραμμές")}
+        <select value={pageSize} onChange={e=>setPageSize(Number(e.target.value))} aria-label={t("Rows per page","Γραμμές ανά σελίδα")} className="rounded-lg border border-slate-200 bg-white px-2 py-2 font-semibold text-slate-700">
+          {[10,25,50].map(n=><option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+    </div>
+    <nav aria-label={t("Table pagination","Σελιδοποίηση πίνακα")} className="flex flex-wrap items-center gap-1">
+      <button type="button" className={buttonClass} disabled={page<=1} onClick={()=>setPage(page-1)}>{t("Previous","Προηγούμενη")}</button>
+      {buttons.map(n=><button type="button" key={n} aria-label={`${t("Page","Σελίδα")} ${n}`} aria-current={page===n?"page":undefined} onClick={()=>setPage(n)} className={"min-w-9 rounded-lg border px-3 py-2 text-sm font-bold tabular-nums "+(n===page?"border-teal-700 bg-teal-700 text-white shadow-sm":"border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:text-teal-800")}>{n}</button>)}
+      <button type="button" className={buttonClass} disabled={page>=totalPages} onClick={()=>setPage(page+1)}>{t("Next","Επόμενη")}</button>
+    </nav>
+  </div>;
+}
+
 function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
   const [records,setRecords]=useState([]);
   const [loading,setLoading]=useState(true);
@@ -2954,37 +3001,58 @@ function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
   }
   const grouped=monthlyCustomerPricing(records,month,includeOther);
   const rows=grouped.filter(r=>searchMatch([r.name,...r.villas],query));
+  const pagination=usePricingPagination(rows);
   // Hide categories with no relevant contracts in this period, retaining the main three.
   const columns=types.filter(([key])=>["bp","gardening","pool"].includes(key)||grouped.some(r=>r.programs[key]?.length));
   const programSum=(row,key)=>(row.programs[key]||[]).reduce((sum,p)=>sum+(p.isInMonth?p.cents:0),0);
   const total=rows.reduce((sum,r)=>sum+r.total,0);
+  const columnTotals=columns.map(([key,label])=>({key,label,cents:rows.reduce((sum,r)=>sum+programSum(r,key),0)}));
+  const isReady=!loading&&!dashboardLoading&&!unavailable;
+  const maxColumn=Math.max(1,...columnTotals.map(c=>c.cents));
   return <section className="panel mb-5 p-5">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <h2>{t("Customer monthly program pricing","Μηνιαίες χρεώσεις προγραμμάτων ανά πελάτη")}</h2>
-        <p className="muted mt-1">{t("Compare monthly contract prices across customers and villas.","Σύγκριση μηνιαίων τιμών προγραμμάτων ανά πελάτη και βίλα.")}</p>
-        <p className="muted">{t("Includes all customers, including confidential.","Περιλαμβάνονται όλοι οι πελάτες, και οι εμπιστευτικοί.")}</p>
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-teal-100 text-teal-800"><Users size={22}/></div>
+        <div>
+          <h2>{t("Customer monthly program pricing","Μηνιαίες χρεώσεις προγραμμάτων ανά πελάτη")}</h2>
+          <p className="muted mt-1">{t("Compare monthly contract prices across customers and villas.","Σύγκριση μηνιαίων τιμών προγραμμάτων ανά πελάτη και βίλα.")}</p>
+          <p className="muted">{t("Includes all customers, including confidential.","Περιλαμβάνονται όλοι οι πελάτες, και οι εμπιστευτικοί.")}</p>
+        </div>
       </div>
-      {!loading&&!dashboardLoading&&!unavailable&&<div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3">
-        <p className="text-xs font-medium text-teal-800">{t("Monthly total (displayed customers)","Μηνιαίο σύνολο εμφανιζόμενων πελατών")}</p>
-        <p className="mt-1 text-2xl font-bold tabular-nums text-teal-900">{money(total/100)}</p>
-      </div>}
     </div>
+    {isReady&&<div className="my-5 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <div className="flex flex-col justify-between rounded-2xl bg-linear-to-br from-teal-900 to-teal-700 p-5 text-white shadow-sm">
+        <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-teal-100">{t("Monthly total (all matching customers)","Μηνιαίο σύνολο όλων των πελατών αναζήτησης")}</span><Wallet size={21}/></div>
+        <div className="mt-3 text-3xl font-bold tabular-nums break-all">{money(total/100)}</div>
+        <div className="mt-3 text-xs text-teal-100">{rows.length} {t("matching customers","πελάτες αναζήτησης")}</div>
+      </div>
+      <div className="grid grid-cols-1 gap-3 rounded-2xl border border-teal-100 bg-slate-50/60 p-4 sm:grid-cols-2">
+        {columnTotals.map(c=><div key={c.key} className="min-w-0 rounded-lg bg-white p-3 shadow-sm">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+            <span className="text-xs font-medium text-slate-600">{c.label}</span>
+            <strong className="text-sm tabular-nums text-teal-900">{money(c.cents/100)}</strong>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-teal-50" aria-hidden="true">
+            <div className="h-full rounded-full bg-teal-500" style={{width:`${Math.max(0,c.cents/maxColumn*100)}%`}}/>
+          </div>
+        </div>)}
+      </div>
+    </div>}
     <div className="my-4 flex flex-wrap items-end gap-3">
       <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Pricing month","Μήνας χρέωσης")}
-        <input type="month" value={month} min="1900-01" max="9998-12" onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value))setMonth(e.target.value);}} className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
+        <input type="month" value={month} min="1900-01" max="9998-12" onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){setMonth(e.target.value);pagination.resetPage();}}} className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
       </label>
       <label className="grid min-w-48 flex-1 gap-1 text-sm font-medium text-slate-600">{t("Customer or villa","Πελάτης ή βίλα")}
-        <input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder={t("Search customers or villas…","Αναζήτηση πελατών ή βιλών…")} className="w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
+        <input type="search" value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}} placeholder={t("Search customers or villas…","Αναζήτηση πελατών ή βιλών…")} className="w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
       </label>
       <label className="flex items-center gap-2 pb-2 text-sm text-slate-600">
-        <input type="checkbox" checked={includeOther} onChange={e=>setIncludeOther(e.target.checked)}/>
+        <input type="checkbox" checked={includeOther} onChange={e=>{setIncludeOther(e.target.checked);pagination.resetPage();}}/>
         {t("Show other contract periods","Εμφάνιση άλλων περιόδων συμβολαίων")}
       </label>
     </div>
     <p className="muted mb-3">{t("Totals use full subscription fees for contracts overlapping the selected month, excluding extra work and invoices.","Τα σύνολα αφορούν ολόκληρη τη μηνιαία χρέωση των ενεργών συμβολαίων του επιλεγμένου μήνα, χωρίς επιπλέον εργασίες και τιμολόγια.")}</p>
     {(loading||dashboardLoading)?<p className="muted">{tr("Loading records from Django...")}</p>:unavailable?<p role="alert" className="error-banner">{t("Program pricing could not be loaded. Refresh before relying on totals.","Δεν ήταν δυνατή η φόρτωση των χρεώσεων. Ανανεώστε τη σελίδα.")}</p>:<>
-      <div className="table-scroll rounded-xl border border-teal-100">
+      <div className="table-scroll rounded-xl border border-teal-200 shadow-sm">
         <table className="w-full text-sm">
           <thead><tr className="bg-teal-50 text-teal-900">
             <th scope="col" className="text-left">{t("Customer","Πελάτης")}</th>
@@ -2992,11 +3060,14 @@ function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
             <th scope="col" className="text-right">{t("Monthly total","Μηνιαίο σύνολο")}</th>
           </tr></thead>
           <tbody>
-            {rows.map(r=><tr key={r.id} className="align-top even:bg-slate-50/60">
-              <td className="align-top"><strong className="block text-slate-800">{r.name}</strong><span className="text-xs text-slate-500">{r.villas.size} {t("villas","βίλες")}</span></td>
+            {pagination.visibleRows.map(r=><tr key={r.id} className="align-top even:bg-slate-50/60">
+              <td className="align-top"><div className="flex items-start gap-2">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-teal-100 text-xs font-bold text-teal-800" aria-hidden="true">{r.name.trim().slice(0,2).toUpperCase()}</span>
+                <div className="min-w-0"><strong className="block whitespace-normal text-slate-800">{r.name}</strong><span className="text-xs text-slate-500">{r.villas.size} {t("villas","βίλες")}</span></div>
+              </div></td>
               {columns.map(([key])=><td key={key} className="align-top">
-                {r.programs[key]?.length?<div className="space-y-2">
-                  {r.programs[key].map(p=><div key={p.id} className={p.isInMonth?"":"opacity-60"}>
+                {r.programs[key]?.length?<div className="space-y-2 min-w-28">
+                  {r.programs[key].map(p=><div key={p.id} className={"rounded-lg border px-2.5 py-2 "+(p.isInMonth?"border-teal-100 bg-white":"border-slate-200 bg-slate-50 opacity-70")}>
                     <div className="font-semibold tabular-nums text-teal-800">{money(p.cents/100)}</div>
                     <div className="whitespace-normal text-xs text-slate-600">{p.house_name}</div>
                     <div className="whitespace-normal text-xs text-slate-500">{p.start_date?dateLabel(p.start_date):"—"} – {p.end_date?dateLabel(p.end_date):t("Open-ended","Χωρίς λήξη")}</div>
@@ -3005,17 +3076,18 @@ function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
                   {r.programs[key].length>1&&<div className="border-t border-teal-100 pt-1 font-bold text-teal-900">{money(programSum(r,key)/100)}</div>}
                 </div>:<span className="text-slate-400">—</span>}
               </td>)}
-              <td className="bg-teal-50 text-right align-top font-bold tabular-nums text-teal-900">{money(r.total/100)}</td>
+              <td className="bg-teal-50 text-right align-top"><span className="inline-block rounded-lg bg-teal-100 px-2.5 py-2 font-bold tabular-nums text-teal-900">{money(r.total/100)}</span></td>
             </tr>)}
             {!rows.length&&<tr><td colSpan={columns.length+2} className="py-6 text-center text-slate-500">{t("No matching monthly programs","Δεν βρέθηκαν μηνιαία προγράμματα")}</td></tr>}
             {!!rows.length&&<tr className="border-t border-teal-200 bg-teal-50 font-bold text-teal-900">
-              <td>{t("Total","Σύνολο")} · {rows.length} {t("customers","πελάτες")}</td>
-              {columns.map(([key])=><td key={key}>{money(rows.reduce((sum,r)=>sum+programSum(r,key),0)/100)}</td>)}
+              <td>{t("All matching totals","Σύνολα αναζήτησης")} · {rows.length} {t("customers","πελάτες")}</td>
+              {columnTotals.map(c=><td key={c.key}>{money(c.cents/100)}</td>)}
               <td className="text-right">{money(total/100)}</td>
             </tr>}
           </tbody>
         </table>
       </div>
+      <PricingTablePagination pagination={pagination}/>
     </>}
   </section>;
 }
@@ -3024,26 +3096,41 @@ function PoolSubscriptions({data}) {
   const [query,setQuery]=useState("");
   const t=(en,el)=>uiLanguage==='el'?el:en;
   const subscriptions=data?.subscriptions;
-  const rows=(subscriptions||[]).filter(p=>searchMatch(p.house__name,query));
+  const rows=(Array.isArray(subscriptions)?subscriptions:[]).filter(p=>searchMatch(p.house__name,query));
+  const pagination=usePricingPagination(rows);
+  const villaCount=new Set(rows.map(p=>String(p.house_id))).size;
+  const noEndCount=rows.filter(p=>!p.end_date).length;
   return <section className="panel mb-4 p-5">
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h2>{t('Pool subscriptions','Συνδρομές πισίνας')}</h2>
-        <p className="muted">
-          {Array.isArray(subscriptions)?`${subscriptions.length} ${t('pool programs','προγράμματα πισίνας')}`:t('Monthly fees and program dates','Μηνιαίες χρεώσεις και ημερομηνίες προγραμμάτων')}
-        </p>
+      <div className="flex items-start gap-3">
+        <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-cyan-100 text-cyan-800"><Droplets size={22}/></div>
+        <div>
+          <h2>{t('Pool subscriptions','Συνδρομές πισίνας')}</h2>
+          <p className="muted">{t('Monthly fees and program dates for all customers','Μηνιαίες χρεώσεις και ημερομηνίες προγραμμάτων για όλους τους πελάτες')}</p>
+        </div>
       </div>
       <div className="relative w-full sm:w-64">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-teal-700" aria-hidden="true"/>
-        <input type="search" value={query} onChange={e=>setQuery(e.target.value)}
+        <input type="search" value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}}
           aria-label={t('Search villas','Αναζήτηση βιλών')}
           placeholder={t('Search villas…','Αναζήτηση βιλών…')}
           className="w-full rounded-lg border border-teal-200 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-700 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"/>
       </div>
     </div>
+    {Array.isArray(subscriptions)&&<div className="my-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {[
+        [t("Matching contracts","Συμβόλαια αναζήτησης"),rows.length,"border-cyan-200 bg-cyan-50 text-cyan-900"],
+        [t("Villas","Βίλες"),villaCount,"border-teal-200 bg-teal-50 text-teal-900"],
+        [t("Open-ended contracts","Συμβόλαια χωρίς λήξη"),noEndCount,"border-slate-200 bg-slate-50 text-slate-800"]
+      ].map(([label,value,classes])=><div key={label} className={"rounded-xl border p-4 "+classes}>
+        <p className="text-xs font-semibold">{label}</p>
+        <p className="mt-1 text-2xl font-bold tabular-nums">{value}</p>
+      </div>)}
+    </div>}
     {!data?<p className="muted">{t('Loading pool subscriptions…','Φόρτωση συνδρομών πισίνας…')}</p>:
       !Array.isArray(subscriptions)?<p role="alert" className="muted">{t('Pool subscriptions unavailable. Update the backend and refresh.','Οι συνδρομές δεν είναι διαθέσιμες. Ενημερώστε τον διακομιστή και ανανεώστε τη σελίδα.')}</p>:
-      <div className="table-scroll rounded-xl border border-teal-100">
+      <>
+      <div className="table-scroll rounded-xl border border-teal-200 shadow-sm">
         <table className="w-full text-sm">
           <thead><tr className="bg-teal-50 text-teal-900">
             <th scope="col" className="px-4 py-3 text-left">{t('Villa','Βίλα')}</th>
@@ -3052,16 +3139,21 @@ function PoolSubscriptions({data}) {
             <th scope="col" className="px-4 py-3 text-left">{t('End date','Ημερομηνία λήξης')}</th>
           </tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {rows.map(p=><tr key={p.id} className="odd:bg-white even:bg-slate-50/60 hover:bg-teal-50">
-              <td className="px-4 py-3"><span className="font-semibold text-slate-800">{p.house__name}</span></td>
-              <td className="px-4 py-3 text-right"><span className="font-bold tabular-nums text-teal-800">{money(p.price)}</span></td>
+            {pagination.visibleRows.map(p=><tr key={p.id} className="odd:bg-white even:bg-slate-50/60 hover:bg-teal-50">
+              <td className="px-4 py-3"><div className="flex items-center gap-3">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-cyan-50 text-cyan-700"><Building2 size={16}/></span>
+                <span className="font-semibold whitespace-normal text-slate-800">{p.house__name}</span>
+              </div></td>
+              <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-2 font-bold tabular-nums text-teal-800">{money(p.price)}</span></td>
               <td className="px-4 py-3 text-slate-600">{p.start_date?dateLabel(p.start_date):'—'}</td>
               <td className="px-4 py-3 text-slate-600">{p.end_date?dateLabel(p.end_date):<span className="inline-block rounded-full bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800">{t('No end date','Χωρίς λήξη')}</span>}</td>
             </tr>)}
             {!rows.length&&<tr><td colSpan={4} className="py-6 text-center text-slate-500">{t('No matching pool programs','Δεν βρέθηκαν προγράμματα πισίνας')}</td></tr>}
           </tbody>
         </table>
-      </div>}
+      </div>
+      <PricingTablePagination pagination={pagination}/>
+      </>}
   </section>;
 }
 
