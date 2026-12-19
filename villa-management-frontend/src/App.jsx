@@ -4265,15 +4265,19 @@ function AttendanceWorkspace({apiRequest}) {
   {[false,true].map(hourly=><div key={String(hourly)} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4"><h2 className="text-base font-bold tracking-tight text-slate-900">{hourly?t('Hourly employees','Ωρομίσθιοι'):t('Salaried employees','Μισθωτοί / ημερομίσθιοι')}</h2>{hourly&&<div className="flex flex-wrap items-end gap-2"><label className="text-xs font-semibold text-slate-600">{t('Standard working hours','Τυπικές ώρες εργασίας')}<select className={field} value={standardHours} onChange={e=>setStandardHours(e.target.value)}><option value="6">6 h</option><option value="8">8 h</option></select></label><button type="button" disabled={!ready||!rows.some(r=>r.salary_type==='hourly'&&!r.status&&!r.attendance)} className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 disabled:opacity-50" onClick={fillHourly}>{t('Fill remaining hourly employees','Συμπλήρωση υπολοίπων ωρομισθίων')} · {standardHours} h</button></div>}{!hourly&&<button type="button" className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition hover:bg-teal-100" onClick={()=>{setDirty(true);setRows(old=>old.map(r=>r.salary_type!=='hourly'&&!r.status?{...r,status:'present'}:r));}}>{t('Mark remaining employees present','Δήλωση παρουσίας υπολοίπων')}</button>}</div><div className="flex flex-wrap items-end gap-3 mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3"><label className="min-w-0 flex-1 text-xs font-semibold text-slate-600">{hourly?t('Search hourly employees','Αναζήτηση ωρομισθίων'):t('Search salaried employees','Αναζήτηση μισθωτών')}<div className="relative"><input type="search" className={field} placeholder={t('Search by employee name…','Αναζήτηση ονόματος εργαζομένου…')} value={(hourly?hourlyQuery:salaryQuery)} onChange={e=>(hourly?setHourlyQuery:setSalaryQuery)(e.target.value)}/></div></label>{(hourly?hourlyQuery:salaryQuery)&&<button type="button" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50" onClick={()=>(hourly?setHourlyQuery:setSalaryQuery)('')}>{t('Clear','Καθαρισμός')}</button>}<span className="rounded-full bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800" aria-live="polite">{visibleDaily(hourly).length} / {groupRows(hourly).length} {t('employees','εργαζόμενοι')}</span>{(hourly?hourlyQuery:salaryQuery)&&<p className="w-full text-xs text-slate-500">{t('Search only filters the display. Save and bulk actions apply to all employees.','Η αναζήτηση φιλτράρει μόνο την εμφάνιση. Η αποθήκευση και οι μαζικές ενέργειες αφορούν όλους τους εργαζομένους.')}</p>}</div>{ready&&!visibleDaily(hourly).length&&<p className="py-5 text-center text-sm text-slate-500">{t('No matching employees.','Δεν βρέθηκαν εργαζόμενοι.')}</p>}{visibleDaily(hourly).map(r=><div key={r.employee} className="mb-2 grid gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3 transition hover:border-teal-200 md:grid-cols-4 md:items-center"><div className="flex min-w-0 items-center gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-100 text-sm font-bold text-teal-800">{String(r.employee_name||"?").slice(0,1).toUpperCase()}</span><div className="min-w-0"><strong className="break-words text-sm text-slate-900">{r.employee_name}</strong><p className="text-xs text-slate-500">{r.attendance?t('Saved record','Αποθηκευμένη εγγραφή'):t('Not saved','Μη αποθηκευμένο')}</p></div></div><label className="text-xs text-slate-500">{t('Status','Κατάσταση')}<select className={`${field} ${r.status==='present'?'border-emerald-300 bg-emerald-50 text-emerald-800':r.status==='absent'?'border-rose-300 bg-rose-50 text-rose-800':r.status?'border-amber-300 bg-amber-50 text-amber-800':''}`} value={r.status} onChange={e=>change(r.employee,{status:e.target.value})}><option value="" disabled={!!r.attendance}>{t('Not recorded','Εκκρεμεί')}</option>{statuses.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>{hourly?<label className="text-xs text-slate-500">{t('Actual hours','Πραγματικές ώρες')}<input className={field} type="number" min="0.01" max="24" step="0.01" required={r.status==='present'} disabled={r.status!=='present'} value={r.hours} onChange={e=>change(r.employee,{hours:e.target.value})}/><span>{t('Logged work','Καταχωρημένη εργασία')}: {r.suggested_hours} h</span></label>:<div/>}<label className="text-xs text-slate-500">{t('Notes','Σημειώσεις')}<input className={field} value={r.notes} onChange={e=>change(r.employee,{notes:e.target.value})}/></label></div>)}</div>)}<button type="submit" disabled={!ready||busy||!rows.some(r=>r.status)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600 disabled:cursor-not-allowed disabled:opacity-50"><CheckCircle2 size={18}/>{t('Save daily attendance','Αποθήκευση παρουσιολογίου')}</button></fieldset></form>:<div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><label className="block max-w-xs text-sm font-semibold">{t('Month','Μήνας')}<input type="month" className={field} disabled={busy} value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value);}}/></label><div className="mt-5 flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4"><label className="min-w-[180px] flex-1 text-xs font-semibold text-slate-600">{t('Search employees','Αναζήτηση εργαζομένων')}<div className="relative"><input type="search" className={field} placeholder={t('Search by name…','Αναζήτηση ονόματος…')} value={query} onChange={e=>setQuery(e.target.value)}/></div></label><label className="text-xs font-semibold text-slate-600">{t('Rows per page','Γραμμές ανά σελίδα')}<select className={field} value={pageSize} onChange={e=>setPageSize(Number(e.target.value))}>{[5,10,20,50].map(n=><option key={n} value={n}>{n}</option>)}</select></label><span className="rounded-full bg-teal-100 px-3 py-2 text-xs font-semibold text-teal-800">{filteredTotals.length} / {totals.length} {t('employees','εργαζόμενοι')}</span></div><div className="mt-4 overflow-x-auto rounded-t-xl border border-slate-200"><table className="w-full border-separate border-spacing-0 text-sm"><thead className="bg-slate-100 text-xs font-semibold text-slate-600"><tr><th className="sticky left-0 z-10 bg-slate-100 px-4 py-3 text-left">{t('Employee','Εργαζόμενος')}</th>{Array.from({length:history?.days||0},(_,i)=><th key={i} className="p-2">{i+1}</th>)}<th className="p-2">{t('Days','Ημέρες')}</th><th className="p-2">{t('Hours','Ώρες')}</th></tr></thead><tbody>{visibleGroups.map(g=><tr key={g.id} className="border-t border-slate-100 even:bg-slate-50 hover:bg-teal-50/50"><th className="sticky left-0 z-10 whitespace-nowrap bg-white px-4 py-3 text-left text-slate-800">{g.name}</th>{Array.from({length:history.days},(_,i)=>{const r=g.records.find(r=>Number(r.date.slice(-2))===i+1);return <td key={i} className="p-1 text-center"><span title={r?statuses.find(([v])=>v===r.status)?.[1]:t('Not recorded','Εκκρεμεί')} className={`block min-w-[2rem] rounded-lg px-2 py-2 text-xs font-semibold tabular-nums ${!r?'bg-slate-50 text-slate-400':r.status==='present'?'bg-teal-50 text-teal-800':r.status==='absent'?'bg-red-50 text-red-700':'bg-amber-50 text-amber-800'}`}>{!r?'—':r.status==='present'?(r.salary_type==='hourly'?Number(r.hours):'✓'):({absent:'A',leave:'L',sick:'S',off:'O'})[r.status]}</span></td>;})}<td className="p-2 font-semibold">{g.records.filter(r=>r.status==='present').length}</td><td className="p-2 font-semibold">{g.records.reduce((s,r)=>s+Number(r.hours||0),0).toFixed(2)}</td></tr>)}</tbody></table></div>{pager()}{ready&&groups.length>0&&!filteredTotals.length&&<p className="p-5 text-center text-sm text-slate-500">{t("No matching employees.","Δεν βρέθηκαν εργαζόμενοι.")}</p>}<p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">✓ {t('Present','Παρών')} · A {t('Absent','Απών')} · L {t('Leave','Άδεια')} · S {t('Sick','Αναρρωτική')} · O {t('Day off','Ρεπό')} · — {t('Not recorded','Εκκρεμεί')}</p>{ready&&groups.length>0&&<div className="mt-8 space-y-4 border-t border-slate-200 pt-6"><div><h2 className="text-xl font-bold tracking-tight text-slate-900">{t('Monthly attendance totals','Μηνιαία σύνολα παρουσιολογίου')}</h2><p className="mt-1 text-sm text-slate-500">{t('Confirmed records only · missing dates are not absences','Μόνο καταχωρημένες εγγραφές · οι κενές ημέρες δεν είναι απουσίες')}</p></div><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[[t('Employees recorded','Εργαζόμενοι'),totals.length],[t('Present employee-days','Ημέρες παρουσίας'),sumTotal('present')],[t('Absent employee-days','Ημέρες απουσίας'),sumTotal('absent')],[t('Hourly work','Ώρες ωρομισθίων'),sumTotal('hours').toFixed(2)+' h']].map(([label,value])=><div key={label} className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs font-semibold text-slate-500">{label}</p><p className="mt-2 text-2xl font-bold tabular-nums text-teal-800">{value}</p></div>)}</div><div className="overflow-x-auto rounded-2xl border border-slate-200"><table className="w-full whitespace-nowrap text-sm"><thead className="bg-slate-100 text-xs text-slate-600"><tr><th className="px-4 py-3 text-left">{sortHeading("name",t('Employee','Εργαζόμενος'))}</th>{statuses.map(([key,label])=><th key={key} className="px-3 py-3 text-right" aria-sort={sort===key?(descending?"descending":"ascending"):"none"}>{sortHeading(key,label)}</th>)}<th className="px-4 py-3 text-right">{sortHeading("hours",t('Hours','Ώρες'))}</th></tr></thead><tbody className="divide-y divide-slate-100">{visibleTotals.map(r=><tr key={r.id} className="hover:bg-teal-50/50"><th className="px-4 py-3 text-left font-semibold text-slate-800">{r.name}</th>{statuses.map(([key])=><td key={key} className="px-3 py-3 text-right tabular-nums"><span className={`inline-flex min-w-8 justify-center rounded-lg px-2 py-1 font-medium ${key==='present'?'bg-emerald-50 text-emerald-800':key==='absent'?'bg-rose-50 text-rose-800':'bg-slate-100 text-slate-600'}`}>{r[key]}</span></td>)}<td className="px-4 py-3 text-right font-semibold tabular-nums text-teal-800">{r.hourly?r.hours.toFixed(2):'—'}</td></tr>)}</tbody><tfoot className="bg-teal-50 font-bold text-teal-900"><tr><th className="px-4 py-3 text-left">{t('All employees total','Σύνολο όλων των εργαζομένων')}</th>{statuses.map(([key])=><td key={key} className="px-3 py-3 text-right tabular-nums">{sumTotal(key)}</td>)}<td className="px-4 py-3 text-right tabular-nums">{sumTotal('hours').toFixed(2)}</td></tr></tfoot></table>{pager()}</div></div>}{ready&&!groups.length&&<p className="p-4 text-slate-500">{t('No attendance records for this month.','Δεν υπάρχουν εγγραφές για αυτόν τον μήνα.')}</p>}</div>}{busy&&<p role="status" className="text-sm text-slate-500">{t('Loading / saving…','Φόρτωση / αποθήκευση…')}</p>}</section>;
 }
 
-function CommunalExpenses({groups,apiRequest}) {
+function communalPlotNumber(name) {
+  const match=String(name).trim().match(/^plot\s+(\d+)$/i);
+  if(match)return Number(match[1]);
+  return searchNormalize(name)==="αμμοσ"?1:null;
+}
+
+function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen}) {
   const t=(en,el)=>uiLanguage==="el"?el:en;
-  const [chosen,setChosen]=useState("");
-  const groupId=groups.some(g=>String(g.id)===chosen)?chosen:String(groups[0]?.id||"");
-  const [month,setMonth]=useState(getTodayLocalDate().slice(0,7));
-  const [refresh,setRefresh]=useState(0);
+  const groupId=group.id;
+  const [open,setOpen]=useState(initiallyOpen);
   const [result,setResult]=useState(null);
   const [error,setError]=useState("");
-  const [loading,setLoading]=useState(false);
+  const [loading,setLoading]=useState(true);
   useEffect(()=>{
     if(!groupId)return;
     const controller=new AbortController();
@@ -4284,36 +4288,37 @@ function CommunalExpenses({groups,apiRequest}) {
       .catch(e=>{if(alive)setError(e.message);})
       .finally(()=>{if(alive)setLoading(false);});
     return ()=>{alive=false;controller.abort();};
-  },[groupId,month,refresh]);
-  const items=result?.items||[];
-  const villas=result?.villas||[];
+  },[group,groupId,month,refresh]);
+  const ready=result?.month===month&&!loading&&!error;
+  const items=ready?result.items||[]:[];
+  const villas=ready?result.villas||[]:[];
   const pagination=usePricingPagination(items);
+  useEffect(()=>pagination.resetPage(),[month,refresh]);
   const sum=key=>villas.reduce((acc,v)=>acc+Math.round(number(v[key])*100),0)/100;
 
-  return <section className="panel mb-5 p-5">
-    <div className="flex items-start gap-3">
-      <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-teal-100 text-teal-800"><Building2 size={22}/></div>
-      <div>
-        <h2>{t("Communal expenses","Κοινόχρηστα")}</h2>
-        <p className="muted">{t("Monthly shared work and invoices, allocated to each villa using the recorded split.","Μηνιαίες κοινόχρηστες εργασίες και τιμολόγια με τον καταχωρισμένο επιμερισμό ανά βίλα.")}</p>
+  const plotNumber=communalPlotNumber(group.name);
+  const suffix=searchNormalize(group.name)==="αμμοσ"?" — "+group.name:"";
+  const title=plotNumber!==null?t("Communal expenses — Plot "+plotNumber,"Κοινόχρηστα Οικοπέδου "+plotNumber)+suffix:t("Communal expenses — "+group.name,"Κοινόχρηστα — "+group.name);
+  return <article className="overflow-hidden rounded-2xl border border-teal-200 bg-white shadow-sm">
+    <button type="button" className="flex w-full flex-wrap items-center justify-between gap-3 bg-teal-50/70 px-4 py-4 text-left hover:bg-teal-100 focus-visible:ring-2 focus-visible:ring-teal-500 sm:px-5" aria-expanded={open} aria-controls={"communal-plot-"+groupId} onClick={()=>setOpen(v=>!v)}>
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-teal-100 text-teal-800"><Building2 size={21}/></span>
+        <div className="min-w-0">
+          <h3 className="break-words text-base font-bold text-teal-950 sm:text-lg">{title}</h3>
+          <p className="text-xs text-slate-600">{group.members?.length||0} {t("villas","βίλες")}{ready&&" · "+items.length+" "+t("shared entries","κοινόχρηστες εγγραφές")}{ready&&result.restricted&&" · "+t("Restricted entries","Περιορισμένες εγγραφές")}</p>
+        </div>
       </div>
-    </div>
-    <div className="my-4 flex flex-wrap items-end gap-3">
-      <label className="grid min-w-48 flex-1 gap-1 text-sm font-medium text-slate-600">{t("Villa group","Ομάδα βιλών")}
-        <select value={groupId} onChange={e=>{setResult(null);setChosen(e.target.value);pagination.resetPage();}} className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-800">
-          {!groups.length&&<option value="">{t("No villa groups","Δεν υπάρχουν ομάδες")}</option>}
-          {groups.map(g=><option key={g.id} value={String(g.id)}>{g.name}</option>)}
-        </select>
-      </label>
-      <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Month","Μήνας")}
-        <input type="month" value={month} min="1900-01" max={getTodayLocalDate().slice(0,7)} onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){setResult(null);setMonth(e.target.value);pagination.resetPage();}}} className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-800"/>
-      </label>
-      <button type="button" className="refresh-button" disabled={!groupId||loading} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={15}/> {t("Refresh","Ανανέωση")}</button>
-    </div>
-    {!groupId?<p className="muted">{t("Create or select a villa group to view its common expenses.","Δημιουργήστε ή επιλέξτε ομάδα βιλών για να δείτε τα κοινόχρηστα.")}</p>:
-      loading?<p className="muted">{tr("Loading records from Django...")}</p>:
-      error?<p role="alert" className="error-banner">{error}</p>:
-      result&&<>
+      <div className="ml-auto flex items-center gap-3">
+        <div className="text-right">
+          <p className="text-xs text-slate-600">{t("Monthly total","Σύνολο μήνα")}</p>
+          <strong className="text-xl font-bold tabular-nums text-teal-900">{ready?money(result.total):loading?"…":"—"}</strong>
+        </div>
+        <span className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-sm font-semibold text-teal-800">{open?"−":"+"}</span>
+      </div>
+    </button>
+    {error&&<p role="alert" className="error-banner m-4">{error}</p>}
+    <div id={"communal-plot-"+groupId} hidden={!open} className="p-4 sm:p-5">
+      {loading?<p className="muted">{tr("Loading records from Django...")}</p>:ready&&<>
         {result.restricted&&<p role="alert" className="warning-banner">{t("Some linked charges are hidden by the confidentiality rules. The totals only include accessible entries.","Ορισμένες συνδεδεμένες χρεώσεις αποκρύπτονται λόγω εμπιστευτικότητας. Τα σύνολα αφορούν μόνο τις προσβάσιμες εγγραφές.")}</p>}
         <div className="my-4 grid gap-3 sm:grid-cols-3">
           {[
@@ -4361,6 +4366,31 @@ function CommunalExpenses({groups,apiRequest}) {
         <PricingTablePagination pagination={pagination}/>
         <p className="muted mt-3">{t("The details show original split amounts. The villa summary applies any additional VAT. Only work and invoices linked to a villa group are included.","Οι λεπτομέρειες εμφανίζουν τα αρχικά ποσά επιμερισμού. Ο πίνακας ανά βίλα εφαρμόζει τυχόν επιπλέον ΦΠΑ. Περιλαμβάνονται μόνο εγγραφές συνδεδεμένες με την ομάδα.")}</p>
       </>}
+    </div>
+  </article>;
+}
+
+function CommunalExpenses({groups,apiRequest}) {
+  const t=(en,el)=>uiLanguage==="el"?el:en;
+  const [month,setMonth]=useState(getTodayLocalDate().slice(0,7));
+  const [refresh,setRefresh]=useState(0);
+  return <section className="panel mb-5 p-5">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h2>{t("Communal expenses by plot","Κοινόχρηστα ανά οικόπεδο")}</h2>
+        <p className="muted">{t("Shared work and invoices for each group of villas.","Κοινόχρηστες εργασίες και τιμολόγια για κάθε ομάδα βιλών.")}</p>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Month","Μήνας")}
+          <input type="month" value={month} min="1900-01" max={getTodayLocalDate().slice(0,7)} onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value))setMonth(e.target.value);}} className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-800"/>
+        </label>
+        <button type="button" className="refresh-button" disabled={!groups.length} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={15}/> {t("Refresh","Ανανέωση")}</button>
+      </div>
+    </div>
+    <div className="space-y-3">
+      {[...groups].sort((a,b)=>(communalPlotNumber(a.name)??Infinity)-(communalPlotNumber(b.name)??Infinity)||a.name.localeCompare(b.name)).map((group,index)=><CommunalPlotExpenses key={group.id} group={group} month={month} refresh={refresh} apiRequest={apiRequest} initiallyOpen={index===0}/>)}
+      {!groups.length&&<p className="muted">{t("Create a villa group to view its common expenses.","Δημιουργήστε ομάδα βιλών για να δείτε τα κοινόχρηστα.")}</p>}
+    </div>
   </section>;
 }
 
