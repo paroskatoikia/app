@@ -2855,23 +2855,213 @@ function openWeeklyFieldProgram({ rows, isWater, generatedAt, printWindow }) {
 function PoolFinancialDashboard({apiRequest}) {
   const [year,setYear]=useState(new Date().getFullYear());
   const [report,setReport]=useState(null);
+  const [month,setMonth]=useState(new Date().getMonth()+1);
   const [showYear,setShowYear]=useState(false);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
   const t=(en,el)=>uiLanguage==='el'?el:en;
   useEffect(()=>{let alive=true;setLoading(true);setError('');setReport(null);apiRequest(`/pool-maintenance/?financials=1&year=${year}`,{cache:'no-store'}).then(r=>{if(alive)setReport(r);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[year]);
-  const current=report?.months?.find(r=>r.month===report.current_month);
+  const current=report?.months?.find(r=>r.month===month);
   const monthName=m=>new Date(year,m-1,1).toLocaleString(uiLanguage==='el'?'el-GR':'en-GB',{month:'long'});
   const fields=[['program',t('Monthly pool programs','Μηνιαία προγράμματα πισίνας')],['work',t('Extra pool work','Επιπλέον εργασίες πισίνας')],['revenue',t('Total revenue','Σύνολο εσόδων')],['salary',t('Salaries','Μισθοί')],['ika','IKA'],['fuel',t('Fuel','Καύσιμα')],['costs',t('Total expenses','Σύνολο εξόδων')],['profit',t('Operating profit','Λειτουργικό κέρδος')]];
   return <section className="panel" style={{padding:20,marginBottom:16}}>
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12}}><h2>{t('Pool Department Finances','Οικονομικά τμήματος πισίνας')}</h2><button className="refresh-button" onClick={()=>setShowYear(v=>!v)}>{showYear?t('Hide yearly projection','Απόκρυψη ετήσιας πρόβλεψης'):t('View yearly projection','Ετήσια πρόβλεψη')}</button></div>
     <p className="muted">{t('All customers, including confidential. Contract fees and extra work; salaries, IKA and fuel.','Όλοι οι πελάτες, και εμπιστευτικοί. Προγράμματα, επιπλέον εργασίες, μισθοί, ΙΚΑ και καύσιμα.')}</p>
-    <label>{t('Year','Έτος')} <select value={year} onChange={e=>setYear(Number(e.target.value))}>{Array.from({length:11},(_,i)=>new Date().getFullYear()-5+i).map(y=><option key={y}>{y}</option>)}</select></label>
+    <div className="my-4 flex flex-wrap items-end gap-3">
+      <label className="grid gap-1 text-sm font-medium text-slate-600">{t('Month','Μήνας')}
+        <select className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700" value={month} onChange={e=>setMonth(Number(e.target.value))}>
+          {Array.from({length:12},(_,i)=>i+1).map(m=><option key={m} value={m}>{monthName(m)}</option>)}
+        </select>
+      </label>
+      <label className="grid gap-1 text-sm font-medium text-slate-600">{t('Year','Έτος')}
+        <select className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700" value={year} onChange={e=>setYear(Number(e.target.value))}>{Array.from({length:11},(_,i)=>new Date().getFullYear()-5+i).map(y=><option key={y}>{y}</option>)}</select>
+      </label>
+    </div>
     {loading&&<p>{tr('Loading records from Django...')}</p>}{error&&<p role="alert">{error}</p>}
-    {report&&<><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(160px,1fr))',gap:12,margin:'16px 0'}}>{[['revenue',t('Revenue this year to date','Έσοδα έτους έως σήμερα')],['costs',t('Expenses this year to date','Έξοδα έτους έως σήμερα')],['profit',t('Profit this year to date','Κέρδος έτους έως σήμερα')]].map(([k,label])=><div key={k} style={{padding:16,border:'1px solid #99d5d5',borderRadius:12}}><small>{label}</small><h2 style={{margin:'8px 0',color:k==='profit'&&Number(report.totals[k])<0?'#b91c1c':'#0f766e'}}>{money(report.totals[k])}</h2></div>)}</div>
-    <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th style={{textAlign:'left'}}>{t('Description','Περιγραφή')}</th><th>{monthName(report.current_month)} {year}</th><th>{t('Year to date','Έτος έως σήμερα')}</th></tr></thead><tbody>{fields.map(([k,label])=><tr key={k} style={{borderBottom:'1px solid #d1d5db',fontWeight:['revenue','costs','profit'].includes(k)?700:400}}><td style={{padding:10}}>{label}</td><td style={{textAlign:'right',padding:10}}>{money(current?.[k]||0)}</td><td style={{textAlign:'right',padding:10}}>{money(report.totals[k])}</td></tr>)}</tbody></table></div>
+    {report&&<>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 my-4">
+        {[
+          ['revenue',t('Monthly revenue','Μηνιαία έσοδα')],
+          ['costs',t('Monthly expenses','Μηνιαία έξοδα')],
+          ['profit',t('Monthly profit','Μηνιαίο κέρδος')]
+        ].map(([k,label])=><div key={k} className={'rounded-xl border p-4 '+(k==='profit'?(Number(current?.profit)<0?'border-red-200 bg-red-50':'border-emerald-200 bg-emerald-50'):'border-teal-200 bg-white')}>
+          <div className="text-sm font-semibold text-slate-600">{label}</div>
+          <div className={'mt-2 text-2xl font-bold tabular-nums '+(k==='profit'&&Number(current?.profit)<0?'text-red-700':'text-teal-800')}>{money(current?.[k]||0)}</div>
+          <div className="mt-1 text-xs text-slate-500">{monthName(month)} {year}</div>
+        </div>)}
+      </div>
+      {(year>report.current_year||(year===report.current_year&&month>report.current_month))&&<p className="muted">{t('Future month — see the yearly projection for scheduled revenue.','Μελλοντικός μήνας — δείτε την ετήσια πρόβλεψη για τα προγραμματισμένα έσοδα.')}</p>}
+    <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th style={{textAlign:'left'}}>{t('Description','Περιγραφή')}</th><th>{monthName(month)} {year}</th><th>{year<report.current_year?t('Full year','Σύνολο έτους'):t('Year to date','Έτος έως σήμερα')}</th></tr></thead><tbody>{fields.map(([k,label])=><tr key={k} style={{borderBottom:'1px solid #d1d5db',fontWeight:['revenue','costs','profit'].includes(k)?700:400}}><td style={{padding:10}}>{label}</td><td style={{textAlign:'right',padding:10}}>{money(current?.[k]||0)}</td><td style={{textAlign:'right',padding:10}}>{money(report.totals[k])}</td></tr>)}</tbody></table></div>
     {showYear&&<div style={{marginTop:20}}><h3>{t('Yearly contract projection','Ετήσια πρόβλεψη συμβολαίων')} — {year}</h3><p className="muted">{t('Full monthly fee for each overlapping contract month. Extra work includes recorded entries only. Future IKA and fuel are not estimated. Salaries use current active employees and current rates.','Πλήρης μηνιαία χρέωση για κάθε μήνα συμβολαίου. Μόνο καταχωρισμένες επιπλέον εργασίες. Δεν προβλέπονται μελλοντικά ΙΚΑ και καύσιμα. Οι μισθοί βασίζονται στους σημερινούς ενεργούς εργαζόμενους και αποδοχές.')}</p><div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr>{[t('Month','Μήνας'),t('Contract revenue','Έσοδα συμβολαίων'),t('Recorded extra work','Καταχωρισμένες εργασίες'),t('Projected salaries','Προβλεπόμενοι μισθοί'),'IKA',t('Recorded fuel','Καταχωρισμένα καύσιμα')].map((x,i)=><th key={i} style={{padding:8}}>{x}</th>)}</tr></thead><tbody>{report.months.map(r=><tr key={r.month} style={{borderBottom:'1px solid #d1d5db'}}><td style={{padding:8}}>{monthName(r.month)}</td>{['projected_program','work','projected_salary','ika','fuel'].map(k=><td key={k} style={{padding:8,textAlign:'right'}}>{money(r[k])}</td>)}</tr>)}<tr style={{fontWeight:700}}><td>{t('Total','Σύνολο')}</td>{['projected_program','work','projected_salary','ika','fuel'].map(k=><td key={k} style={{padding:8,textAlign:'right'}}>{money(report.totals[k])}</td>)}</tr></tbody></table></div><h3>{t('Projected contract revenue + recorded extra work','Προβλεπόμενα έσοδα συμβολαίων + καταχωρισμένες εργασίες')}: {money(report.totals.projected_revenue)}</h3></div>}
     </>}
+  </section>;
+}
+
+// One row per customer, with each villa's individual contract fee.
+function monthlyCustomerPricing(records, month, includeOtherPeriods) {
+  const start = month + "-01";
+  const [year, monthNumber] = month.split("-").map(Number);
+  const end = month + "-" + String(new Date(year, monthNumber, 0).getDate()).padStart(2, "0");
+  const customers = new Map();
+  for (const p of records) {
+    const isInMonth = !!p.start_date && p.start_date <= end && (!p.end_date || p.end_date >= start);
+    if (!isInMonth && !includeOtherPeriods) continue;
+    const id = String(p.customer_id);
+    if (!customers.has(id)) customers.set(id, {
+      id, name:p.customer_name, programs:{}, total:0, villas:new Set(),
+    });
+    const row = customers.get(id);
+    const cents = Math.round(number(p.price)*100);
+    row.villas.add(p.house_name);
+    (row.programs[p.program_type] ||= []).push({...p, cents, isInMonth});
+    if (isInMonth) row.total += cents;
+  }
+  return [...customers.values()].sort((a,b)=>a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
+  const [records,setRecords]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const [unavailable,setUnavailable]=useState(false);
+  const t=(en,el)=>uiLanguage==='el'?el:en;
+  useEffect(()=>{
+    if(dashboardLoading)return;
+    let alive=true;
+    setLoading(true);
+    setUnavailable(false);
+    const controller=new AbortController();
+    apiRequest("/departments/monthly-program-pricing/",{cache:"no-store",signal:controller.signal})
+      .then(result=>{
+        if (!Array.isArray(result)) throw new Error("Invalid program pricing response.");
+        if(alive)setRecords(result);
+      })
+      .catch(()=>{if(alive)setUnavailable(true);})
+      .finally(()=>{if(alive)setLoading(false);});
+    return ()=>{alive=false;controller.abort();};
+  },[dashboardLoading]);
+  const [month,setMonth]=useState(getTodayLocalDate().slice(0,7));
+  const [query,setQuery]=useState("");
+  const [includeOther,setIncludeOther]=useState(false);
+  const types = [
+    ["bp",t("Basic management","Βασική διαχείριση")],
+    ["gardening",t("Gardening","Κηπουρική")],
+    ["pool",t("Pool","Πισίνα")],
+    ["photovoltaic",t("Photovoltaic","Φωτοβολταϊκά")],
+    ["desalination",t("Desalination","Αφαλάτωση")],
+  ];
+  for (const type of new Set(records.map(p=>p.program_type))) {
+    if (!types.some(([key])=>key===type)) types.push([type,type]);
+  }
+  const grouped=monthlyCustomerPricing(records,month,includeOther);
+  const rows=grouped.filter(r=>searchMatch([r.name,...r.villas],query));
+  // Hide categories with no relevant contracts in this period, retaining the main three.
+  const columns=types.filter(([key])=>["bp","gardening","pool"].includes(key)||grouped.some(r=>r.programs[key]?.length));
+  const programSum=(row,key)=>(row.programs[key]||[]).reduce((sum,p)=>sum+(p.isInMonth?p.cents:0),0);
+  const total=rows.reduce((sum,r)=>sum+r.total,0);
+  return <section className="panel mb-5 p-5">
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <h2>{t("Customer monthly program pricing","Μηνιαίες χρεώσεις προγραμμάτων ανά πελάτη")}</h2>
+        <p className="muted mt-1">{t("Compare monthly contract prices across customers and villas.","Σύγκριση μηνιαίων τιμών προγραμμάτων ανά πελάτη και βίλα.")}</p>
+        <p className="muted">{t("Includes all customers, including confidential.","Περιλαμβάνονται όλοι οι πελάτες, και οι εμπιστευτικοί.")}</p>
+      </div>
+      {!loading&&!dashboardLoading&&!unavailable&&<div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3">
+        <p className="text-xs font-medium text-teal-800">{t("Monthly total (displayed customers)","Μηνιαίο σύνολο εμφανιζόμενων πελατών")}</p>
+        <p className="mt-1 text-2xl font-bold tabular-nums text-teal-900">{money(total/100)}</p>
+      </div>}
+    </div>
+    <div className="my-4 flex flex-wrap items-end gap-3">
+      <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Pricing month","Μήνας χρέωσης")}
+        <input type="month" value={month} min="1900-01" max="9998-12" onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value))setMonth(e.target.value);}} className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
+      </label>
+      <label className="grid min-w-48 flex-1 gap-1 text-sm font-medium text-slate-600">{t("Customer or villa","Πελάτης ή βίλα")}
+        <input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder={t("Search customers or villas…","Αναζήτηση πελατών ή βιλών…")} className="w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
+      </label>
+      <label className="flex items-center gap-2 pb-2 text-sm text-slate-600">
+        <input type="checkbox" checked={includeOther} onChange={e=>setIncludeOther(e.target.checked)}/>
+        {t("Show other contract periods","Εμφάνιση άλλων περιόδων συμβολαίων")}
+      </label>
+    </div>
+    <p className="muted mb-3">{t("Totals use full subscription fees for contracts overlapping the selected month, excluding extra work and invoices.","Τα σύνολα αφορούν ολόκληρη τη μηνιαία χρέωση των ενεργών συμβολαίων του επιλεγμένου μήνα, χωρίς επιπλέον εργασίες και τιμολόγια.")}</p>
+    {(loading||dashboardLoading)?<p className="muted">{tr("Loading records from Django...")}</p>:unavailable?<p role="alert" className="error-banner">{t("Program pricing could not be loaded. Refresh before relying on totals.","Δεν ήταν δυνατή η φόρτωση των χρεώσεων. Ανανεώστε τη σελίδα.")}</p>:<>
+      <div className="table-scroll rounded-xl border border-teal-100">
+        <table className="w-full text-sm">
+          <thead><tr className="bg-teal-50 text-teal-900">
+            <th scope="col" className="text-left">{t("Customer","Πελάτης")}</th>
+            {columns.map(([key,label])=><th key={key} scope="col" className="text-left">{label}</th>)}
+            <th scope="col" className="text-right">{t("Monthly total","Μηνιαίο σύνολο")}</th>
+          </tr></thead>
+          <tbody>
+            {rows.map(r=><tr key={r.id} className="align-top even:bg-slate-50/60">
+              <td className="align-top"><strong className="block text-slate-800">{r.name}</strong><span className="text-xs text-slate-500">{r.villas.size} {t("villas","βίλες")}</span></td>
+              {columns.map(([key])=><td key={key} className="align-top">
+                {r.programs[key]?.length?<div className="space-y-2">
+                  {r.programs[key].map(p=><div key={p.id} className={p.isInMonth?"":"opacity-60"}>
+                    <div className="font-semibold tabular-nums text-teal-800">{money(p.cents/100)}</div>
+                    <div className="whitespace-normal text-xs text-slate-600">{p.house_name}</div>
+                    <div className="whitespace-normal text-xs text-slate-500">{p.start_date?dateLabel(p.start_date):"—"} – {p.end_date?dateLabel(p.end_date):t("Open-ended","Χωρίς λήξη")}</div>
+                    {!p.isInMonth&&<span className="text-xs text-slate-500">{t("Outside selected month","Εκτός επιλεγμένου μήνα")}</span>}
+                  </div>)}
+                  {r.programs[key].length>1&&<div className="border-t border-teal-100 pt-1 font-bold text-teal-900">{money(programSum(r,key)/100)}</div>}
+                </div>:<span className="text-slate-400">—</span>}
+              </td>)}
+              <td className="bg-teal-50 text-right align-top font-bold tabular-nums text-teal-900">{money(r.total/100)}</td>
+            </tr>)}
+            {!rows.length&&<tr><td colSpan={columns.length+2} className="py-6 text-center text-slate-500">{t("No matching monthly programs","Δεν βρέθηκαν μηνιαία προγράμματα")}</td></tr>}
+            {!!rows.length&&<tr className="border-t border-teal-200 bg-teal-50 font-bold text-teal-900">
+              <td>{t("Total","Σύνολο")} · {rows.length} {t("customers","πελάτες")}</td>
+              {columns.map(([key])=><td key={key}>{money(rows.reduce((sum,r)=>sum+programSum(r,key),0)/100)}</td>)}
+              <td className="text-right">{money(total/100)}</td>
+            </tr>}
+          </tbody>
+        </table>
+      </div>
+    </>}
+  </section>;
+}
+
+function PoolSubscriptions({data}) {
+  const [query,setQuery]=useState("");
+  const t=(en,el)=>uiLanguage==='el'?el:en;
+  const subscriptions=data?.subscriptions;
+  const rows=(subscriptions||[]).filter(p=>searchMatch(p.house__name,query));
+  return <section className="panel mb-4 p-5">
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h2>{t('Pool subscriptions','Συνδρομές πισίνας')}</h2>
+        <p className="muted">
+          {Array.isArray(subscriptions)?`${subscriptions.length} ${t('pool programs','προγράμματα πισίνας')}`:t('Monthly fees and program dates','Μηνιαίες χρεώσεις και ημερομηνίες προγραμμάτων')}
+        </p>
+      </div>
+      <div className="relative w-full sm:w-64">
+        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-teal-700" aria-hidden="true"/>
+        <input type="search" value={query} onChange={e=>setQuery(e.target.value)}
+          aria-label={t('Search villas','Αναζήτηση βιλών')}
+          placeholder={t('Search villas…','Αναζήτηση βιλών…')}
+          className="w-full rounded-lg border border-teal-200 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-700 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"/>
+      </div>
+    </div>
+    {!data?<p className="muted">{t('Loading pool subscriptions…','Φόρτωση συνδρομών πισίνας…')}</p>:
+      !Array.isArray(subscriptions)?<p role="alert" className="muted">{t('Pool subscriptions unavailable. Update the backend and refresh.','Οι συνδρομές δεν είναι διαθέσιμες. Ενημερώστε τον διακομιστή και ανανεώστε τη σελίδα.')}</p>:
+      <div className="table-scroll rounded-xl border border-teal-100">
+        <table className="w-full text-sm">
+          <thead><tr className="bg-teal-50 text-teal-900">
+            <th scope="col" className="px-4 py-3 text-left">{t('Villa','Βίλα')}</th>
+            <th scope="col" className="px-4 py-3 text-right">{t('Monthly subscription','Μηνιαία συνδρομή')}</th>
+            <th scope="col" className="px-4 py-3 text-left">{t('Start date','Ημερομηνία έναρξης')}</th>
+            <th scope="col" className="px-4 py-3 text-left">{t('End date','Ημερομηνία λήξης')}</th>
+          </tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map(p=><tr key={p.id} className="odd:bg-white even:bg-slate-50/60 hover:bg-teal-50">
+              <td className="px-4 py-3"><span className="font-semibold text-slate-800">{p.house__name}</span></td>
+              <td className="px-4 py-3 text-right"><span className="font-bold tabular-nums text-teal-800">{money(p.price)}</span></td>
+              <td className="px-4 py-3 text-slate-600">{p.start_date?dateLabel(p.start_date):'—'}</td>
+              <td className="px-4 py-3 text-slate-600">{p.end_date?dateLabel(p.end_date):<span className="inline-block rounded-full bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800">{t('No end date','Χωρίς λήξη')}</span>}</td>
+            </tr>)}
+            {!rows.length&&<tr><td colSpan={4} className="py-6 text-center text-slate-500">{t('No matching pool programs','Δεν βρέθηκαν προγράμματα πισίνας')}</td></tr>}
+          </tbody>
+        </table>
+      </div>}
   </section>;
 }
 
@@ -2901,6 +3091,7 @@ function PoolMaintenancePage({ apiRequest }) {
   }
   return <>
     <PoolFinancialDashboard apiRequest={apiRequest}/>
+    <PoolSubscriptions data={data}/>
     <section className="panel" style={{padding:20}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}>
         <h2>{t('Permanent Pool Schedule','Μόνιμο πρόγραμμα πισίνας')}</h2>
@@ -5449,6 +5640,8 @@ export default function App() {
 
                 <AddRecord page={activePage}/>{activePage==="departments"&&<AddRecord page="departmentCosts"/>}{activePage==="employees"&&<><AddRecord page="ika"/><AddRecord page="ikaGifts"/></>}
               </div>
+
+              <DepartmentCustomerPricing key={token} apiRequest={apiRequest} dashboardLoading={loading}/>
 
               <section className="panel table-panel">
                 <div className="panel-heading">

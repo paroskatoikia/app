@@ -188,6 +188,27 @@ class DepartmentViewSet(BaseModelViewSet):
     ordering_fields = ["name"]
 
 
+    @action(detail=False, methods=["get"], url_path="monthly-program-pricing")
+    def monthly_program_pricing(self, request):
+        """Customer contract pricing for the Departments table, including confidential villas."""
+        programs = VillaProgram.objects.filter(
+            house__is_company_property=False, house__customer__isnull=False,
+        ).select_related("house__customer").order_by("house__customer__name", "house__name", "program_type", "start_date", "pk")
+        return Response([
+            {
+                "id": program.pk,
+                "customer_id": program.house.customer_id,
+                "customer_name": program.house.customer.name,
+                "house_name": program.house.name,
+                "program_type": program.program_type,
+                "price": str(program.price),
+                "start_date": program.start_date or timezone.localdate(program.house.created_at),
+                "end_date": program.end_date,
+            }
+            for program in programs
+        ], headers={"Cache-Control": "private, no-store"})
+
+
 class ServiceCategoryViewSet(BaseModelViewSet):
     queryset = ServiceCategory.objects.select_related("department").all()
     serializer_class = ServiceCategorySerializer
@@ -1614,6 +1635,11 @@ class PoolMaintenanceView(APIView):
             "houses": list(houses.order_by("name", "pk").values(
                 "id", "name", "area", "customer__name", "customer__company_name",
                 "customer__is_confidential",
+            )),
+            "subscriptions": list(VillaProgram.objects.filter(
+                program_type="pool", house__in=houses,
+            ).order_by("house__name", "start_date", "pk").values(
+                "id", "house_id", "house__name", "price", "start_date", "end_date",
             )),
             "week_start": monday.isoformat(),
             "through_date": today.isoformat(),
