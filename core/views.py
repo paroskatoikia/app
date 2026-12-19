@@ -15,6 +15,7 @@ from .models import (
     Customer,
     House,
     VillaProgram,
+    GroupedVillaProgram,
     Department,
     ServiceCategory,
     VillaServicePrice,
@@ -289,7 +290,7 @@ def _department_pricing_pdf(records, params):
         if not in_month and not include_other:
             continue
         customer = customers.setdefault(record["customer_id"], {
-            "name": record["customer_name"], "villas": set(), "programs": {},
+            "name": record["customer_name"], "villas": set(), "programs": {}, "is_plot": record.get("is_plot", False),
         })
         key = record["program_type"]
         types.setdefault(key, key)
@@ -307,7 +308,7 @@ def _department_pricing_pdf(records, params):
     totals = [Decimal(0) for _ in columns]
     rows = []
     for customer in matching:
-        row = [customer["name"] + "\n" + str(len(customer["villas"])) + " " + t("villas", "βίλες")]
+        row = [customer["name"] + "\n" + (t("Plot", "Οικόπεδο") if customer["is_plot"] else str(len(customer["villas"])) + " " + t("villas", "βίλες"))]
         customer_total = Decimal(0)
         for i, key in enumerate(columns):
             entries = customer["programs"].get(key, [])
@@ -331,7 +332,7 @@ def _department_pricing_pdf(records, params):
                 [money(value) for value in totals] + [money(sum(totals))])
     subtitle = (
         t("Pricing month", "Μήνας χρέωσης") + ": " + month + "   |   " +
-        str(len(matching)) + " " + t("customers", "πελάτες") + "   |   " +
+        str(len(matching)) + " " + t("customers / plots", "πελάτες / οικόπεδα") + "   |   " +
         t("Monthly total", "Μηνιαίο σύνολο") + ": " + money(sum(totals)) + "\n" +
         t("Full monthly fees for contracts overlapping the selected month. Includes confidential customers.",
           "Πλήρεις μηνιαίες χρεώσεις συμβολαίων που καλύπτουν τον επιλεγμένο μήνα. Περιλαμβάνονται οι εμπιστευτικοί πελάτες.")
@@ -342,7 +343,7 @@ def _department_pricing_pdf(records, params):
         subtitle += "\n" + t("Search", "Αναζήτηση") + ": " + query
     return _pricing_pdf(
         t("Customer monthly program pricing", "Μηνιαίες χρεώσεις προγραμμάτων ανά πελάτη"),
-        subtitle, [t("Customer", "Πελάτης")] + [types[k] for k in columns] +
+        subtitle, [t("Customer / plot", "Πελάτης / οικόπεδο")] + [types[k] for k in columns] +
         [t("Monthly total", "Μηνιαίο σύνολο")], rows,
         [0.18] + [0.70 / len(columns)] * len(columns) + [0.12],
         f"department-program-pricing-{month}.pdf", greek, total_row=True, wide=True,
@@ -357,11 +358,11 @@ def _pool_subscriptions_pdf(records, params):
     def display(value):
         return value.strftime("%d/%m/%Y") if value else "—"
     from decimal import Decimal
-    rows = [[r["house__name"], f"€{Decimal(r['price']):,.2f}", display(r["start_date"]),
+    rows = [[r["house__name"] + (" (" + t("Plot", "Οικόπεδο") + ")" if r.get("is_plot") else ""), f"€{Decimal(r['price']):,.2f}", display(r["start_date"]),
              display(r["end_date"]) if r["end_date"] else t("No end date", "Χωρίς λήξη")] for r in records]
     subtitle = (
         str(len(records)) + " " + t("contracts", "συμβόλαια") + "   |   " +
-        str(len({r["house_id"] for r in records})) + " " + t("villas", "βίλες") + "   |   " +
+        str(len({r["house_id"] for r in records})) + " " + t("villas / plots", "βίλες / οικόπεδα") + "   |   " +
         str(sum(not r["end_date"] for r in records)) + " " + t("open-ended contracts", "συμβόλαια χωρίς λήξη") +
         "\n" + t("Includes all customers, including confidential.", "Περιλαμβάνονται όλοι οι πελάτες, και οι εμπιστευτικοί.")
     )
@@ -370,7 +371,7 @@ def _pool_subscriptions_pdf(records, params):
     if not rows:
         rows = [[t("No matching pool programs", "Δεν βρέθηκαν προγράμματα πισίνας"), "—", "—", "—"]]
     return _pricing_pdf(t("Pool subscriptions", "Συνδρομές πισίνας"), subtitle,
-                        [t("Villa", "Βίλα"), t("Monthly subscription", "Μηνιαία συνδρομή"),
+                        [t("Villa / plot", "Βίλα / οικόπεδο"), t("Monthly subscription", "Μηνιαία συνδρομή"),
                          t("Start date", "Ημερομηνία έναρξης"), t("End date", "Ημερομηνία λήξης")],
                         rows, [0.40, 0.23, 0.185, 0.185], "pool-subscriptions.pdf", greek)
 
@@ -401,6 +402,17 @@ class DepartmentViewSet(BaseModelViewSet):
             }
             for program in programs
         ]
+        records.extend({
+            "id": f"plot-{program.pk}",
+            "customer_id": f"plot-{program.group_id}",
+            "customer_name": program.group.name,
+            "house_name": program.group.name,
+            "program_type": program.program_type,
+            "price": str(program.price),
+            "start_date": program.start_date,
+            "end_date": program.end_date,
+            "is_plot": True,
+        } for program in GroupedVillaProgram.objects.select_related("group").all())
         if request.query_params.get("output") == "pdf":
             return _department_pricing_pdf(records, request.query_params)
         return Response(records, headers={"Cache-Control": "private, no-store"})
@@ -1746,6 +1758,44 @@ class GroupedVillaViewSet(BaseModelViewSet):
     search_fields = ["name"]
     ordering_fields = ["name"]
 
+    def _program_serializer(self, *args, **kwargs):
+        from rest_framework import serializers
+        from .serializers import ModelCleanSerializer
+
+        class PlotProgramSerializer(ModelCleanSerializer):
+            class Meta:
+                model = GroupedVillaProgram
+                fields = ("id", "program_type", "price", "start_date", "end_date")
+
+        return PlotProgramSerializer(*args, **kwargs)
+
+    @action(detail=True, methods=["post"], url_path="programs")
+    def add_program(self, request, pk=None):
+        group = self.get_object()
+        serializer = self._program_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.save(group=group)
+        except ModelValidationError as exc:
+            raise APIValidationError(getattr(exc, "message_dict", exc.messages))
+        return Response(serializer.data, status=201)
+
+    @action(detail=True, methods=["put", "delete"], url_path=r"programs/(?P<program_id>[0-9]+)")
+    def manage_program(self, request, pk=None, program_id=None):
+        from django.shortcuts import get_object_or_404
+        group = self.get_object()
+        program = get_object_or_404(GroupedVillaProgram, pk=program_id, group=group)
+        if request.method == "DELETE":
+            program.delete()
+            return Response(status=204)
+        serializer = self._program_serializer(program, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.save()
+        except ModelValidationError as exc:
+            raise APIValidationError(getattr(exc, "message_dict", exc.messages))
+        return Response(serializer.data)
+
     @action(detail=True, methods=["get"], url_path="communal-expenses")
     def communal_expenses(self, request, pk=None):
         """Read the actual allocated charges, including older members of this group."""
@@ -1828,11 +1878,20 @@ class GroupedVillaViewSet(BaseModelViewSet):
         for item in batches.values():
             item["total"] = sum(item["allocations"].values(), zero)
             items.append(item)
+        programs = list(group.programs.all())
+        program_total = sum((p.price for p in programs if end >= start and
+                             p.start_date <= end and (p.end_date is None or p.end_date >= start)), zero)
+        program_gross = _vat_parts(program_total)[2]
+        villa_total = sum((row["total"] for row in villas.values()), zero)
         return Response({
             "group": group.name, "month": start.strftime("%Y-%m"), "restricted": restricted,
+            "programs": self._program_serializer(programs, many=True).data,
+            "program_total": program_total,
+            "program_gross": program_gross,
+            "villa_total": villa_total,
             "items": sorted(items, key=lambda row: (row["date"], row["id"])),
             "villas": sorted(villas.values(), key=lambda row: (row["name"].casefold(), row["id"])),
-            "total": sum((row["total"] for row in villas.values()), zero),
+            "total": villa_total + program_gross,
         }, headers={"Cache-Control": "private, no-store"})
 
 
@@ -1870,6 +1929,7 @@ def pool_financial_dashboard(year):
     employees = Employee.objects.filter(department_id__in=ids)
     salaried = list(employees.filter(is_active=True, salary_type='monthly'))
     programs = list(VillaProgram.objects.filter(program_type='pool', house__is_company_property=False, house__customer__isnull=False).select_related('house'))
+    plot_programs = list(GroupedVillaProgram.objects.filter(program_type="pool"))
     def total(qs, field):
         return money(qs.aggregate(v=Sum(field))['v'])
     rows = []
@@ -1879,7 +1939,9 @@ def pool_financial_dashboard(year):
         def program_total(until):
             if until < start:
                 return zero
-            return money(sum((p.price for p in programs if (p.start_date or timezone.localdate(p.house.created_at)) <= until and (p.end_date is None or p.end_date >= start)), zero))
+            villa_fees = sum((p.price for p in programs if (p.start_date or timezone.localdate(p.house.created_at)) <= until and (p.end_date is None or p.end_date >= start)), zero)
+            plot_fees = sum((p.price for p in plot_programs if p.start_date <= until and (p.end_date is None or p.end_date >= start)), zero)
+            return money(villa_fees + plot_fees)
         actual_program = program_total(cutoff)
         projected_program = program_total(end)
         work = salary = ika = fuel = zero
@@ -1924,6 +1986,12 @@ class PoolMaintenanceView(APIView):
             ).order_by("house__name", "start_date", "pk").values(
                 "id", "house_id", "house__name", "price", "start_date", "end_date",
             ))
+        subscriptions.extend({
+            "id": f"plot-{p.pk}", "house_id": f"plot-{p.group_id}",
+            "house__name": p.group.name, "price": p.price,
+            "start_date": p.start_date, "end_date": p.end_date, "is_plot": True,
+        } for p in GroupedVillaProgram.objects.filter(program_type="pool").select_related("group"))
+        subscriptions.sort(key=lambda r: (r["house__name"].casefold(), str(r["start_date"] or ""), str(r["id"])))
         if request.query_params.get("subscriptions_pdf") == "1":
             return _pool_subscriptions_pdf(subscriptions, request.query_params)
         schedules = PoolSchedule.objects.filter(house__in=houses).select_related("house")

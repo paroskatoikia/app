@@ -2913,7 +2913,7 @@ function monthlyCustomerPricing(records, month, includeOtherPeriods) {
     if (!isInMonth && !includeOtherPeriods) continue;
     const id = String(p.customer_id);
     if (!customers.has(id)) customers.set(id, {
-      id, name:p.customer_name, programs:{}, total:0, villas:new Set(),
+      id, name:p.customer_name, isPlot:!!p.is_plot, programs:{}, total:0, villas:new Set(),
     });
     const row = customers.get(id);
     const cents = Math.round(number(p.price)*100);
@@ -3060,9 +3060,9 @@ function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
     </div>
     {isReady&&<div className="my-5 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
       <div className="flex flex-col justify-between rounded-2xl bg-linear-to-br from-teal-900 to-teal-700 p-5 text-white shadow-sm">
-        <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-teal-100">{t("Monthly total (all matching customers)","Μηνιαίο σύνολο όλων των πελατών αναζήτησης")}</span><Wallet size={21}/></div>
+        <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-teal-100">{t("Monthly total (all matching customers and plots)","Μηνιαίο σύνολο πελατών και οικοπέδων")}</span><Wallet size={21}/></div>
         <div className="mt-3 text-3xl font-bold tabular-nums break-all">{money(total/100)}</div>
-        <div className="mt-3 text-xs text-teal-100">{rows.length} {t("matching customers","πελάτες αναζήτησης")}</div>
+        <div className="mt-3 text-xs text-teal-100">{rows.length} {t("matching customers / plots","πελάτες / οικόπεδα")}</div>
       </div>
       <div className="grid grid-cols-1 gap-3 rounded-2xl border border-teal-100 bg-slate-50/60 p-4 sm:grid-cols-2">
         {columnTotals.map(c=><div key={c.key} className="min-w-0 rounded-lg bg-white p-3 shadow-sm">
@@ -3080,8 +3080,8 @@ function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
       <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Pricing month","Μήνας χρέωσης")}
         <input type="month" value={month} min="1900-01" max="9998-12" onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){setMonth(e.target.value);pagination.resetPage();}}} className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
       </label>
-      <label className="grid min-w-48 flex-1 gap-1 text-sm font-medium text-slate-600">{t("Customer or villa","Πελάτης ή βίλα")}
-        <input type="search" value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}} placeholder={t("Search customers or villas…","Αναζήτηση πελατών ή βιλών…")} className="w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
+      <label className="grid min-w-48 flex-1 gap-1 text-sm font-medium text-slate-600">{t("Customer, villa or plot","Πελάτης, βίλα ή οικόπεδο")}
+        <input type="search" value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}} placeholder={t("Search customers, villas or plots…","Αναζήτηση πελατών, βιλών ή οικοπέδων…")} className="w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-slate-700"/>
       </label>
       <label className="flex items-center gap-2 pb-2 text-sm text-slate-600">
         <input type="checkbox" checked={includeOther} onChange={e=>{setIncludeOther(e.target.checked);pagination.resetPage();}}/>
@@ -3093,7 +3093,7 @@ function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
       <div className="table-scroll rounded-xl border border-teal-200 shadow-sm">
         <table className="w-full text-sm">
           <thead><tr className="bg-teal-50 text-teal-900">
-            <th scope="col" className="text-left">{t("Customer","Πελάτης")}</th>
+            <th scope="col" className="text-left">{t("Customer / plot","Πελάτης / οικόπεδο")}</th>
             {columns.map(([key,label])=><th key={key} scope="col" className="text-left">{label}</th>)}
             <th scope="col" className="text-right">{t("Monthly total","Μηνιαίο σύνολο")}</th>
           </tr></thead>
@@ -3101,7 +3101,7 @@ function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
             {pagination.visibleRows.map(r=><tr key={r.id} className="align-top even:bg-slate-50/60">
               <td className="align-top"><div className="flex items-start gap-2">
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-teal-100 text-xs font-bold text-teal-800" aria-hidden="true">{r.name.trim().slice(0,2).toUpperCase()}</span>
-                <div className="min-w-0"><strong className="block whitespace-normal text-slate-800">{r.name}</strong><span className="text-xs text-slate-500">{r.villas.size} {t("villas","βίλες")}</span></div>
+                <div className="min-w-0"><strong className="block whitespace-normal text-slate-800">{r.name}</strong><span className="text-xs text-slate-500">{r.isPlot?t("Plot","Οικόπεδο"):`${r.villas.size} ${t("villas","βίλες")}`}</span></div>
               </div></td>
               {columns.map(([key])=><td key={key} className="align-top">
                 {r.programs[key]?.length?<div className="space-y-2 min-w-28">
@@ -3118,7 +3118,7 @@ function DepartmentCustomerPricing({apiRequest, dashboardLoading}) {
             </tr>)}
             {!rows.length&&<tr><td colSpan={columns.length+2} className="py-6 text-center text-slate-500">{t("No matching monthly programs","Δεν βρέθηκαν μηνιαία προγράμματα")}</td></tr>}
             {!!rows.length&&<tr className="border-t border-teal-200 bg-teal-50 font-bold text-teal-900">
-              <td>{t("All matching totals","Σύνολα αναζήτησης")} · {rows.length} {t("customers","πελάτες")}</td>
+              <td>{t("All matching totals","Σύνολα αναζήτησης")} · {rows.length} {t("customers / plots","πελάτες / οικόπεδα")}</td>
               {columnTotals.map(c=><td key={c.key}>{money(c.cents/100)}</td>)}
               <td className="text-right">{money(total/100)}</td>
             </tr>}
@@ -3151,7 +3151,7 @@ function PoolSubscriptions({data,apiRequest}) {
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-teal-700" aria-hidden="true"/>
         <input type="search" value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}}
           aria-label={t('Search villas','Αναζήτηση βιλών')}
-          placeholder={t('Search villas…','Αναζήτηση βιλών…')}
+          placeholder={t('Search villas or plots…','Αναζήτηση βιλών ή οικοπέδων…')}
           className="w-full rounded-lg border border-teal-200 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-700 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"/>
       </div>
       <PricingPdfButton apiRequest={apiRequest} disabled={!Array.isArray(subscriptions)}
@@ -3161,7 +3161,7 @@ function PoolSubscriptions({data,apiRequest}) {
     {Array.isArray(subscriptions)&&<div className="my-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
       {[
         [t("Matching contracts","Συμβόλαια αναζήτησης"),rows.length,"border-cyan-200 bg-cyan-50 text-cyan-900"],
-        [t("Villas","Βίλες"),villaCount,"border-teal-200 bg-teal-50 text-teal-900"],
+        [t("Villas / plots","Βίλες / οικόπεδα"),villaCount,"border-teal-200 bg-teal-50 text-teal-900"],
         [t("Open-ended contracts","Συμβόλαια χωρίς λήξη"),noEndCount,"border-slate-200 bg-slate-50 text-slate-800"]
       ].map(([label,value,classes])=><div key={label} className={"rounded-xl border p-4 "+classes}>
         <p className="text-xs font-semibold">{label}</p>
@@ -3174,7 +3174,7 @@ function PoolSubscriptions({data,apiRequest}) {
       <div className="table-scroll rounded-xl border border-teal-200 shadow-sm">
         <table className="w-full text-sm">
           <thead><tr className="bg-teal-50 text-teal-900">
-            <th scope="col" className="px-4 py-3 text-left">{t('Villa','Βίλα')}</th>
+            <th scope="col" className="px-4 py-3 text-left">{t('Villa / plot','Βίλα / οικόπεδο')}</th>
             <th scope="col" className="px-4 py-3 text-right">{t('Monthly subscription','Μηνιαία συνδρομή')}</th>
             <th scope="col" className="px-4 py-3 text-left">{t('Start date','Ημερομηνία έναρξης')}</th>
             <th scope="col" className="px-4 py-3 text-left">{t('End date','Ημερομηνία λήξης')}</th>
@@ -3183,7 +3183,7 @@ function PoolSubscriptions({data,apiRequest}) {
             {pagination.visibleRows.map(p=><tr key={p.id} className="odd:bg-white even:bg-slate-50/60 hover:bg-teal-50">
               <td className="px-4 py-3"><div className="flex items-center gap-3">
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-cyan-50 text-cyan-700"><Building2 size={16}/></span>
-                <span className="font-semibold whitespace-normal text-slate-800">{p.house__name}</span>
+                <span className="font-semibold whitespace-normal text-slate-800">{p.house__name}{p.is_plot&&<span className="ml-2 text-xs font-medium text-teal-700">{t("Plot","Οικόπεδο")}</span>}</span>
               </div></td>
               <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-2 font-bold tabular-nums text-teal-800">{money(p.price)}</span></td>
               <td className="px-4 py-3 text-slate-600">{p.start_date?dateLabel(p.start_date):'—'}</td>
@@ -4271,7 +4271,63 @@ function communalPlotNumber(name) {
   return searchNormalize(name)==="αμμοσ"?1:null;
 }
 
-function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen}) {
+function PlotPrograms({group,programs,apiRequest,onSaved}) {
+  const t=(en,el)=>uiLanguage==="el"?el:en;
+  const [form,setForm]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const types=[["bp",t("Basic management","Βασική διαχείριση")],["gardening",t("Gardening","Κηπουρική")],["pool",t("Pool maintenance","Συντήρηση πισίνας")],["photovoltaic",t("Photovoltaic","Φωτοβολταϊκά")],["desalination",t("Desalination","Αφαλάτωση")]];
+  const field="block w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-sm text-slate-800";
+  function edit(p) {
+    setError("");
+    setForm(p?{...p,end_date:p.end_date||""}:{program_type:"pool",price:"",start_date:getTodayLocalDate(),end_date:""});
+  }
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);setError("");
+    try {
+      await apiRequest(`/grouped-villas/${group.id}/programs/${form.id?form.id+"/":""}`,{
+        method:form.id?"PUT":"POST",
+        body:JSON.stringify({program_type:form.program_type,price:form.price,start_date:form.start_date,end_date:form.end_date||null})
+      });
+      setForm(null);onSaved();
+    } catch(e){setError(e.message);} finally{setBusy(false);}
+  }
+  async function remove(p) {
+    if(!window.confirm(t("Delete this plot program? This removes its fees from all months.","Διαγραφή προγράμματος οικοπέδου; Θα αφαιρεθούν οι χρεώσεις όλων των μηνών.")))return;
+    setBusy(true);setError("");
+    try {await apiRequest(`/grouped-villas/${group.id}/programs/${p.id}/`,{method:"DELETE"});setForm(null);onSaved();}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  return <section className="mb-5 rounded-xl border border-teal-200 bg-slate-50 p-4">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div><h3 className="font-bold text-teal-900">{t("Monthly plot programs","Μηνιαία προγράμματα οικοπέδου")}</h3>
+        <p className="text-xs text-slate-600">{t("One fee for the entire plot, without individual villa charges.","Μία χρέωση για ολόκληρο το οικόπεδο, χωρίς χρέωση ανά βίλα.")}</p></div>
+      <button type="button" className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={busy||!!form} onClick={()=>edit(null)}>+ {t("Add program","Προσθήκη προγράμματος")}</button>
+    </div>
+    {error&&<p role="alert" className="error-banner mb-3">{error}</p>}
+    {form&&<form onSubmit={save} className="mb-4 rounded-lg border border-teal-200 bg-white p-3">
+      <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="text-sm font-semibold">{t("Program type","Τύπος προγράμματος")}<select className={field} value={form.program_type} onChange={e=>setForm(f=>({...f,program_type:e.target.value}))}>{types.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+        <label className="text-sm font-semibold">{t("Total monthly fee (€)","Μηνιαία χρέωση οικοπέδου (€)")}<input className={field} type="number" step="0.01" min="0" max="99999999.99" required value={form.price} onChange={e=>setForm(f=>({...f,price:e.target.value}))}/></label>
+        <label className="text-sm font-semibold">{t("Start date","Έναρξη")}<input className={field} type="date" required value={form.start_date} onChange={e=>setForm(f=>({...f,start_date:e.target.value}))}/></label>
+        <label className="text-sm font-semibold">{t("End date","Λήξη")}<input className={field} type="date" min={form.start_date} value={form.end_date} onChange={e=>setForm(f=>({...f,end_date:e.target.value}))}/></label>
+        <div className="flex gap-2 sm:col-span-2 lg:col-span-4">
+          <button type="submit" className="primary-button">{t("Save program","Αποθήκευση προγράμματος")}</button>
+          <button type="button" className="refresh-button" onClick={()=>setForm(null)}>{t("Cancel","Ακύρωση")}</button>
+        </div>
+      </fieldset>
+    </form>}
+    {!programs.length?<p className="text-sm text-slate-500">{t("No monthly plot programs yet.","Δεν υπάρχουν μηνιαία προγράμματα οικοπέδου.")}</p>:
+    <div className="table-scroll rounded-lg border border-teal-200 bg-white">
+      <table className="w-full text-sm"><thead><tr className="bg-teal-50"><th>{t("Program","Πρόγραμμα")}</th><th>{t("Monthly fee","Μηνιαία χρέωση")}</th><th>{t("Start date","Έναρξη")}</th><th>{t("End date","Λήξη")}</th><th>{t("Actions","Ενέργειες")}</th></tr></thead>
+        <tbody>{programs.map(p=><tr key={p.id}><td className="font-semibold">{types.find(([key])=>key===p.program_type)?.[1]||p.program_type}</td><td className="font-bold tabular-nums text-teal-800">{money(p.price)}</td><td>{dateLabel(p.start_date)}</td><td>{p.end_date?dateLabel(p.end_date):t("Open-ended","Χωρίς λήξη")}</td><td><div className="flex flex-wrap gap-2"><button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>edit(p)}>{t("Edit","Επεξεργασία")}</button><button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>remove(p)}>{t("Delete","Διαγραφή")}</button></div></td></tr>)}</tbody>
+      </table>
+    </div>}
+  </section>;
+}
+
+function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen,onSaved}) {
   const t=(en,el)=>uiLanguage==="el"?el:en;
   const groupId=group.id;
   const [open,setOpen]=useState(initiallyOpen);
@@ -4319,13 +4375,15 @@ function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen}) {
     {error&&<p role="alert" className="error-banner m-4">{error}</p>}
     <div id={"communal-plot-"+groupId} hidden={!open} className="p-4 sm:p-5">
       {loading?<p className="muted">{tr("Loading records from Django...")}</p>:ready&&<>
+        {Array.isArray(result.programs)?<PlotPrograms group={group} programs={result.programs} apiRequest={apiRequest} onSaved={onSaved}/>:<p className="muted">{t("Update the backend to manage plot programs.","Ενημερώστε τον διακομιστή για τα προγράμματα οικοπέδου.")}</p>}
         {result.restricted&&<p role="alert" className="warning-banner">{t("Some linked charges are hidden by the confidentiality rules. The totals only include accessible entries.","Ορισμένες συνδεδεμένες χρεώσεις αποκρύπτονται λόγω εμπιστευτικότητας. Τα σύνολα αφορούν μόνο τις προσβάσιμες εγγραφές.")}</p>}
-        <div className="my-4 grid gap-3 sm:grid-cols-3">
+        <div className="my-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
             [t("Shared work (incl. applicable VAT)","Κοινόχρηστες εργασίες (με ΦΠΑ)"),sum("work_gross")+sum("extras")],
             [t("Shared invoices","Κοινόχρηστα τιμολόγια"),sum("invoices")],
+            [t("Plot programs (incl. applicable VAT)","Προγράμματα οικοπέδου (με ΦΠΑ)"),result.program_gross||0],
             [t("Total communal charges","Σύνολο κοινοχρήστων"),result.total]
-          ].map(([label,value],i)=><div key={label} className={"rounded-xl border p-4 "+(i===2?"border-teal-800 bg-teal-800 text-white":"border-teal-200 bg-teal-50 text-teal-900")}>
+          ].map(([label,value],i)=><div key={label} className={"rounded-xl border p-4 "+(i===3?"border-teal-800 bg-teal-800 text-white":"border-teal-200 bg-teal-50 text-teal-900")}>
             <p className="text-sm font-medium">{label}</p>
             <p className="mt-2 text-2xl font-bold tabular-nums">{money(value)}</p>
           </div>)}
@@ -4339,10 +4397,10 @@ function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen}) {
               {["work_gross","extras","invoices"].map(key=><td key={key} className="text-right tabular-nums">{money(v[key])}</td>)}
               <td className="bg-teal-50 text-right font-bold tabular-nums text-teal-900">{money(v.total)}</td>
             </tr>)}
-            <tr className="bg-teal-50 font-bold"><td>{t("Total","Σύνολο")}</td>{["work_gross","extras","invoices"].map(key=><td key={key} className="text-right">{money(sum(key))}</td>)}<td className="text-right">{money(result.total)}</td></tr></tbody>
+            <tr className="bg-teal-50 font-bold"><td>{t("Total","Σύνολο")}</td>{["work_gross","extras","invoices"].map(key=><td key={key} className="text-right">{money(sum(key))}</td>)}<td className="text-right">{money(result.villa_total??sum("total"))}</td></tr></tbody>
           </table>
         </div>
-        <p className="muted mt-2">{t("VAT follows the customer statement settings. Totals are charges for this month; customer payments are separate.","Ο ΦΠΑ ακολουθεί τις ρυθμίσεις της καρτέλας πελάτη. Τα σύνολα αφορούν τις χρεώσεις του μήνα, χωρίς συμψηφισμό πληρωμών.")}</p>
+        <p className="muted mt-2">{t("VAT follows the customer statement settings. Plot program fees are separate from the villa allocations.","Ο ΦΠΑ ακολουθεί τις ρυθμίσεις της καρτέλας πελάτη. Οι χρεώσεις προγραμμάτων οικοπέδου δεν επιμερίζονται στις βίλες.")}</p>
         <h3 className="mt-6 mb-2 text-base font-semibold text-slate-800">{t("Shared work and invoices","Κοινόχρηστες εργασίες και τιμολόγια")}</h3>
         <div className="table-scroll rounded-xl border border-teal-200">
           <table className="w-full text-sm">
@@ -4388,7 +4446,7 @@ function CommunalExpenses({groups,apiRequest}) {
       </div>
     </div>
     <div className="space-y-3">
-      {[...groups].sort((a,b)=>(communalPlotNumber(a.name)??Infinity)-(communalPlotNumber(b.name)??Infinity)||a.name.localeCompare(b.name)).map((group,index)=><CommunalPlotExpenses key={group.id} group={group} month={month} refresh={refresh} apiRequest={apiRequest} initiallyOpen={index===0}/>)}
+      {[...groups].sort((a,b)=>(communalPlotNumber(a.name)??Infinity)-(communalPlotNumber(b.name)??Infinity)||a.name.localeCompare(b.name)).map((group,index)=><CommunalPlotExpenses key={group.id} group={group} month={month} refresh={refresh} apiRequest={apiRequest} initiallyOpen={index===0} onSaved={()=>setRefresh(n=>n+1)}/>)}
       {!groups.length&&<p className="muted">{t("Create a villa group to view its common expenses.","Δημιουργήστε ομάδα βιλών για να δείτε τα κοινόχρηστα.")}</p>}
     </div>
   </section>;

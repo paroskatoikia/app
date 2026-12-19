@@ -682,6 +682,49 @@ class VillaProgram(models.Model):
         return f"{self.house.name} - {self.get_program_type_display()}"
 
 
+class GroupedVillaProgram(models.Model):
+    """One monthly contract for the whole plot, separate from individual villas."""
+    group = models.ForeignKey(GroupedVilla, on_delete=models.PROTECT, related_name="programs")
+    program_type = models.CharField(max_length=20, choices=VillaProgram.PROGRAM_CHOICES)
+    price = models.DecimalField(max_digits=10, decimal_places=2, validators=MONEY_VALIDATORS)
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["program_type", "start_date", "pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(end_date__isnull=True) | models.Q(end_date__gte=models.F("start_date")),
+                name="grouped_villa_program_valid_dates",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        from calendar import monthrange
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError({"end_date": "The end date cannot be earlier than the start date."})
+        if not self.group_id or not self.program_type or not self.start_date:
+            return
+        others = type(self).objects.filter(group_id=self.group_id, program_type=self.program_type).exclude(pk=self.pk)
+        others = others.filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=self.start_date.replace(day=1)))
+        if self.end_date:
+            last = self.end_date.replace(day=monthrange(self.end_date.year, self.end_date.month)[1])
+            others = others.filter(start_date__lte=last)
+        if others.exists():
+            raise ValidationError("Programs of the same type for this plot cannot overlap in a billing month.")
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        if self.group_id:
+            GroupedVilla.objects.select_for_update().get(pk=self.group_id)
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.group.name} - {self.get_program_type_display()}"
+
+
 class Department(models.Model):
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True)
