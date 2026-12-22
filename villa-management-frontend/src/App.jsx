@@ -4400,6 +4400,13 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
   const wagesComplete=wages.every(r=>r.amount!==null);
   const wagesTotal=wages.reduce((sum,r)=>sum+(r.amount??0),0);
   const fold=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase().trim();
+  const [hourlyWageQuery,setHourlyWageQuery]=useState('');
+  const [dailyWageQuery,setDailyWageQuery]=useState('');
+  const hourlyWages=wages.filter(r=>r.hasHourly);
+  const dailyWages=wages.filter(r=>r.hasDaily);
+  const hourlyWagePagination=usePricingPagination(hourlyWages.filter(r=>fold(r.name).includes(fold(hourlyWageQuery))));
+  const dailyWagePagination=usePricingPagination(dailyWages.filter(r=>fold(r.name).includes(fold(dailyWageQuery))));
+  useEffect(()=>{hourlyWagePagination.resetPage();dailyWagePagination.resetPage();},[month]);
   const groupRows=hourly=>rows.filter(r=>(r.salary_type==='hourly')===hourly);
   const visibleDaily=hourly=>groupRows(hourly).filter(r=>fold(r.employee_name).includes(fold(hourly?hourlyQuery:salaryQuery)));
   const filteredTotals=totals.filter(r=>fold(r.name).includes(fold(query))).sort((a,b)=>{const d=sort==='name'?a.name.localeCompare(b.name,uiLanguage==='el'?'el':'en',{sensitivity:'base'}):Number(a[sort]||0)-Number(b[sort]||0);return (descending?-d:d)||a.name.localeCompare(b.name);});
@@ -4427,14 +4434,25 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
     </div>
     {!wagesComplete&&<p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{t("Some wage rates or attendance classifications need review. Check employee records before using the total.","Ορισμένες αμοιβές ή τύποι παρουσιολογίου χρειάζονται έλεγχο. Ελέγξτε τις καρτέλες πριν χρησιμοποιήσετε το σύνολο.")}</p>}
     {[
-      {hourly:true,title:t("Hourly employees","Ωρομίσθιοι"),rows:wages.filter(r=>r.hasHourly),units:t("Hours worked","Ώρες εργασίας"),rateLabel:t("Hourly rate","Ωρομίσθιο"),amountKey:"hourlyAmount"},
-      {hourly:false,title:t("Daily employees","Ημερομίσθιοι"),rows:wages.filter(r=>r.hasDaily),units:t("Days present","Ημέρες παρουσίας"),rateLabel:t("Daily rate","Ημερομίσθιο"),amountKey:"dailyAmount"},
-    ].map(({hourly,title,rows:staff,units,rateLabel,amountKey})=>{
+      {hourly:true,title:t("Hourly employees","Ωρομίσθιοι"),rows:hourlyWages,query:hourlyWageQuery,setQuery:setHourlyWageQuery,pagination:hourlyWagePagination,units:t("Hours worked","Ώρες εργασίας"),rateLabel:t("Hourly rate","Ωρομίσθιο"),amountKey:"hourlyAmount"},
+      {hourly:false,title:t("Daily employees","Ημερομίσθιοι"),rows:dailyWages,query:dailyWageQuery,setQuery:setDailyWageQuery,pagination:dailyWagePagination,units:t("Days present","Ημέρες παρουσίας"),rateLabel:t("Daily rate","Ημερομίσθιο"),amountKey:"dailyAmount"},
+    ].map(({hourly,title,rows:staff,query,setQuery,pagination,units,rateLabel,amountKey})=>{
       const subtotal=staff.every(r=>r[amountKey]!==null)?money(staff.reduce((sum,r)=>sum+r[amountKey],0)/100):"—";
       return <div key={amountKey} className="overflow-hidden rounded-xl border border-teal-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-100 px-4 py-4">
           <h3 className="font-bold text-slate-900">{title}</h3>
           <span className="rounded-lg bg-teal-50 px-3 py-1.5 text-sm font-bold tabular-nums text-teal-800">{subtotal}</span>
+        </div>
+        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-slate-50 p-4">
+          <label className="min-w-[180px] flex-1 text-xs font-semibold text-slate-600">
+            {t("Search employees","Αναζήτηση εργαζομένων")}
+            <div className="relative">
+              <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
+              <input type="search" value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}} className={field+" !pl-10"} placeholder={t("Search by name…","Αναζήτηση ονόματος…")}/>
+            </div>
+          </label>
+          {query&&<button type="button" onClick={()=>{setQuery("");pagination.resetPage();}} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-teal-50">{t("Clear","Καθαρισμός")}</button>}
+          <span className="rounded-full bg-teal-100 px-3 py-2 text-xs font-semibold text-teal-800" aria-live="polite">{pagination.totalItems} / {staff.length} {t("employees","εργαζόμενοι")}</span>
         </div>
         <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-sm">
           <thead className="bg-teal-50 text-xs font-semibold text-teal-900"><tr>
@@ -4443,7 +4461,7 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
             <th className="px-4 py-3 text-right">{rateLabel}</th>
             <th className="px-4 py-3 text-right">{t("Amount owed","Ποσό οφειλής")}</th>
           </tr></thead>
-          <tbody className="divide-y divide-slate-100">{staff.map(r=>{
+          <tbody className="divide-y divide-slate-100">{pagination.visibleRows.map(r=>{
             const rate=hourly?r.hourlyRate:r.dailyRate;
             return <tr key={r.id} className="even:bg-slate-50 hover:bg-teal-50">
               <th className="px-4 py-3 text-left font-semibold text-slate-800">{r.name}</th>
@@ -4452,10 +4470,11 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
               <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-1.5 font-bold tabular-nums text-teal-800">{r[amountKey]===null?"—":money(r[amountKey]/100)}</span></td>
             </tr>;
           })}
-          {!staff.length&&<tr><td colSpan={4} className="py-6 text-center text-slate-500">{t("No employees in this category.","Δεν υπάρχουν εργαζόμενοι σε αυτή την κατηγορία.")}</td></tr>}
+          {!pagination.totalItems&&<tr><td colSpan={4} className="py-6 text-center text-slate-500">{staff.length?t("No matching employees.","Δεν βρέθηκαν εργαζόμενοι."):t("No employees in this category.","Δεν υπάρχουν εργαζόμενοι σε αυτή την κατηγορία.")}</td></tr>}
           </tbody>
-          <tfoot className="bg-teal-50 font-bold text-teal-900"><tr><th colSpan={3} className="px-4 py-3 text-left">{t("Total","Σύνολο")}</th><td className="px-4 py-3 text-right tabular-nums">{subtotal}</td></tr></tfoot>
+          <tfoot className="bg-teal-50 font-bold text-teal-900"><tr><th colSpan={3} className="px-4 py-3 text-left">{t("Category total (all employees)","Σύνολο κατηγορίας (όλοι οι εργαζόμενοι)")}</th><td className="px-4 py-3 text-right tabular-nums">{subtotal}</td></tr></tfoot>
         </table></div>
+        <div className="px-4 pb-4"><PricingTablePagination pagination={pagination}/></div>
       </div>;
     })}
     <p className="text-xs text-slate-500">{t("Based on saved present records and current employee wage rates. Other attendance statuses, monthly salaries, payments and payroll adjustments are not included.","Βάσει αποθηκευμένων παρουσιών και τρεχουσών αμοιβών. Δεν περιλαμβάνονται άλλες καταστάσεις παρουσίας, μηνιαίοι μισθοί, πληρωμές ή προσαρμογές μισθοδοσίας.")}</p>
