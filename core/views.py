@@ -2043,28 +2043,37 @@ def pool_financial_dashboard(year, projection_start=None):
     def salary_total(until):
         return money(sum((e.monthly_salary for e in salaried if e.hire_date is None or e.hire_date <= until), zero))
 
+    # Gifts are annual, manually recorded costs, not monthly contributions.
+    # Spread the selected year's recorded gifts over its twelve months.
+    annual_gifts = total(IkaGift.objects.filter(
+        employee__in=employees, period__year=year, period__lte=today,
+    ), 'amount')
+
     rows = []
     for month in range(1, 13):
         start, end = get_month_dates(year, month)
         cutoff = min(end, today)
         actual_program = program_total(start, cutoff)
         projected_program = program_total(start, end)
-        work = salary = ika = fuel = zero
+        work = salary = ika = fuel = gift_monthly = zero
         if cutoff >= start:
             work = total(WorkEntry.objects.filter(service__department_id__in=ids, ownership=Ownership.CUSTOMER, house__is_company_property=False, house__customer__isnull=False, work_date__range=(start, cutoff)), 'customer_charge')
             work += sum((extra_check_total(None, start, cutoff, department=d) for d in departments), zero)
             salary = salary_total(cutoff)
-            ika = sum((total(model.objects.filter(employee__in=employees, period=start), 'amount') for model in (IKA, IkaGift)), zero)
+            # Allocate any rounding cents across the year so 12 shares
+            # sum to the exact recorded annual gift total.
+            gift_monthly = money(annual_gifts * month / 12) - money(annual_gifts * (month - 1) / 12)
+            ika = total(IKA.objects.filter(employee__in=employees, period=start), 'amount') + gift_monthly
             fuel = total(Company_Gas.objects.filter(employee__in=employees, date__range=(start, cutoff)), 'price_total')
         projected_salary = salary_total(end)
         revenue = actual_program + work
         costs = salary + ika + fuel
-        rows.append(dict(month=month, program=actual_program, work=work, revenue=revenue, salary=salary, ika=ika, fuel=fuel, costs=costs, profit=revenue-costs, projected_program=projected_program, projected_salary=projected_salary))
+        rows.append(dict(month=month, program=actual_program, work=work, revenue=revenue, salary=salary, ika=ika, gift_monthly=gift_monthly, fuel=fuel, costs=costs, profit=revenue-costs, projected_program=projected_program, projected_salary=projected_salary))
     keys = [k for k in rows[0] if k != 'month']
     totals = {k: sum((r[k] for r in rows), zero) for k in keys}
     totals['projected_revenue'] = totals['projected_program'] + totals['work']
     # Exactly twelve consecutive billing months, possibly across calendar years.
-    # Keep the existing monthly report and legacy calendar-year API unchanged.
+    # Keep the rolling forecast independent of the selected monthly report.
     forecast_start = projection_start or date(year, 1, 1)
     periods = []
     for offset in range(12):
@@ -2075,15 +2084,13 @@ def pool_financial_dashboard(year, projection_start=None):
     active = list(employees.filter(is_active=True))
     eligible = {e.pk: e for e in active if e.hire_date is None or e.hire_date <= forecast_end}
 
-    def projected_contributions(model, recurring):
-        history = list(model.objects.filter(employee__in=employees, period__lte=horizon)
+    def projected_ika():
+        history = list(IKA.objects.filter(employee__in=employees, period__lte=horizon)
                        .order_by("employee_id", "period", "pk").values_list("employee_id", "period", "amount"))
         actual = {(employee_id, period): amount for employee_id, period, amount in history if forecast_start <= period <= forecast_end}
         latest = {}
-        seasonal = {}
         for employee_id, period, amount in history:
             latest[employee_id] = amount
-            seasonal[(employee_id, period.month)] = amount
         total_amount = sum(actual.values(), zero)
         estimated_amount = zero
         missing_reference = set()
@@ -2092,15 +2099,25 @@ def pool_financial_dashboard(year, projection_start=None):
             for start, end in periods:
                 if (employee.hire_date is not None and employee.hire_date > end) or (employee_id, start) in actual:
                     continue
-                amount = latest.get(employee_id) if recurring else seasonal.get((employee_id, start.month))
+                amount = latest.get(employee_id)
                 if amount is not None:
                     estimated_amount += amount
                 elif not has_reference:
                     missing_reference.add(employee_id)
         return money(total_amount + estimated_amount), money(estimated_amount), len(missing_reference)
 
-    expected_ika, estimated_ika, missing_ika = projected_contributions(IKA, True)
-    expected_gifts, estimated_gifts, missing_gifts = projected_contributions(IkaGift, False)
+    expected_ika, estimated_ika, missing_ika = projected_ika()
+    # Use one year's worth of actual gift records as the forecast reference.
+    # Never carry forward a gift from each distinct month across multiple years.
+    reference_index = horizon.year * 12 + horizon.month - 1 - 11
+    reference_start = date(reference_index // 12, reference_index % 12 + 1, 1)
+    gift_records = list(IkaGift.objects.filter(
+        employee_id__in=eligible, period__range=(reference_start, horizon),
+    ).values_list("employee_id", "period", "amount"))
+    expected_gifts = money(sum((amount for _, _, amount in gift_records), zero))
+    estimated_gifts = money(sum((amount for _, period, amount in gift_records
+                                 if not forecast_start <= period <= forecast_end), zero))
+    missing_gifts = len(set(eligible) - {employee_id for employee_id, _, _ in gift_records})
     projection = {
         "start_month": forecast_start.strftime("%Y-%m"),
         "end_month": forecast_end.strftime("%Y-%m"),
@@ -2109,6 +2126,7 @@ def pool_financial_dashboard(year, projection_start=None):
         "salary": sum((salary_total(end) for start, end in periods), zero),
         "ika": expected_ika,
         "gifts": expected_gifts,
+        "monthly_gifts": money(expected_gifts / 12),
         "estimated_ika": estimated_ika,
         "estimated_gifts": estimated_gifts,
         "missing_ika_employees": missing_ika,

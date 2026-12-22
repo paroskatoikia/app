@@ -2897,7 +2897,7 @@ function PoolFinancialDashboard({apiRequest}) {
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h2>{t("Pool Department Finances","Οικονομικά τμήματος πισίνας")}</h2>
-        <p className="muted">{t("Monthly programs and extra work, less salaries, IKA and fuel.","Μηνιαία προγράμματα και επιπλέον εργασίες, μείον μισθοί, ΙΚΑ και καύσιμα.")}</p>
+        <p className="muted">{t("Monthly programs and extra work, less salaries, IKA, annual gifts spread over 12 months and fuel.","Μηνιαία προγράμματα και επιπλέον εργασίες, μείον μισθοί, ΙΚΑ, δώρα κατανεμημένα σε 12 μήνες και καύσιμα.")}</p>
       </div>
       <label className="grid gap-1 text-sm font-medium text-slate-600">{t("Month","Μήνας")}
         <input type="month" value={selectedMonth} min="1900-01" max={today}
@@ -2916,6 +2916,7 @@ function PoolFinancialDashboard({apiRequest}) {
           <div className="text-sm font-semibold">{label}</div>
           <div className="mt-2 text-2xl font-bold tabular-nums">{money(current[key])}</div>
           <div className="mt-1 text-xs text-slate-500">{monthLabel}</div>
+          {key==="costs"&&current.gift_monthly!=null&&<div className="mt-1 text-xs text-slate-500">{t("Monthly IKA gift share","Μηνιαία αναλογία δώρων ΙΚΑ")}: {money(current.gift_monthly)}</div>}
         </div>)}
       </div>:<p className="muted mt-4">{t("No monthly figures available.","Δεν υπάρχουν διαθέσιμα μηνιαία στοιχεία.")}</p>}
   </section>;
@@ -2990,7 +2991,7 @@ function PoolYearlyProjection({apiRequest}) {
             [t("Villa and plot subscriptions","Συνδρομές βιλών και οικοπέδων"),income],
             [t("Employee salaries","Μισθοί εργαζομένων"),wages],
             ["IKA",ika],
-            [t("Employee gifts","Δώρα προσωπικού"),gifts],
+            [t("Annual IKA gifts","Ετήσια δώρα ΙΚΑ"),gifts],
             [t("Total personnel costs","Σύνολο κόστους προσωπικού"),staff],
             [t("Estimated yearly fuel","Εκτιμώμενα ετήσια καύσιμα"),fuelReady?gas:null],
             [t("Total estimated expenses","Σύνολο εκτιμώμενων εξόδων"),fuelReady?cost:null],
@@ -2999,7 +3000,7 @@ function PoolYearlyProjection({apiRequest}) {
         </tbody></table>
       </div>
       {!fuelReady&&<p className="mt-3 text-sm text-slate-600">{t("Enter a yearly fuel estimate to calculate total expenses and profit.","Εισάγετε την ετήσια εκτίμηση καυσίμων για τον υπολογισμό εξόδων και κέρδους.")}</p>}
-      <p className="muted mt-3">{t("Revenue uses full fees for every contract month, including confidential customers and grouped plots. Salaries use current active monthly employees and hire dates. IKA uses recorded months or the latest known monthly amount; gifts use recorded or latest same-calendar-month amounts. Extra work and actual fuel entries are excluded from this projection.","Τα έσοδα υπολογίζονται για κάθε μήνα συμβολαίου, μαζί με εμπιστευτικούς πελάτες και οικόπεδα. Οι μισθοί βασίζονται στους ενεργούς μισθωτούς και τις ημερομηνίες πρόσληψης. Το ΙΚΑ χρησιμοποιεί καταχωρισμένα ποσά ή το τελευταίο μηνιαίο ποσό, ενώ τα δώρα καταχωρισμένα ή τα τελευταία ποσά του ίδιου μήνα. Επιπλέον εργασίες και πραγματικές καταχωρίσεις καυσίμων δεν περιλαμβάνονται στην πρόβλεψη.")}</p>
+      <p className="muted mt-3">{t("Revenue uses full fees for every contract month, including confidential customers and grouped plots. Salaries use current active monthly employees and hire dates. IKA uses recorded months or the latest known monthly amount; gifts use only the recorded total for the latest 12 months up to the forecast end or today, whichever is earlier. Extra work and actual fuel entries are excluded from this projection.","Τα έσοδα υπολογίζονται για κάθε μήνα συμβολαίου, μαζί με εμπιστευτικούς πελάτες και οικόπεδα. Οι μισθοί βασίζονται στους ενεργούς μισθωτούς και τις ημερομηνίες πρόσληψης. Το ΙΚΑ χρησιμοποιεί καταχωρισμένα ποσά ή το τελευταίο μηνιαίο ποσό, ενώ τα δώρα υπολογίζονται μόνο από το σύνολο των καταχωρίσεων του τελευταίου δωδεκαμήνου έως τη λήξη της πρόβλεψης ή σήμερα, όποιο προηγείται. Επιπλέον εργασίες και πραγματικές καταχωρίσεις καυσίμων δεν περιλαμβάνονται στην πρόβλεψη.")}</p>
       {(projection.missing_ika_employees>0||projection.missing_gift_employees>0||projection.non_monthly_employees>0)&&<p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{t("Some employee costs have no recorded basis and are not estimated. Review missing IKA/gift records and any non-monthly employees before relying on the profit projection.","Ορισμένα κόστη προσωπικού δεν έχουν καταχωρισμένη βάση και δεν εκτιμώνται. Ελέγξτε τυχόν ελλιπείς εγγραφές ΙΚΑ/δώρων και μη μισθωτούς πριν χρησιμοποιήσετε την πρόβλεψη κέρδους.")}</p>}
     </>}
   </section>;
