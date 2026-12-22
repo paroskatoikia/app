@@ -922,7 +922,9 @@ class IKAAdmin(MonthlyExpenseAdmin):
 
 @admin.register(IkaGift)
 class IkaGiftAdmin(MonthlyExpenseAdmin):
-    pass
+    fields = ("employee", "month", "gift_type", "amount", "notes")
+    list_display = ("employee", "period", "gift_type", "amount")
+    list_filter = ("period", "employee", "gift_type")
 
 
 @admin.register(Company_Gas)
@@ -2297,3 +2299,4 @@ class CompanyHolidayAdmin(admin.ModelAdmin):
     list_filter = ("is_day_off", "date")
     search_fields = ("name",)
     date_hierarchy = "date"
+

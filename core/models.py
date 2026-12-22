@@ -894,8 +894,6 @@ class MonthlyEmployeeExpense(models.Model):
             raise ValidationError("Select a valid contribution month.")
         if self.period > timezone.localdate().replace(day=1):
             raise ValidationError("Future months are not allowed.")
-        if self.employee_id and type(self).objects.filter(employee_id=self.employee_id, period=self.period).exclude(pk=self.pk).exists():
-            raise ValidationError("An entry already exists for this employee and month.")
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -910,9 +908,23 @@ class IKA(MonthlyEmployeeExpense):
         verbose_name = "IKA"
         verbose_name_plural = "IKA"
 
+    def clean(self):
+        super().clean()
+        if self.employee_id and type(self).objects.filter(employee_id=self.employee_id, period=self.period).exclude(pk=self.pk).exists():
+            raise ValidationError("An entry already exists for this employee and month.")
+
 
 class IkaGift(MonthlyEmployeeExpense):
+    class GiftType(models.TextChoices):
+        CHRISTMAS = "christmas", "Δώρο Χριστουγέννων"
+        LEAVE = "leave", "Δώρο Άδειας"
+        EASTER = "easter", "Δώρο Πάσχα"
+
+    # Existing records remain unclassified until their type is known.
+    gift_type = models.CharField(max_length=20, choices=GiftType.choices, blank=True, default="")
+
     class Meta(MonthlyEmployeeExpense.Meta):
+        constraints = []
         verbose_name = "IKA Gift"
         verbose_name_plural = "IKA Gifts"
 

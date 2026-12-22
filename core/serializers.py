@@ -616,8 +616,12 @@ class IKASerializer(MonthlyExpenseSerializer):
         fields = ("id", "employee", "employee_name", "month", "period", "amount", "notes")
 
 class IkaGiftSerializer(MonthlyExpenseSerializer):
+    gift_type = serializers.ChoiceField(choices=IkaGift.GiftType.choices, required=True)
+    gift_type_display = serializers.CharField(source="get_gift_type_display", read_only=True)
+
     class Meta(IKASerializer.Meta):
         model = IkaGift
+        fields = IKASerializer.Meta.fields + ("gift_type", "gift_type_display")
 
 from .models import SpecialProject
 
