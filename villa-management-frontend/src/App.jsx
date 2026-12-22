@@ -4351,9 +4351,10 @@ function attendanceWorkedWage(records, employee) {
   // Do not silently interpret attendance recorded as monthly salary as
   // hourly/daily wages after a change to the employee's wage classification.
   const typeMismatch=records.length>0&&!recordedHourly&&!recordedDaily;
-  const complete=!typeMismatch&&(!hasHourly||hourlyRate!==null)&&(!hasDaily||dailyRate!==null);
-  const amount=complete?Math.round(hundredthHours*(hourlyRate||0)/100)+days*(dailyRate||0):null;
-  return {hasHourly,hasDaily,hours:hundredthHours/100,days,hourlyRate,dailyRate,amount,typeMismatch,hasRecords:records.length>0};
+  const hourlyAmount=hasHourly?(typeMismatch||hourlyRate===null?null:Math.round(hundredthHours*hourlyRate/100)):0;
+  const dailyAmount=hasDaily?(typeMismatch||dailyRate===null?null:days*dailyRate):0;
+  const amount=hourlyAmount===null||dailyAmount===null?null:hourlyAmount+dailyAmount;
+  return {hasHourly,hasDaily,hours:hundredthHours/100,days,hourlyRate,dailyRate,hourlyAmount,dailyAmount,amount,typeMismatch,hasRecords:records.length>0};
 }
 
 function AttendanceWorkspace({apiRequest,employees=[]}) {
@@ -4422,32 +4423,40 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
       </div>
     </div>
     {!wagesComplete&&<p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{t("Some wage rates or attendance classifications need review. Check employee records before using the total.","Ορισμένες αμοιβές ή τύποι παρουσιολογίου χρειάζονται έλεγχο. Ελέγξτε τις καρτέλες πριν χρησιμοποιήσετε το σύνολο.")}</p>}
-    <div className="overflow-x-auto rounded-xl border border-teal-200 shadow-sm">
-      <table className="w-full whitespace-nowrap text-sm">
-        <thead className="bg-teal-50 text-xs font-semibold text-teal-900"><tr>
-          <th className="px-4 py-3 text-left">{t("Employee","Εργαζόμενος")}</th>
-          <th className="px-4 py-3 text-right">{t("Hours worked","Ώρες εργασίας")}</th>
-          <th className="px-4 py-3 text-right">{t("Daily shifts","Ημερομίσθια")}</th>
-          <th className="px-4 py-3 text-right">{t("Wage rate","Αμοιβή")}</th>
-          <th className="px-4 py-3 text-right">{t("Amount owed","Ποσό οφειλής")}</th>
-        </tr></thead>
-        <tbody className="divide-y divide-slate-100">{wages.map(r=><tr key={r.id} className="even:bg-slate-50 hover:bg-teal-50">
-          <th className="px-4 py-3 text-left font-semibold text-slate-800">{r.name}
-            {r.typeMismatch?<div className="mt-1 text-xs font-normal text-amber-700">{t("Recorded as monthly salary","Καταχωρημένος ως μισθωτός")}</div>:!r.hasRecords?<div className="mt-1 text-xs font-normal text-slate-500">{t("No attendance recorded","Χωρίς καταχωρήσεις παρουσίας")}</div>:null}
-          </th>
-          <td className="px-4 py-3 text-right tabular-nums">{r.hasHourly?r.hours.toFixed(2):"—"}</td>
-          <td className="px-4 py-3 text-right tabular-nums">{r.hasDaily?r.days:"—"}</td>
-          <td className="px-4 py-3 text-right tabular-nums">
-            {r.hasHourly&&<div>{r.hourlyRate===null?"—":money(r.hourlyRate/100)+" / "+t("hour","ώρα")}</div>}
-            {r.hasDaily&&<div>{r.dailyRate===null?"—":money(r.dailyRate/100)+" / "+t("day","ημέρα")}</div>}
-          </td>
-          <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-1.5 font-bold tabular-nums text-teal-800">{r.amount===null?"—":money(r.amount/100)}</span></td>
-        </tr>)}
-        {!wages.length&&<tr><td colSpan={5} className="py-6 text-center text-slate-500">{t("No hourly or daily employees for this month.","Δεν υπάρχουν ωρομίσθιοι ή ημερομίσθιοι για αυτόν τον μήνα.")}</td></tr>}
-        </tbody>
-        <tfoot className="bg-teal-50 font-bold text-teal-900"><tr><th colSpan={4} className="px-4 py-3 text-left">{t("Total for all hourly and daily employees","Σύνολο ωρομισθίων και ημερομισθίων")}</th><td className="px-4 py-3 text-right tabular-nums">{wagesComplete?money(wagesTotal/100):"—"}</td></tr></tfoot>
-      </table>
-    </div>
+    {[
+      {hourly:true,title:t("Hourly employees","Ωρομίσθιοι"),rows:wages.filter(r=>r.hasHourly),units:t("Hours worked","Ώρες εργασίας"),rateLabel:t("Hourly rate","Ωρομίσθιο"),amountKey:"hourlyAmount"},
+      {hourly:false,title:t("Daily employees","Ημερομίσθιοι"),rows:wages.filter(r=>r.hasDaily),units:t("Days present","Ημέρες παρουσίας"),rateLabel:t("Daily rate","Ημερομίσθιο"),amountKey:"dailyAmount"},
+    ].map(({hourly,title,rows:staff,units,rateLabel,amountKey})=>{
+      const subtotal=staff.every(r=>r[amountKey]!==null)?money(staff.reduce((sum,r)=>sum+r[amountKey],0)/100):"—";
+      return <div key={amountKey} className="overflow-hidden rounded-xl border border-teal-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-100 px-4 py-4">
+          <h3 className="font-bold text-slate-900">{title}</h3>
+          <span className="rounded-lg bg-teal-50 px-3 py-1.5 text-sm font-bold tabular-nums text-teal-800">{subtotal}</span>
+        </div>
+        <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-sm">
+          <thead className="bg-teal-50 text-xs font-semibold text-teal-900"><tr>
+            <th className="px-4 py-3 text-left">{t("Employee","Εργαζόμενος")}</th>
+            <th className="px-4 py-3 text-right">{units}</th>
+            <th className="px-4 py-3 text-right">{rateLabel}</th>
+            <th className="px-4 py-3 text-right">{t("Amount owed","Ποσό οφειλής")}</th>
+          </tr></thead>
+          <tbody className="divide-y divide-slate-100">{staff.map(r=>{
+            const rate=hourly?r.hourlyRate:r.dailyRate;
+            return <tr key={r.id} className="even:bg-slate-50 hover:bg-teal-50">
+              <th className="px-4 py-3 text-left font-semibold text-slate-800">{r.name}
+                {r.typeMismatch?<div className="mt-1 text-xs font-normal text-amber-700">{t("Recorded as monthly salary","Καταχωρημένος ως μισθωτός")}</div>:!r.hasRecords?<div className="mt-1 text-xs font-normal text-slate-500">{t("No attendance recorded","Χωρίς καταχωρήσεις παρουσίας")}</div>:null}
+              </th>
+              <td className="px-4 py-3 text-right tabular-nums">{hourly?r.hours.toFixed(2):r.days}</td>
+              <td className="px-4 py-3 text-right tabular-nums">{rate===null?"—":money(rate/100)}</td>
+              <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-1.5 font-bold tabular-nums text-teal-800">{r[amountKey]===null?"—":money(r[amountKey]/100)}</span></td>
+            </tr>;
+          })}
+          {!staff.length&&<tr><td colSpan={4} className="py-6 text-center text-slate-500">{t("No employees in this category.","Δεν υπάρχουν εργαζόμενοι σε αυτή την κατηγορία.")}</td></tr>}
+          </tbody>
+          <tfoot className="bg-teal-50 font-bold text-teal-900"><tr><th colSpan={3} className="px-4 py-3 text-left">{t("Total","Σύνολο")}</th><td className="px-4 py-3 text-right tabular-nums">{subtotal}</td></tr></tfoot>
+        </table></div>
+      </div>;
+    })}
     <p className="text-xs text-slate-500">{t("Based on saved present records and current employee wage rates. Other attendance statuses, monthly salaries, payments and payroll adjustments are not included.","Βάσει αποθηκευμένων παρουσιών και τρεχουσών αμοιβών. Δεν περιλαμβάνονται άλλες καταστάσεις παρουσίας, μηνιαίοι μισθοί, πληρωμές ή προσαρμογές μισθοδοσίας.")}</p>
   </section>}{ready&&!groups.length&&<p className="p-4 text-slate-500">{t('No attendance records for this month.','Δεν υπάρχουν εγγραφές για αυτόν τον μήνα.')}</p>}</div>}{busy&&<p role="status" className="text-sm text-slate-500">{t('Loading / saving…','Φόρτωση / αποθήκευση…')}</p>}</section>;
 }
