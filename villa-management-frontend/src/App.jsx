@@ -4344,13 +4344,16 @@ function attendanceWorkedWage(records, employee) {
   const present=records.filter(r=>r.status==="present");
   const hundredthHours=present.filter(r=>r.salary_type==="hourly")
     .reduce((sum,r)=>sum+Math.round(Number(r.hours||0)*100),0);
-  const days=present.filter(r=>r.salary_type==="daily").length;
+  // Daily and monthly attendance both use the same present/absent status.
+  // For a currently daily-paid employee, include older monthly-status
+  // attendance as days worked; hourly entries remain separate.
+  const days=present.filter(r=>r.salary_type==="daily"||
+    (employee?.salary_type==="daily"&&r.salary_type==="monthly")).length;
   const rate=value=>value==null||value===""||!Number.isFinite(Number(value))||Number(value)<0?null:Math.round(Number(value)*100);
   const hourlyRate=hasHourly?rate(employee?.hourly_rate):null;
   const dailyRate=hasDaily?rate(employee?.daily_rate):null;
-  // Do not silently interpret attendance recorded as monthly salary as
-  // hourly/daily wages after a change to the employee's wage classification.
-  const typeMismatch=records.length>0&&!recordedHourly&&!recordedDaily;
+  // Older status-only attendance cannot supply missing hourly hours.
+  const typeMismatch=records.length>0&&!recordedHourly&&!recordedDaily&&employee?.salary_type!=="daily";
   const hourlyAmount=hasHourly?(typeMismatch||hourlyRate===null?null:Math.round(hundredthHours*hourlyRate/100)):0;
   const dailyAmount=hasDaily?(typeMismatch||dailyRate===null?null:days*dailyRate):0;
   const amount=hourlyAmount===null||dailyAmount===null?null:hourlyAmount+dailyAmount;
@@ -4443,9 +4446,7 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
           <tbody className="divide-y divide-slate-100">{staff.map(r=>{
             const rate=hourly?r.hourlyRate:r.dailyRate;
             return <tr key={r.id} className="even:bg-slate-50 hover:bg-teal-50">
-              <th className="px-4 py-3 text-left font-semibold text-slate-800">{r.name}
-                {r.typeMismatch?<div className="mt-1 text-xs font-normal text-amber-700">{t("Recorded as monthly salary","Καταχωρημένος ως μισθωτός")}</div>:!r.hasRecords?<div className="mt-1 text-xs font-normal text-slate-500">{t("No attendance recorded","Χωρίς καταχωρήσεις παρουσίας")}</div>:null}
-              </th>
+              <th className="px-4 py-3 text-left font-semibold text-slate-800">{r.name}</th>
               <td className="px-4 py-3 text-right tabular-nums">{hourly?r.hours.toFixed(2):r.days}</td>
               <td className="px-4 py-3 text-right tabular-nums">{rate===null?"—":money(rate/100)}</td>
               <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-1.5 font-bold tabular-nums text-teal-800">{r[amountKey]===null?"—":money(r[amountKey]/100)}</span></td>
