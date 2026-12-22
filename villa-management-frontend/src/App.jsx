@@ -4336,8 +4336,10 @@ function ProjectionBaselinePage({apiRequest,onPrivateEntrance}) {
 }
 
 function attendanceWorkedWage(records, employee) {
-  const hasHourly=records.some(r=>r.salary_type==="hourly");
-  const hasDaily=records.some(r=>r.salary_type==="daily");
+  const recordedHourly=records.some(r=>r.salary_type==="hourly");
+  const recordedDaily=records.some(r=>r.salary_type==="daily");
+  const hasHourly=recordedHourly||employee?.salary_type==="hourly";
+  const hasDaily=recordedDaily||employee?.salary_type==="daily";
   if(!hasHourly&&!hasDaily)return null;
   const present=records.filter(r=>r.status==="present");
   const hundredthHours=present.filter(r=>r.salary_type==="hourly")
@@ -4346,9 +4348,12 @@ function attendanceWorkedWage(records, employee) {
   const rate=value=>value==null||value===""||!Number.isFinite(Number(value))||Number(value)<0?null:Math.round(Number(value)*100);
   const hourlyRate=hasHourly?rate(employee?.hourly_rate):null;
   const dailyRate=hasDaily?rate(employee?.daily_rate):null;
-  const complete=(!hasHourly||hourlyRate!==null)&&(!hasDaily||dailyRate!==null);
+  // Do not silently interpret attendance recorded as monthly salary as
+  // hourly/daily wages after a change to the employee's wage classification.
+  const typeMismatch=records.length>0&&!recordedHourly&&!recordedDaily;
+  const complete=!typeMismatch&&(!hasHourly||hourlyRate!==null)&&(!hasDaily||dailyRate!==null);
   const amount=complete?Math.round(hundredthHours*(hourlyRate||0)/100)+days*(dailyRate||0):null;
-  return {hasHourly,hasDaily,hours:hundredthHours/100,days,hourlyRate,dailyRate,amount};
+  return {hasHourly,hasDaily,hours:hundredthHours/100,days,hourlyRate,dailyRate,amount,typeMismatch,hasRecords:records.length>0};
 }
 
 function AttendanceWorkspace({apiRequest,employees=[]}) {
@@ -4375,7 +4380,17 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
   const groups=[...new Set((history?.entries||[]).map(r=>r.employee))].map(id=>{const records=history.entries.filter(r=>r.employee===id);return {id,name:records[0].employee_name,records};});
   const totals=groups.map(g=>({id:g.id,name:g.name,...Object.fromEntries(statuses.map(([key])=>[key,g.records.filter(r=>r.status===key).length])),hours:g.records.filter(r=>r.salary_type==='hourly'&&r.status==='present').reduce((sum,r)=>sum+Number(r.hours||0),0),hourly:g.records.some(r=>r.salary_type==='hourly')}));
   const employeeMap=new Map(employees.map(e=>[String(e.id),e]));
-  const wages=groups.map(g=>({id:g.id,name:g.name,...attendanceWorkedWage(g.records,employeeMap.get(String(g.id)))}))
+  // Start with everyone who has attendance, then add active hourly/daily
+  // employees who have no saved records in the selected month.
+  const wageGroups=new Map(groups.map(g=>[String(g.id),g]));
+  for(const employee of employees){
+    const id=String(employee.id);
+    if(employee.is_active!==false&&["hourly","daily"].includes(employee.salary_type)&&
+      (!employee.hire_date||employee.hire_date.slice(0,7)<=month)&&!wageGroups.has(id)){
+      wageGroups.set(id,{id:employee.id,name:employee.full_name||employee.name||[employee.first_name,employee.last_name].filter(Boolean).join(" "),records:[]});
+    }
+  }
+  const wages=[...wageGroups.values()].map(g=>({id:g.id,name:g.name,...attendanceWorkedWage(g.records,employeeMap.get(String(g.id)))}))
     .filter(r=>r.hasHourly||r.hasDaily)
     .sort((a,b)=>a.name.localeCompare(b.name,uiLanguage==="el"?"el":"en",{sensitivity:"base"}));
   const wagesComplete=wages.every(r=>r.amount!==null);
@@ -4406,7 +4421,7 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
         <p className="mt-1 text-2xl font-bold tabular-nums">{wagesComplete?money(wagesTotal/100):"—"}</p>
       </div>
     </div>
-    {!wagesComplete&&<p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{t("Some wage rates are unavailable. Review employee records before using the total.","Ορισμένες αμοιβές δεν είναι διαθέσιμες. Ελέγξτε τις καρτέλες εργαζομένων πριν χρησιμοποιήσετε το σύνολο.")}</p>}
+    {!wagesComplete&&<p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{t("Some wage rates or attendance classifications need review. Check employee records before using the total.","Ορισμένες αμοιβές ή τύποι παρουσιολογίου χρειάζονται έλεγχο. Ελέγξτε τις καρτέλες πριν χρησιμοποιήσετε το σύνολο.")}</p>}
     <div className="overflow-x-auto rounded-xl border border-teal-200 shadow-sm">
       <table className="w-full whitespace-nowrap text-sm">
         <thead className="bg-teal-50 text-xs font-semibold text-teal-900"><tr>
@@ -4417,7 +4432,9 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
           <th className="px-4 py-3 text-right">{t("Amount owed","Ποσό οφειλής")}</th>
         </tr></thead>
         <tbody className="divide-y divide-slate-100">{wages.map(r=><tr key={r.id} className="even:bg-slate-50 hover:bg-teal-50">
-          <th className="px-4 py-3 text-left font-semibold text-slate-800">{r.name}</th>
+          <th className="px-4 py-3 text-left font-semibold text-slate-800">{r.name}
+            {r.typeMismatch?<div className="mt-1 text-xs font-normal text-amber-700">{t("Recorded as monthly salary","Καταχωρημένος ως μισθωτός")}</div>:!r.hasRecords?<div className="mt-1 text-xs font-normal text-slate-500">{t("No attendance recorded","Χωρίς καταχωρήσεις παρουσίας")}</div>:null}
+          </th>
           <td className="px-4 py-3 text-right tabular-nums">{r.hasHourly?r.hours.toFixed(2):"—"}</td>
           <td className="px-4 py-3 text-right tabular-nums">{r.hasDaily?r.days:"—"}</td>
           <td className="px-4 py-3 text-right tabular-nums">
@@ -4426,7 +4443,7 @@ function AttendanceWorkspace({apiRequest,employees=[]}) {
           </td>
           <td className="px-4 py-3 text-right"><span className="inline-block rounded-lg bg-teal-50 px-3 py-1.5 font-bold tabular-nums text-teal-800">{r.amount===null?"—":money(r.amount/100)}</span></td>
         </tr>)}
-        {!wages.length&&<tr><td colSpan={5} className="py-6 text-center text-slate-500">{t("No hourly or daily attendance records for this month.","Δεν υπάρχουν εγγραφές ωρομισθίων ή ημερομισθίων για αυτόν τον μήνα.")}</td></tr>}
+        {!wages.length&&<tr><td colSpan={5} className="py-6 text-center text-slate-500">{t("No hourly or daily employees for this month.","Δεν υπάρχουν ωρομίσθιοι ή ημερομίσθιοι για αυτόν τον μήνα.")}</td></tr>}
         </tbody>
         <tfoot className="bg-teal-50 font-bold text-teal-900"><tr><th colSpan={4} className="px-4 py-3 text-left">{t("Total for all hourly and daily employees","Σύνολο ωρομισθίων και ημερομισθίων")}</th><td className="px-4 py-3 text-right tabular-nums">{wagesComplete?money(wagesTotal/100):"—"}</td></tr></tfoot>
       </table>
