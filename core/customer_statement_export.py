@@ -14,6 +14,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from django.conf import settings
 from django.http import HttpResponse
+from django.db.models import Q
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from reportlab.lib import colors
@@ -29,12 +30,13 @@ from reportlab.platypus import (
 from reportlab.lib.pagesizes import A4
 from .models import (
     House, WorkEntry, Invoice, VillaProgram, CustomerPayment,
-    HouseInspection, HouseWaterReading, HouseWaterTankReading, ExtraCheck, PoolMaintenance,
+    HouseInspection, HouseWaterReading, HouseWaterTankReading, ExtraCheck, PoolMaintenance, PoolSchedule,
 )
 
 from .material_billing import material_groups, material_total
 from .services import extra_check_total
 from .pool_maintenance import generate_pool_maintenance_for_period
+from .company_holidays import is_company_day_off
 
 D = lambda value: Decimal(str(value or '0'))
 EURO = lambda value: f"{D(value):,.2f} EUR"
@@ -203,7 +205,7 @@ def _extra_check_rows(villa_ids, start, cutoff):
 def _extra_row_total(rows):
     return sum((D(r[-1].replace(" EUR", "").replace(",", "")) for r in rows if r[2].startswith("Extra Check - ") and r[3] == "Flat fee"), D(0))
 
-def _customer_check_activity(villa_ids, start, cutoff):
+def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
     """Report-only activity rows; never create WorkEntry or add billable charges.
 
     Returns (date, villa name, service label, units, details, charge).
@@ -278,6 +280,28 @@ def _customer_check_activity(villa_ids, start, cutoff):
             item.house.name, 'Pool maintenance', 'Included',
             'Recurring scheduled service; included in monthly pool program', EURO(0),
         ))
+
+    # Upcoming pool visits are shown from the permanent schedule only.
+    # Do not register future maintenance records or create billable work.
+    pool_through_date = pool_through_date or cutoff
+    day = cutoff + timedelta(days=1)
+    while day <= pool_through_date:
+        if not is_company_day_off(day):
+            active_houses = VillaProgram.objects.filter(program_type='pool').filter(
+                Q(start_date__isnull=True) | Q(start_date__lte=day),
+                Q(end_date__isnull=True) | Q(end_date__gte=day),
+            ).values('house_id')
+            schedules = PoolSchedule.objects.filter(
+                weekday=day.weekday(), house_id__in=villa_ids,
+                house__is_company_property=False, house__customer__isnull=False,
+            ).filter(house_id__in=active_houses).select_related('house')
+            for schedule in schedules:
+                activities.append((
+                    day.isoformat(),
+                    schedule.house.name, 'Pool maintenance', 'Included',
+                    'Upcoming scheduled visit; included in monthly pool program', EURO(0),
+                ))
+        day += timedelta(days=1)
 
     return sorted(activities, key=lambda row: (row[0], row[1], row[2]))
 
@@ -528,7 +552,8 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     story.append(Paragraph('MONTHLY WORK & PROGRAM STATEMENT', h2))
     story.append(Paragraph(
         'Monthly villa programs appear first, followed by recorded work and villa checks. '
-        'House inspections, water measurements and recorded pool maintenance visits are included in the applicable monthly programs at no extra charge.', muted))
+        'House inspections, water measurements and pool maintenance are included in the applicable monthly programs at no extra charge. '
+        'Pool maintenance shows the full monthly schedule; upcoming visits are marked as scheduled.', muted))
     rows = []
     show_villa = len(villas) > 1
     for p, value in sorted(program_items, key=lambda x: (x[0].house.name, str(x[0].program_type))):
@@ -650,7 +675,7 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     today = timezone.localdate()
     month = month or today.strftime('%Y-%m')
     start, next_month = _period_bounds(month)
-    # Never include future-dated transactions in an already selected month.
+    # Financial transactions and other checks stop at today; pool schedule rows can extend to month end.
     cutoff = min(today, next_month - timedelta(days=1))
     villas = list(House.objects.filter(customer=customer, is_company_property=False).order_by('name'))
     villa_ids = [v.pk for v in villas]
@@ -715,7 +740,9 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     labels = dict(StorageProduct.Category.choices)
     english = dict(paper='Paper products', cleaning='Cleaning products', disinfectant='Disinfectants', laundry='Laundry products', hygiene='Personal hygiene', bags='Garbage bags', accessories='Cleaning accessories', equipment='Cleaning equipment', pool='Pool chemicals', pool_equipment='Pool equipment', garden='Garden supplies', maintenance='Maintenance materials', other='Other materials')
     material_rows = [(r[0], r[1], english.get(r[2], labels.get(r[2], r[2])), '', 'Materials', r[5]) for r in material_rows]
-    check_activities = _customer_check_activity(villa_ids, start, cutoff) + material_rows + _extra_check_rows(villa_ids, start, cutoff)
+    check_activities = _customer_check_activity(
+        villa_ids, start, cutoff, pool_through_date=next_month - timedelta(days=1),
+    ) + material_rows + _extra_check_rows(villa_ids, start, cutoff)
     if output_format == 'excel':
         sheets = _statement_sheets(customer, start, opening_balance, works, invoices,
                                    active_programs, payments, check_activities, villas=villas, split=split)
