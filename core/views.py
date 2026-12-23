@@ -2383,7 +2383,8 @@ def _archive_communal_pdf(group, month):
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, LongTable, TableStyle, Spacer
-    from .customer_statement_export import _font_names, _statement_logo_image
+    from .customer_statement_export import _font_names
+    from reportlab.lib.utils import ImageReader
     from django.conf import settings
     from pathlib import Path
 
@@ -2468,7 +2469,7 @@ def _archive_communal_pdf(group, month):
         drawn = False
         if path.is_file():
             try:
-                image = _statement_logo_image(str(path), path.stat().st_mtime_ns)
+                image = ImageReader(str(path))
                 iw, ih = image.getSize()
                 scale = min(180 / iw, 61 / ih)
                 canvas.drawImage(image, document.leftMargin, height - 76 + (61 - ih * scale) / 2,

@@ -8,12 +8,12 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from django.conf import settings
-from . import customer_statement_export
 from xml.sax.saxutils import escape
 
 from django.http import HttpResponse
 from django.utils import timezone
 from reportlab.lib import colors
+from reportlab.lib.utils import ImageReader
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import (
@@ -23,7 +23,6 @@ from reportlab.platypus import (
 from .models import WorkEntry, Invoice, CustomerPayment, Ownership, SpecialProject
 from .customer_statement_export import (
     D, EURO, _font_names, _vat_parts, _money, _period_bounds,
-    _statement_logo_image,
 )
 
 
@@ -236,11 +235,11 @@ def build_construction_statement(project, month=None, language="en"):
         canvas.saveState()
         top = document.pagesize[1]
         logo_path = Path(getattr(settings, "CUSTOMER_STATEMENT_LOGO_PATH", None)
-                         or Path(customer_statement_export.__file__).with_name("logo.webp"))
+                         or Path(__file__).with_name("logo.webp"))
         logo_drawn = False
         if logo_path.is_file():
             try:
-                image = _statement_logo_image(str(logo_path), logo_path.stat().st_mtime_ns)
+                image = ImageReader(str(logo_path))
                 iw, ih = image.getSize()
                 scale = min(180 / iw, 61 / ih)
                 width, height = iw * scale, ih * scale
