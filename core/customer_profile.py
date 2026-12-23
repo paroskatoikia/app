@@ -13,18 +13,53 @@ def fields(obj, names):
     return {name: getattr(obj, name) for name in names}
 
 
+def completeness(h, info, technicians, tanks):
+    def filled(value):
+        return value is not None and bool(str(value).strip())
+
+    def check(key, values, optional=False):
+        present = sum(filled(v) for v in values)
+        return dict(key=key, filled=present, total=len(values), optional=optional)
+
+    def value(name):
+        return getattr(info, name, None)
+
+    sections = [
+        check('villa', [h.area, h.description]),
+        check('access', [value('access_instructions')]),
+        check('utilities', [value('water_meter_number'), value('water_supply_number'), value('electricity_meter_number'), value('electricity_supply_number')]),
+        check('technicians', [True if any(t.name and t.phone for t in technicians) else None]),
+        check('wifi', [value('wifi_name'), value('wifi_password')], optional=not any(filled(value(n)) for n in ('wifi_name', 'wifi_password'))),
+        check('alarm', [value('alarm_code'), value('alarm_company'), value('alarm_phone')], optional=not any(filled(value(n)) for n in ('alarm_code', 'alarm_company', 'alarm_phone'))),
+        check('tanks', [v for tank in tanks for v in (tank.name, tank.capacity_litres, tank.minimum_level_litres)], optional=not tanks),
+    ]
+    active = [s for s in sections if not s['optional']]
+    done = sum(s['filled'] for s in active)
+    total = sum(s['total'] for s in active)
+    any_details = bool(done or technicians or tanks or filled(value('emergency_notes')))
+    status = 'complete' if done == total else 'incomplete' if any_details else 'missing'
+    return dict(status=status, percent=round(100 * done / total), sections=sections)
+
+
 class CustomerProfileView(APIView):
     permission_classes = [TechnicianReadAccess]
     http_method_names = ['get', 'head', 'options']
 
     def get(self, request, pk=None):
         if pk is None:
-            data = [dict(id=h.pk, customer=h.customer.name, villa=h.name, area=h.area) for h in villas()]
+            houses = list(villas().prefetch_related('water_tanks'))
+            infos = {i.house_id: i for i in HouseInfo.objects.filter(house_id__in=[h.pk for h in houses]).prefetch_related('technicians')}
+            data = []
+            for h in houses:
+                info = infos.get(h.pk)
+                data.append(dict(id=h.pk, customer=h.customer.name, villa=h.name, area=h.area,
+                                 completeness=completeness(h, info, list(info.technicians.all()) if info else [], list(h.water_tanks.all()))))
         else:
             h = get_object_or_404(villas(), pk=pk)
             info = HouseInfo.objects.filter(house=h).first()
             data = dict(id=h.pk, customer=h.customer.name, villa=h.name, area=h.area,
                         description=h.description,
+                        completeness=completeness(h, info, list(info.technicians.all()) if info else [], list(h.water_tanks.all())),
                         info=fields(info, ('wifi_name', 'wifi_password', 'alarm_code', 'alarm_company', 'alarm_phone', 'water_meter_number', 'water_supply_number', 'electricity_meter_number', 'electricity_supply_number', 'access_instructions', 'emergency_notes')) if info else None,
                         technicians=[fields(t, ('id', 'technician_type', 'name', 'phone', 'company', 'email', 'notes', 'is_primary')) for t in info.technicians.all()] if info else [],
                         tanks=[fields(t, ('id', 'name', 'capacity_litres', 'minimum_level_litres', 'notes')) for t in h.water_tanks.order_by('name', 'pk')])
