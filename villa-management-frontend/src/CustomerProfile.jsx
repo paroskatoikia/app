@@ -5,12 +5,12 @@ export default function CustomerProfile({apiRequest, language}) {
   const t=(en,el)=>language==='el'?el:en;
   const customerFields = [
     ['name', t('Customer name', 'Όνομα πελάτη')],
-    ['company_name', t('Company name', 'Επωνυμία εταιρείας')],
+    ['company_name', t('Company name (optional)', 'Επωνυμία εταιρείας (προαιρετικό)')],
     ['email', 'Email'],
     ['phone', t('Phone', 'Τηλέφωνο')],
     ['address', t('Address', 'Διεύθυνση')],
     ['tax_number', t('Tax number', 'ΑΦΜ')],
-    ['notes', t('Customer notes', 'Σημειώσεις πελάτη')],
+    ['notes', t('Customer notes (optional)', 'Σημειώσεις πελάτη (προαιρετικό)')],
   ];
   const [rows,setRows]=useState([]), [query,setQuery]=useState(''), [selected,setSelected]=useState(null), [detail,setDetail]=useState(null), [error,setError]=useState(''), [detailError,setDetailError]=useState(''), [busy,setBusy]=useState(true), [retry,setRetry]=useState(0);
   const [statusFilter,setStatusFilter]=useState('all');
@@ -45,6 +45,7 @@ export default function CustomerProfile({apiRequest, language}) {
         }
         return row;
       }));
+      if (payload.customer_details) setRetry(value => value + 1);
       setDetail(result);
       setDraft(null);
       setNotice(t('Information saved.', 'Τα στοιχεία αποθηκεύτηκαν.'));
@@ -57,7 +58,7 @@ export default function CustomerProfile({apiRequest, language}) {
   };
   const editField=(label,group,key,index)=>{const value=group==='root'?draft[key]:group==='info'?draft.info[key]:draft[group][index][key];return <label key={key} className="block text-sm font-medium">{label}<input className="mt-1 block w-full rounded-lg border border-slate-300 p-2" value={value??''} onChange={e=>change(group,key,e.target.value,index)}/></label>;};
   const statuses={complete:{label:t('Complete','Πλήρης'),style:'bg-green-100 text-green-800'},incomplete:{label:t('Incomplete','Ελλιπής'),style:'bg-yellow-100 text-yellow-800'},missing:{label:t('Missing','Χωρίς στοιχεία'),style:'bg-red-100 text-red-800'}};
-  const sectionNames={villa:t('Villa information','Στοιχεία κατοικίας'),access:t('Access','Πρόσβαση'),utilities:t('Water and electricity','Ύδρευση και ηλεκτροδότηση'),technicians:t('Technicians','Τεχνικοί'),wifi:'Wi-Fi',alarm:t('Alarm','Συναγερμός'),tanks:t('Water tanks','Δεξαμενές νερού')};
+  const sectionNames={customer:t('Customer information','Στοιχεία πελάτη'),villa:t('Villa information','Στοιχεία κατοικίας'),access:t('Access','Πρόσβαση'),utilities:t('Water and electricity','Ύδρευση και ηλεκτροδότηση'),technicians:t('Technicians','Τεχνικοί'),wifi:'Wi-Fi',alarm:t('Alarm','Συναγερμός'),tanks:t('Water tanks','Δεξαμενές νερού')};
   const statusBadge=c=>c&&statuses[c.status]?<span className={'inline-flex rounded-full px-3 py-1 text-xs font-semibold '+statuses[c.status].style}>{statuses[c.status].label} · {c.percent}%</span>:<span className="text-slate-500">—</span>;
 
   useEffect(()=>{const c=new AbortController();setBusy(true);setError('');apiRequest('/customer-profiles/',{signal:c.signal}).then(v=>{if(!c.signal.aborted)setRows(v);}).catch(e=>{if(!c.signal.aborted)setError(e.message);}).finally(()=>{if(!c.signal.aborted)setBusy(false);});return()=>c.abort();},[retry]);
@@ -101,12 +102,8 @@ export default function CustomerProfile({apiRequest, language}) {
   {section(t('Technicians','Τεχνικοί'),<>{draft.technicians.map((x,i)=>x._delete?null:<div key={i} className="space-y-2 border-b pb-3"><select className="rounded border p-2" value={x.technician_type} onChange={e=>change('technicians','technician_type',e.target.value,i)}>{Object.entries(types).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>{grid([[t('Name','Όνομα'),'name'],[t('Phone','Τηλέφωνο'),'phone'],[t('Company','Εταιρεία'),'company'],['Email','email'],[t('Notes','Σημειώσεις'),'notes']].map(([l,k])=>editField(l,'technicians',k,i)))}<label><input type="checkbox" checked={!!x.is_primary} onChange={e=>change('technicians','is_primary',e.target.checked,i)}/> {t('Primary','Κύριος')}</label><button type="button" className="ml-4 text-red-700" onClick={()=>change('technicians','_delete',true,i)}>{t('Remove','Αφαίρεση')}</button></div>)}<button type="button" className="rounded border p-2" onClick={()=>setDraft(d=>({...d,technicians:[...d.technicians,{technician_type:'general',name:'',phone:'',is_primary:false}]}))}>+ {t('Add technician','Προσθήκη τεχνικού')}</button></>)}
   {section(t('Water tanks','Δεξαμενές νερού'),<>{draft.tanks.map((x,i)=><div key={i} className="space-y-2 border-b pb-3">{grid([[t('Name','Όνομα'),'name'],[t('Capacity (L)','Χωρητικότητα (L)'),'capacity_litres'],[t('Minimum level (L)','Ελάχιστη στάθμη (L)'),'minimum_level_litres'],[t('Notes','Σημειώσεις'),'notes']].map(([l,k])=>editField(l,'tanks',k,i)))}{!x.id&&<button type="button" onClick={()=>setDraft(d=>({...d,tanks:d.tanks.filter((_,j)=>j!==i)}))}>{t('Remove','Αφαίρεση')}</button>}</div>)}<button type="button" className="rounded border p-2" onClick={()=>setDraft(d=>({...d,tanks:[...d.tanks,{name:'',capacity_litres:'',minimum_level_litres:'0',notes:''}]}))}>+ {t('Add tank','Προσθήκη δεξαμενής')}</button></>)}
   </fieldset>:<><button className="rounded-lg bg-teal-700 px-4 py-2 text-white" onClick={startEdit}>{t('Edit','Επεξεργασία')}</button>
-  {detail.customer_details && section(t('Customer information', 'Στοιχεία πελάτη'), grid([
-    ...customerFields.map(([key, label]) => field(label, detail.customer_details[key])),
-    field(t('Customer ID', 'Κωδικός πελάτη'), detail.customer_details.id),
-    field(t('Registered on', 'Ημερομηνία καταχώρησης'), detail.customer_details.created_at &&
-      new Date(detail.customer_details.created_at).toLocaleString(language === 'el' ? 'el-GR' : 'en-GB')),
-  ]))}
+  {detail.customer_details && section(t('Customer information', 'Στοιχεία πελάτη'),
+    grid(customerFields.map(([key, label]) => field(label, detail.customer_details[key]))))}
   {detail.completeness&&section(t('Information completeness','Πληρότητα στοιχείων'),<><div className="flex items-center justify-between">{statusBadge(detail.completeness)}</div><div className="h-2 overflow-hidden rounded-full bg-slate-200"><div className={'h-full '+(detail.completeness.status==='complete'?'bg-green-600':detail.completeness.status==='missing'?'bg-red-600':'bg-yellow-500')} style={{width:`${detail.completeness.percent}%`}}/></div><div className="space-y-2">{detail.completeness.sections.map(s=><div key={s.key} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>{sectionNames[s.key]||s.key}</span><span className={s.optional?'text-slate-500':s.filled===s.total?'text-green-700':'text-yellow-800'}>{s.optional?t('Optional / not registered','Προαιρετικό / μη καταχωρημένο'):s.filled===s.total?t('Complete','Πλήρης'):`${t('Missing','Λείπουν')} ${s.total-s.filled} / ${s.total}`}</span></div>)}</div></>)}
   {section(t('Villa information','Στοιχεία κατοικίας'),grid([field(t('Villa','Κατοικία'),detail.villa),field(t('Area','Περιοχή'),detail.area),field(t('Description','Περιγραφή'),detail.description)]))}
   {section(t('Access and emergency information','Πρόσβαση και έκτακτη ανάγκη'),detail.info?grid([field(t('Access instructions','Οδηγίες πρόσβασης'),detail.info.access_instructions),field(t('Emergency notes','Σημειώσεις έκτακτης ανάγκης'),detail.info.emergency_notes),field(t('Alarm code','Κωδικός συναγερμού'),detail.info.alarm_code),field(t('Alarm company','Εταιρεία συναγερμού'),detail.info.alarm_company),field(t('Alarm phone','Τηλέφωνο συναγερμού'),detail.info.alarm_phone),field(t('Wi-Fi network','Δίκτυο Wi-Fi'),detail.info.wifi_name),field(t('Wi-Fi password','Κωδικός Wi-Fi'),detail.info.wifi_password)]):empty)}

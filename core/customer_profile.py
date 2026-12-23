@@ -11,10 +11,9 @@ class CustomerDetailsSerializer(serializers.ModelSerializer):
     class Meta:
         model = Customer
         fields = (
-            'id', 'name', 'company_name', 'email', 'phone', 'address',
-            'tax_number', 'notes', 'created_at',
+            'name', 'company_name', 'email', 'phone', 'address',
+            'tax_number', 'notes',
         )
-        read_only_fields = ('id', 'created_at')
 
 
 def villas():
@@ -36,7 +35,10 @@ def completeness(h, info, technicians, tanks):
     def value(name):
         return getattr(info, name, None)
 
+    customer = h.customer
     sections = [
+        check('customer', [customer.name, customer.email, customer.phone,
+                           customer.address, customer.tax_number]),
         check('villa', [h.description]),
         check('access', [value('access_instructions')]),
         check('utilities', [value('water_meter_number'), value('water_supply_number'), value('electricity_meter_number'), value('electricity_supply_number')]),
