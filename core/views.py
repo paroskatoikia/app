@@ -1810,7 +1810,7 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         return Response(InvoiceSerializer(invoice, context=self.get_serializer_context()).data, status=201)
 
 
-from .models import GroupedVilla
+from .models import GroupedVilla, GroupedVillaUtilityBill
 from .serializers import GroupedVillaSerializer
 
 
@@ -1875,6 +1875,73 @@ class GroupedVillaViewSet(BaseModelViewSet):
             raise APIValidationError(getattr(exc, "message_dict", exc.messages))
         return Response(serializer.data)
 
+    def _utility_serializer(self, *args, **kwargs):
+        from rest_framework import serializers
+        from .serializers import ModelCleanSerializer
+
+        class UtilityBillSerializer(ModelCleanSerializer):
+            has_attachment = serializers.SerializerMethodField()
+
+            class Meta:
+                model = GroupedVillaUtilityBill
+                fields = ("id", "bill_type", "provider_name", "invoice_date", "invoice_number",
+                          "billing_from", "billing_to", "meter_number", "supply_number",
+                          "consumption", "total_amount", "invoice_pdf", "notes", "has_attachment")
+                extra_kwargs = {"invoice_pdf": {"write_only": True, "required": False}}
+
+            def get_has_attachment(self, obj):
+                return bool(obj.invoice_pdf)
+
+        return UtilityBillSerializer(*args, **kwargs)
+
+    def _utility_visible(self, bill):
+        ids = [row["house_id"] for row in bill.shares]
+        return not House.objects.filter(pk__in=ids, customer__is_confidential=True).exists()
+
+    @action(detail=True, methods=["post"], url_path="utility-bills",
+            parser_classes=[JSONParser, FormParser, MultiPartParser])
+    def add_utility_bill(self, request, pk=None):
+        group = self.get_object()
+        serializer = self._utility_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.save(group=group)
+        except ModelValidationError as exc:
+            raise APIValidationError(getattr(exc, "message_dict", exc.messages))
+        return Response(serializer.data, status=201)
+
+    @action(detail=True, methods=["put", "delete"], url_path=r"utility-bills/(?P<bill_id>[0-9]+)",
+            parser_classes=[JSONParser, FormParser, MultiPartParser])
+    def manage_utility_bill(self, request, pk=None, bill_id=None):
+        from django.shortcuts import get_object_or_404
+        from rest_framework.exceptions import NotFound
+        bill = get_object_or_404(GroupedVillaUtilityBill, pk=bill_id, group=self.get_object())
+        if not self._utility_visible(bill):
+            raise NotFound()
+        if request.method == "DELETE":
+            bill.delete()
+            return Response(status=204)
+        serializer = self._utility_serializer(bill, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.save()
+        except ModelValidationError as exc:
+            raise APIValidationError(getattr(exc, "message_dict", exc.messages))
+        return Response(serializer.data)
+
+    @action(detail=True, methods=["get"], url_path=r"utility-bills/(?P<bill_id>[0-9]+)/attachment")
+    def utility_bill_attachment(self, request, pk=None, bill_id=None):
+        from django.http import FileResponse
+        from django.shortcuts import get_object_or_404
+        from rest_framework.exceptions import NotFound
+        bill = get_object_or_404(GroupedVillaUtilityBill, pk=bill_id, group=self.get_object())
+        if not bill.invoice_pdf or not self._utility_visible(bill):
+            raise NotFound()
+        response = FileResponse(bill.invoice_pdf.open("rb"), as_attachment=True,
+                                filename=f"utility-bill-{bill.pk}.pdf", content_type="application/pdf")
+        response["Cache-Control"] = "private, no-store"
+        return response
+
     @action(detail=True, methods=["get"], url_path="communal-expenses")
     def communal_expenses(self, request, pk=None):
         """Read the actual allocated charges, including older members of this group."""
@@ -1895,7 +1962,7 @@ class GroupedVillaViewSet(BaseModelViewSet):
         villas = {
             member.house_id: {"id": member.house_id, "name": member.house.name,
                               "xiliosta": member.xiliosta, "programs": zero,
-                              "work": zero, "extras": zero, "invoices": zero}
+                              "work": zero, "extras": zero, "invoices": zero, "utilities": zero}
             for member in members
         }
         entries = WorkEntry.objects.filter(grouped_villa=group, shared_batch_id__isnull=False, grouped_as_normal=False)
@@ -1933,7 +2000,7 @@ class GroupedVillaViewSet(BaseModelViewSet):
             house = villas.setdefault(record.house_id, {
                 "id": record.house_id, "name": record.house.name,
                 "xiliosta": None, "programs": zero,
-                "work": zero, "extras": zero, "invoices": zero,
+                "work": zero, "extras": zero, "invoices": zero, "utilities": zero,
             })
             house["work"] += work
             house["extras"] += extras
@@ -1949,12 +2016,35 @@ class GroupedVillaViewSet(BaseModelViewSet):
             add("invoice", invoice, invoice.invoice_date, invoice.supplier.name,
                 invoice.invoice_number, invoice=invoice.amount)
 
+        utility_bills = []
+        for bill in group.utility_bills.filter(invoice_date__range=(start, end)).order_by("invoice_date", "pk"):
+            if not self._utility_visible(bill):
+                restricted = True
+                continue
+            utility_bills.append(bill)
+            allocations = {}
+            for share, amount in bill.allocated_amounts():
+                house = villas.setdefault(share["house_id"], {
+                    "id": share["house_id"], "name": share["name"], "xiliosta": None,
+                    "programs": zero, "work": zero, "extras": zero, "invoices": zero, "utilities": zero,
+                })
+                house["utilities"] += amount
+                allocations[share["house_id"]] = amount
+            batches[("utility", bill.pk)] = {
+                "id": f"utility-{bill.pk}", "date": bill.invoice_date.isoformat(), "kind": bill.bill_type,
+                "labels": [bill.provider_name] if bill.provider_name else [],
+                "references": [bill.invoice_number] if bill.invoice_number else [],
+                "descriptions": [f"{bill.billing_from:%d/%m/%Y} – {bill.billing_to:%d/%m/%Y}"]
+                                + ([bill.notes] if bill.notes else []),
+                "allocations": allocations,
+            }
+
         for house in villas.values():
             # Apply the same VAT convention as the existing customer statement.
             net, vat, gross = _vat_parts(house["work"])
             house["work_gross"] = gross
             house["work_vat"] = vat
-            house["total"] = gross + house["extras"] + house["invoices"]
+            house["total"] = gross + house["extras"] + house["invoices"] + house["utilities"]
 
         items = []
         for item in batches.values():
@@ -1985,6 +2075,7 @@ class GroupedVillaViewSet(BaseModelViewSet):
         return Response({
             "group": group.name, "month": start.strftime("%Y-%m"), "restricted": restricted,
             "programs": self._program_serializer(programs, many=True).data,
+            "utility_bills": self._utility_serializer(utility_bills, many=True).data,
             "program_total": program_total,
             "program_gross": program_gross,
             "villa_total": villa_total,

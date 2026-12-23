@@ -122,9 +122,9 @@ def _activity_groups(works, activities):
     work_groups = {}
     for group in groups:
         work_groups[(group[0][0], group[0][1])] = group
-    groups.extend([row] for row in activities if row[4] != 'Materials')
+    groups.extend([row] for row in activities if not (row[3] == '' and row[4] == 'Materials'))
     for row in activities:
-        if row[4] != 'Materials':
+        if not (row[3] == '' and row[4] == 'Materials'):
             continue
         parent = work_groups.get((row[0], row[1]))
         if parent is None:
@@ -132,6 +132,24 @@ def _activity_groups(works, activities):
         else:
             parent.append(('', '', row[2], '', '', row[5]))
     return sorted(groups, key=lambda g: (g[0][0], g[0][1], g[0][2]))
+
+
+def _statement_activity_rows(works, activities):
+    """Minimal display rows, shared by the monthly PDF and Excel exports."""
+    included_checks = {'House check', 'Measurement', 'Water tank measurement', 'Pool maintenance'}
+    last_date = None
+    for group in _activity_groups(works, activities):
+        for row in group:
+            day, villa, service, units, details, charge = row
+            if day:
+                display_day = '' if day == last_date else day
+                last_date = day
+            else:
+                display_day = ''
+            # Included recurring checks should look like the old manual statements.
+            if service in included_checks and units == 'Included' and charge == EURO(0):
+                units, charge = '', ''
+            yield (display_day, villa, service, units, details, charge)
 
 
 def _safe(value):
@@ -222,12 +240,10 @@ def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
         inspection_date__date__lte=cutoff,
     ).select_related('house').order_by('inspection_date', 'pk'))
     for item in inspections:
-        details = (
-            f"Checked by: {item.checked_by or '—'}; "
-            f"Condition: {item.get_condition_display()}"
-        )
-        if item.notes:
-            details += f"; Notes: {item.notes}"
+        # Do not repeat staff names or routine "Good" conditions. Keep issues and notes.
+        details = item.notes.strip()
+        if item.condition != 'good':
+            details = '; '.join(filter(None, [item.get_condition_display(), details]))
         activities.append((
             timezone.localtime(item.inspection_date).date().isoformat(),
             item.house.name, 'House check', 'Included', details, EURO(0),
@@ -237,17 +253,19 @@ def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
         house_id__in=villa_ids,
         reading_date__date__gte=start,
         reading_date__date__lte=cutoff,
-    ).select_related('house').order_by('reading_date', 'pk'))
+    ).select_related('house__info').order_by('reading_date', 'pk'))
     for item in meters:
-        details = (
-            f"Checked by: {item.checked_by or '—'}; "
-            f"Municipal meter: {item.meter_litres:,.2f} L"
-        )
-        if item.notes:
-            details += f"; Notes: {item.notes}"
+        info = getattr(item.house, 'info', None)
+        meter = str(getattr(info, 'water_meter_number', '') or '').strip()
+        reading = format(item.meter_litres, 'f')
+        if '.' in reading:
+            reading = reading.rstrip('0').rstrip('.')
+        details = f"DEYAP{(' ' + meter) if meter else ''}: {reading} L"
+        if item.notes.strip():
+            details += f"; {item.notes.strip()}"
         activities.append((
             timezone.localtime(item.reading_date).date().isoformat(),
-            item.house.name, 'Municipal water measurement', 'Included', details, EURO(0),
+            item.house.name, 'Measurement', 'Included', details, EURO(0),
         ))
 
     tank_checks = (HouseWaterTankReading.objects.filter(
@@ -256,12 +274,9 @@ def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
         reading_date__date__lte=cutoff,
     ).select_related('tank', 'tank__house').order_by('reading_date', 'pk'))
     for item in tank_checks:
-        details = (
-            f"Checked by: {item.checked_by or '—'}; "
-            f"Tank: {item.tank.name}; Level: {item.get_visual_level_display()}"
-        )
-        if item.notes:
-            details += f"; Notes: {item.notes}"
+        details = f"{item.tank.name}: {item.get_visual_level_display()}"
+        if item.notes.strip():
+            details += f"; {item.notes.strip()}"
         activities.append((
             timezone.localtime(item.reading_date).date().isoformat(),
             item.tank.house.name, 'Water tank measurement', 'Included', details, EURO(0),
@@ -278,7 +293,7 @@ def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
         activities.append((
             item.maintenance_date.isoformat(),
             item.house.name, 'Pool maintenance', 'Included',
-            'Recurring scheduled service; included in monthly pool program', EURO(0),
+            '', EURO(0),
         ))
 
     # Upcoming pool visits are shown from the permanent schedule only.
@@ -299,7 +314,7 @@ def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
                 activities.append((
                     day.isoformat(),
                     schedule.house.name, 'Pool maintenance', 'Included',
-                    'Upcoming scheduled visit; included in monthly pool program', EURO(0),
+                    '', EURO(0),
                 ))
         day += timedelta(days=1)
 
@@ -479,7 +494,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     ]
 
     work_total = sum((D(w.customer_charge) for w in works), Decimal('0'))
-    additional_total = sum((D(w.additional_charges) for w in works), Decimal('0')) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in (check_activities or []) if r[4] == 'Materials'), D(0))
+    additional_total = sum((D(w.additional_charges) for w in works), Decimal('0')) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in (check_activities or []) if (r[3] == '' and r[4] == 'Materials')), D(0))
     invoice_total = sum((D(i.amount) for i in invoices), Decimal('0'))
     program_items = [(p, D(p.price)) for p in programs
                      if p.start_date and p.start_date <= today
@@ -537,7 +552,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         for w in works:
             villa_totals[w.house.name] += D(w.customer_charge) + D(w.additional_charges)
         for r in (check_activities or []):
-            if r[4] == 'Materials' or (r[2].startswith('Extra Check - ') and r[3] == 'Flat fee'):
+            if (r[3] == '' and r[4] == 'Materials') or (r[2].startswith('Extra Check - ') and r[3] == 'Flat fee'):
                 villa_totals[r[1]] += D(r[-1].replace(' EUR', '').replace(',', ''))
         for i in invoices:
             villa_totals[i.house.name] += D(i.amount)
@@ -551,9 +566,8 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
 
     story.append(Paragraph('MONTHLY WORK & PROGRAM STATEMENT', h2))
     story.append(Paragraph(
-        'Monthly villa programs appear first, followed by recorded work and villa checks. '
-        'House inspections, water measurements and pool maintenance are included in the applicable monthly programs at no extra charge. '
-        'Pool maintenance shows the full monthly schedule; upcoming visits are marked as scheduled.', muted))
+        'Routine checks and pool visits are included in the applicable monthly programs. '
+        'Pool dates follow the full monthly schedule, including planned future visits.', muted))
     rows = []
     show_villa = len(villas) > 1
     for p, value in sorted(program_items, key=lambda x: (x[0].house.name, str(x[0].program_type))):
@@ -562,11 +576,8 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
                'Recurring monthly fee', EURO(value))
         rows.append(row if show_villa else (row[0], *row[2:]))
     program_row_count = len(rows)
-    activity_groups = _activity_groups(works, check_activities or [])
-    # Sort parent entries, then append their purchase rows without re-sorting.
-    for group in sorted(activity_groups, key=lambda g: (g[0][0], g[0][1], g[0][2])):
-        for row in group:
-            rows.append(row if show_villa else (row[0], *row[2:]))
+    for row in _statement_activity_rows(works, check_activities or []):
+        rows.append(row if show_villa else (row[0], *row[2:]))
     # Program rows use light grey; a ruled footer separates totals from entries.
     entry_total = program_total + work_total
     entry_net, entry_vat, entry_gross = _vat_parts(entry_total)
@@ -580,7 +591,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
             ('TOTAL', '', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
         ])
         story.append(tabular(['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units',
-                              'Work performed', 'Charge'],
+                              'Notes', 'Charge'],
                              rows, [76, 70, 100, 47, 113, 75], footer_count=6,
                              highlighted_rows=range(1, program_row_count + 1)))
     else:
@@ -593,7 +604,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
             ('TOTAL', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
         ])
         story.append(tabular(['Period / Date', 'Service / Monthly Fee', 'Units',
-                              'Work performed', 'Charge'],
+                              'Notes', 'Charge'],
                              rows, [88, 126, 54, 130, 83], footer_count=6,
                              highlighted_rows=range(1, program_row_count + 1)))
 
@@ -792,20 +803,18 @@ def export_customer_statement(customer, month=None, output_format="zip"):
 
 def _statement_sheets(customer, start, opening, works, invoices, programs, payments, checks, villas=None, split=None):
     work = sum((D(w.customer_charge) for w in works), D(0))
-    extra = sum((D(w.additional_charges) for w in works), D(0)) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in checks if r[4] == 'Materials'), D(0))
+    extra = sum((D(w.additional_charges) for w in works), D(0)) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in checks if (r[3] == '' and r[4] == 'Materials')), D(0))
     fees = sum((D(p.price) for p in programs), D(0))
     paid = sum((D(p.amount) for p in payments), D(0))
     net, vat, gross = _vat_parts(work + fees + _extra_row_total(checks))
     def amount(v): return float(_money(v))
     rows = [[start.strftime('%m/%Y'), p.house.name, 'MONTHLY FEE: ' + p.get_program_type_display(), 'Monthly', 'Recurring monthly fee', amount(p.price)] for p in sorted(programs, key=lambda p: (p.house.name, str(p.program_type)))]
-    groups = _activity_groups(works, checks)
-    for group in sorted(groups, key=lambda g: (g[0][0], g[0][1], g[0][2])):
-        for r in group:
-            rows.append([*r[:-1], float(r[-1].replace(' EUR', '').replace(',', ''))])
+    for r in _statement_activity_rows(works, checks):
+        rows.append([*r[:-1], float(r[-1].replace(' EUR', '').replace(',', '')) if r[-1] else None])
     rows.extend([[label, '', '', '', '', amount(value)] for label, value in [
         ('SUBTOTAL', net + extra), (f'VAT {VAT_RATE:.0%}', vat), ('SUPPLIER INVOICES', sum((D(i.amount) for i in invoices), D(0))), ('PREVIOUS AMOUNT', opening),
         ('PAYMENTS THIS MONTH (-)', -paid), ('TOTAL', opening + gross + extra + sum((D(i.amount) for i in invoices), D(0)) - paid)]])
-    headers = ['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units', 'Work performed', 'Charge (EUR)']
+    headers = ['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units', 'Notes', 'Charge (EUR)']
     if villas is not None and len(villas) <= 1:
         headers.pop(1)
         rows = [[r[0], *r[2:]] for r in rows]

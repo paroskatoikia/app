@@ -130,6 +130,74 @@ class GroupedVillaMember(models.Model):
         return f"{self.group.name} - {self.house.name} ({self.xiliosta})"
 
 
+class GroupedVillaUtilityBill(models.Model):
+    """One shared utility invoice for a plot, separate from individual villa bills."""
+    BILL_TYPES = [("water", "Water"), ("electricity", "Electricity")]
+    group = models.ForeignKey(GroupedVilla, on_delete=models.PROTECT, related_name="utility_bills")
+    bill_type = models.CharField(max_length=20, choices=BILL_TYPES)
+    provider_name = models.CharField(max_length=200, blank=True)
+    invoice_date = models.DateField()
+    invoice_number = models.CharField(max_length=100, blank=True)
+    billing_from = models.DateField()
+    billing_to = models.DateField()
+    meter_number = models.CharField(max_length=100, blank=True)
+    supply_number = models.CharField(max_length=100, blank=True)
+    # Water in litres, electricity in kWh (if known).
+    consumption = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True,
+                                      validators=MONEY_VALIDATORS)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, validators=MONEY_VALIDATORS)
+    invoice_pdf = models.FileField(upload_to="communal_utility_bills/%Y/%m/", blank=True,
+                                  validators=[FileExtensionValidator(["pdf"])])
+    notes = models.TextField(blank=True)
+    # Preserve the shares used when the bill was first posted.
+    shares = models.JSONField(default=list, editable=False)
+
+    class Meta:
+        ordering = ["-invoice_date", "-pk"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(billing_to__gte=models.F("billing_from")),
+                                   name="communal_utility_valid_dates"),
+            models.UniqueConstraint(fields=["group", "bill_type", "provider_name", "supply_number", "invoice_number"],
+                                    condition=~models.Q(invoice_number=""), name="unique_communal_utility_invoice"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.billing_from and self.billing_to and self.billing_to < self.billing_from:
+            raise ValidationError({"billing_to": "Must not precede billing_from."})
+        if self.invoice_date:
+            from django.utils import timezone
+            if self.invoice_date > timezone.localdate():
+                raise ValidationError({"invoice_date": "Invoice date cannot be in the future."})
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        if self.group_id:
+            GroupedVilla.objects.select_for_update().get(pk=self.group_id)
+            if not self.shares:
+                members = list(self.group.members.select_related("house__customer").order_by("house_id"))
+                if (not members or sum(m.xiliosta for m in members) != 1000
+                        or any(m.xiliosta <= 0 or m.house.is_company_property
+                               or not m.house.customer_id or m.house.customer.is_confidential for m in members)):
+                    raise ValidationError("Select a plot with accessible customer villas and shares totaling 1000.")
+                self.shares = [{"house_id": m.house_id, "name": m.house.name, "xiliosta": str(m.xiliosta)}
+                               for m in members]
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def allocated_amounts(self):
+        cents = int(self.total_amount * 100)
+        exact = [Decimal(cents) * Decimal(s["xiliosta"]) / Decimal("1000") for s in self.shares]
+        parts = [int(value) for value in exact]
+        order = sorted(range(len(parts)), key=lambda i: exact[i] - parts[i], reverse=True)
+        for i in order[:cents - sum(parts)]:
+            parts[i] += 1
+        return [(s, Decimal(amount) / Decimal("100")) for s, amount in zip(self.shares, parts)]
+
+    def __str__(self):
+        return f"{self.group.name} - {self.get_bill_type_display()} - {self.invoice_date}"
+
+
 class HouseInfo(models.Model):
     house = models.OneToOneField(
         House,
