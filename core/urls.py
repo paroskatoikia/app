@@ -164,19 +164,26 @@ urlpatterns = [
         name='storage-manager'
     ),
 
-    # Monthly archive — DOWNLOAD ONLY during testing
+    # Monthly archive — storage status
     path(
         'monthly-archive/',
         MonthlyArchiveViewSet.as_view({'get': 'list'}),
         name='monthly-archive-status'
     ),
+
+    # Monthly archive — single month or all pending months
     path(
         'monthly-archive/export/',
         MonthlyArchiveViewSet.as_view({'get': 'export'}),
         name='monthly-archive-export'
     ),
 
-    # Deletion endpoint intentionally disabled until exports are verified.
+    # Monthly archive — protected manual file deletion
+    path(
+        'monthly-archive/delete-files/',
+        MonthlyArchiveViewSet.as_view({'post': 'delete_files'}),
+        name='monthly-archive-delete-files'
+    ),
 
     path(
         'auth/me/',
