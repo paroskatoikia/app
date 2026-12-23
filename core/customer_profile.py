@@ -1,8 +1,10 @@
 from django.shortcuts import get_object_or_404
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from .permissions import TechnicianReadAccess
-from .models import House, HouseInfo
+from .permissions import TechnicianEntryAccess
+from django.db import transaction
+from rest_framework import serializers
+from .models import House, HouseInfo, HouseTechnician, HouseWaterTank
 
 
 def villas():
@@ -42,8 +44,8 @@ def completeness(h, info, technicians, tanks):
 
 
 class CustomerProfileView(APIView):
-    permission_classes = [TechnicianReadAccess]
-    http_method_names = ['get', 'head', 'options']
+    permission_classes = [TechnicianEntryAccess]
+    http_method_names = ['get', 'post', 'head', 'options']
 
     def get(self, request, pk=None):
         if pk is None:
@@ -64,3 +66,32 @@ class CustomerProfileView(APIView):
                         technicians=[fields(t, ('id', 'technician_type', 'name', 'phone', 'company', 'email', 'notes', 'is_primary')) for t in info.technicians.all()] if info else [],
                         tanks=[fields(t, ('id', 'name', 'capacity_litres', 'minimum_level_litres', 'notes')) for t in h.water_tanks.order_by('name', 'pk')])
         return Response(data, headers={'Cache-Control': 'private, no-store'})
+
+    @transaction.atomic
+    def post(self, request, pk=None):
+        h = get_object_or_404(villas().select_for_update(of=("self",)), pk=pk)
+        payload = request.data
+        def save(model, instance, data, names, **fixed):
+            class Editor(serializers.ModelSerializer):
+                class Meta:
+                    pass
+            Editor.Meta.fields = names
+            Editor.Meta.model = model
+            editor = Editor(instance, data=data, partial=instance is not None)
+            editor.is_valid(raise_exception=True)
+            return editor.save(**fixed)
+        save(House, h, {'description': payload.get('description', '')}, ('description',))
+        info = HouseInfo.objects.filter(house=h).first()
+        info = save(HouseInfo, info, payload.get('info', {}), ('wifi_name', 'wifi_password', 'alarm_code', 'alarm_company', 'alarm_phone', 'water_meter_number', 'water_supply_number', 'electricity_meter_number', 'electricity_supply_number', 'access_instructions', 'emergency_notes'), house=h)
+        for item in payload.get('technicians', []):
+            existing = get_object_or_404(info.technicians, pk=item['id']) if item.get('id') else None
+            if item.get('_delete'):
+                if existing: existing.delete()
+                continue
+            save(HouseTechnician, existing, item, ('technician_type', 'name', 'phone', 'company', 'email', 'notes', 'is_primary'), house_info=info)
+        for item in payload.get('tanks', []):
+            existing = get_object_or_404(h.water_tanks, pk=item['id']) if item.get('id') else None
+            tank = save(HouseWaterTank, existing, item, ('name', 'capacity_litres', 'minimum_level_litres', 'notes'), house=h)
+            if tank.minimum_level_litres > tank.capacity_litres:
+                raise serializers.ValidationError('Minimum level cannot exceed tank capacity.')
+        return self.get(request, pk)
