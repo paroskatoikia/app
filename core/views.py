@@ -2090,7 +2090,7 @@ class GroupedVillaViewSet(BaseModelViewSet):
             "program_allocation_valid": allocation_valid,
             "program_unallocated": unallocated,
             "items": sorted(items, key=lambda row: (row["date"], row["id"])),
-            "villas": sorted(villas.values(), key=lambda row: (row["name"].casefold(), row["id"])),
+            "villas": sorted(villas.values(), key=_communal_house_sort_key),
             "total": villa_total + unallocated,
         }, headers={"Cache-Control": "private, no-store"})
 
@@ -2356,6 +2356,24 @@ class PoolMaintenanceView(APIView):
         return Response(result)
 
 
+def _communal_house_sort_key(row):
+    """Natural plot/house order; Greek and Latin unit letters share ranks."""
+    import re
+    import unicodedata
+    name = unicodedata.normalize("NFKC", str(row["name"])).strip().casefold()
+    name = "".join(c for c in unicodedata.normalize("NFD", name)
+                   if not unicodedata.combining(c))
+    match = re.match(r"^(\d+)\s*[-.]?\s*([a-zα-ω]+)(?=$|[^a-zα-ω])", name)
+    greek = {letter: i for i, letter in enumerate(("α", "β", "γ", "δ", "ε", "στ", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ξ", "ο", "π", "ρ", "σ", "τ", "υ", "φ", "χ", "ψ", "ω"), 1)}
+    if match:
+        number, suffix = match.groups()
+        rank = greek.get(suffix)
+        if rank is None and len(suffix) == 1 and "a" <= suffix <= "z":
+            rank = ord(suffix) - ord("a") + 1
+        return (0, int(number), rank if rank is not None else 999, name, row["id"])
+    return (1, 0, 0, name, row["id"])
+
+
 # Monthly offline archive: management-only, independent of financial entries.
 def _archive_communal_pdf(group, month):
     from io import BytesIO
@@ -2365,7 +2383,9 @@ def _archive_communal_pdf(group, month):
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, LongTable, TableStyle, Spacer
-    from .customer_statement_export import _font_names
+    from .customer_statement_export import _font_names, _statement_logo_image
+    from django.conf import settings
+    from pathlib import Path
 
     # Reuse the existing communal calculator, including confidential customers
     # only in this management-only export. The normal endpoint is unchanged.
@@ -2375,7 +2395,7 @@ def _archive_communal_pdf(group, month):
     normal, bold = _font_names()
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=28, rightMargin=28,
-                            topMargin=30, bottomMargin=30)
+                            topMargin=94, bottomMargin=30)
     ink = colors.HexColor("#1E293B")
     teal = colors.HexColor("#115E59")
     style = ParagraphStyle("archive-cell", fontName=normal, fontSize=8.5,
@@ -2440,7 +2460,31 @@ def _archive_communal_pdf(group, month):
                        "Ο ΦΠΑ εργασιών περιλαμβάνεται στην κατανομή ανά βίλα."))
     else:
         story.append(p("Δεν υπάρχουν πρόσθετες εγγραφές για τον μήνα."))
-    doc.build(story)
+    def brand(canvas, document):
+        width, height = document.pagesize
+        path = Path(getattr(settings, "CUSTOMER_STATEMENT_LOGO_PATH", None)
+                    or Path(__file__).with_name("logo.webp"))
+        canvas.saveState()
+        drawn = False
+        if path.is_file():
+            try:
+                image = _statement_logo_image(str(path), path.stat().st_mtime_ns)
+                iw, ih = image.getSize()
+                scale = min(180 / iw, 61 / ih)
+                canvas.drawImage(image, document.leftMargin, height - 76 + (61 - ih * scale) / 2,
+                                 width=iw * scale, height=ih * scale, mask="auto")
+                drawn = True
+            except (OSError, ValueError, ZeroDivisionError):
+                pass
+        if not drawn:
+            canvas.setFont(bold, 15)
+            canvas.setFillColor(ink)
+            canvas.drawString(document.leftMargin, height - 45, "PAROS KATOIKIA")
+        canvas.setStrokeColor(colors.HexColor("#B76B89"))
+        canvas.line(document.leftMargin, height - 82, width - document.rightMargin, height - 82)
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=brand, onLaterPages=brand)
     return buf.getvalue()
 
 
@@ -2498,3 +2542,4 @@ class MonthlyArchiveViewSet(viewsets.ViewSet):
         except ModelValidationError as exc:
             raise self._error(exc)
         return Response({"deleted_files": removed}, headers={"Cache-Control": "private, no-store"})
+

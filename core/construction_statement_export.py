@@ -6,6 +6,9 @@ once as the agreed project price, never as a recurring monthly charge.
 from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
+from django.conf import settings
+from . import customer_statement_export
 from xml.sax.saxutils import escape
 
 from django.http import HttpResponse
@@ -20,6 +23,7 @@ from reportlab.platypus import (
 from .models import WorkEntry, Invoice, CustomerPayment, Ownership, SpecialProject
 from .customer_statement_export import (
     D, EURO, _font_names, _vat_parts, _money, _period_bounds,
+    _statement_logo_image,
 )
 
 
@@ -92,7 +96,7 @@ def build_construction_statement(project, month=None, language="en"):
 
     output = BytesIO()
     doc = SimpleDocTemplate(output, pagesize=A4, leftMargin=38, rightMargin=38,
-                            topMargin=46, bottomMargin=45,
+                            topMargin=97, bottomMargin=45,
                             title=f"Construction statement - {project.title}")
     body = ParagraphStyle("construction-body", fontName=regular, fontSize=9,
                           leading=13, textColor=navy)
@@ -145,7 +149,6 @@ def build_construction_statement(project, month=None, language="en"):
     method = t("Fixed-price offer", "Συμφωνημένη τιμή") if data["fixed"] else t(
         "Actual hours and materials", "Πραγματικές ώρες και υλικά")
     summary = [
-        p("PAROS KATOIKIA | " + t("CONSTRUCTION", "ΚΑΤΑΣΚΕΥΕΣ"), note),
         p(t("Construction project statement", "Κατάσταση κατασκευαστικού έργου"), title),
         p(project.title, section),
         p(f"{t('Project', 'Έργο')}: {project.project_number}"),
@@ -230,10 +233,38 @@ def build_construction_statement(project, month=None, language="en"):
                               [.24, .50, .26])]
 
     def footer(canvas, document):
+        canvas.saveState()
+        top = document.pagesize[1]
+        logo_path = Path(getattr(settings, "CUSTOMER_STATEMENT_LOGO_PATH", None)
+                         or Path(customer_statement_export.__file__).with_name("logo.webp"))
+        logo_drawn = False
+        if logo_path.is_file():
+            try:
+                image = _statement_logo_image(str(logo_path), logo_path.stat().st_mtime_ns)
+                iw, ih = image.getSize()
+                scale = min(180 / iw, 61 / ih)
+                width, height = iw * scale, ih * scale
+                canvas.drawImage(image, document.leftMargin, top - 73 + (61 - height) / 2,
+                                 width=width, height=height, mask="auto")
+                logo_drawn = True
+            except (OSError, ValueError, ZeroDivisionError):
+                pass
+        if not logo_drawn:
+            canvas.setFont(bold, 15)
+            canvas.setFillColor(navy)
+            canvas.drawString(document.leftMargin, top - 38, "PAROS KATOIKIA")
+        canvas.setFont(bold, 8)
+        canvas.setFillColor(muted)
+        canvas.drawRightString(document.pagesize[0] - document.rightMargin, top - 38,
+                               t("CONSTRUCTION", "ΚΑΤΑΣΚΕΥΕΣ"))
+        canvas.setStrokeColor(colors.HexColor("#B76B89"))
+        canvas.line(document.leftMargin, top - 81, document.pagesize[0] - document.rightMargin, top - 81)
         canvas.setFont(regular, 8)
         canvas.setFillColor(muted)
         canvas.drawString(38, 23, f"PAROS KATOIKIA | {project.project_number}")
         canvas.drawRightString(A4[0]-38, 23, f"{t('Page', 'Σελίδα')} {document.page}")
+
+        canvas.restoreState()
 
     doc.build(summary, onFirstPage=footer, onLaterPages=footer)
     return output.getvalue()
