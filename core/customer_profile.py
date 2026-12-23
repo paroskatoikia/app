@@ -6,7 +6,7 @@ from .models import House, HouseInfo
 
 
 def villas():
-    return House.objects.filter(is_company_property=False, customer__isnull=False, customer__is_confidential=False).select_related('customer').order_by('customer__name', 'name', 'pk')
+    return House.objects.filter(is_company_property=False, customer__isnull=False).select_related('customer').order_by('customer__name', 'name', 'pk')
 
 
 def fields(obj, names):
@@ -25,12 +25,12 @@ def completeness(h, info, technicians, tanks):
         return getattr(info, name, None)
 
     sections = [
-        check('villa', [h.area, h.description]),
+        check('villa', [h.description]),
         check('access', [value('access_instructions')]),
         check('utilities', [value('water_meter_number'), value('water_supply_number'), value('electricity_meter_number'), value('electricity_supply_number')]),
         check('technicians', [True if any(t.name and t.phone for t in technicians) else None]),
-        check('wifi', [value('wifi_name'), value('wifi_password')], optional=not any(filled(value(n)) for n in ('wifi_name', 'wifi_password'))),
-        check('alarm', [value('alarm_code'), value('alarm_company'), value('alarm_phone')], optional=not any(filled(value(n)) for n in ('alarm_code', 'alarm_company', 'alarm_phone'))),
+        check('wifi', [value('wifi_name'), value('wifi_password')]),
+        check('alarm', [value('alarm_code'), value('alarm_company'), value('alarm_phone')]),
         check('tanks', [v for tank in tanks for v in (tank.name, tank.capacity_litres, tank.minimum_level_litres)], optional=not tanks),
     ]
     active = [s for s in sections if not s['optional']]
