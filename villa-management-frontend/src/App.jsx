@@ -4996,11 +4996,10 @@ function MonthlyArchivePage({apiRequest, token, language}) {
     setMonth(value);setNotice("");setDownloadError("");
   };
 
-  async function downloadArchive(all=false){
-    if(locked||loading||(all?!pending?.months?.length:!selected))return;
-    const targetMonth=month;
-    const filename=all?"Paros_Katoikia_All_Months.zip":"Paros_Katoikia_"+targetMonth+".zip";
-    const query=all?"all=1":"month="+encodeURIComponent(targetMonth);
+  async function downloadArchive(){
+    if(locked||loading||!pending?.months?.length)return;
+    const filename="Paros_Katoikia_All_Months.zip";
+    const query="all=1";
     const controller=new AbortController();
     activeDownload.current=controller;
     setBusy(true);setNotice("");setDownloadError("");
@@ -5017,7 +5016,7 @@ function MonthlyArchivePage({apiRequest, token, language}) {
           if(e.name!=="SecurityError"&&e.name!=="NotSupportedError")throw e;
         }
       }
-      if(!handle && Number(all?pending.available_bytes:selected.available_bytes)>512*1024*1024){
+      if(!handle && Number(pending.available_bytes)>512*1024*1024){
         throw new Error(t("For archives over 512 MiB, use Chrome or Edge to save the ZIP directly to disk.","Για αρχεία άνω των 512 MiB, χρησιμοποιήστε Chrome ή Edge για απευθείας αποθήκευση του ZIP στον δίσκο."));
       }
       const response=await fetch(API_URL+"/monthly-archive/export/?"+query,{
@@ -5159,10 +5158,8 @@ function MonthlyArchivePage({apiRequest, token, language}) {
           <p className="mt-1 text-xs text-teal-800">{t("Includes months with files still online and months not previously exported, plus the current month. Each month keeps its own folder.","Περιλαμβάνει μήνες με διαθέσιμα αρχεία, μήνες χωρίς προηγούμενη εξαγωγή και τον τρέχοντα μήνα. Κάθε μήνας διατηρεί τον δικό του φάκελο.")}</p>
           {pending&&<div className="my-3 text-sm text-teal-900"><strong>{num(pending.months.length)} {t("months","μήνες")}</strong> · {size(pending.available_bytes)} {t("attachments","συνημμένα")}<div className="mt-2 max-h-24 overflow-y-auto text-xs">{pending.months.map(monthLabel).join(" · ")}</div></div>}
           {pendingError&&<p role="alert" className="my-2 text-xs text-rose-800">{pendingError}</p>}
-          <button type="button" disabled={!pending?.months?.length||locked||loading} onClick={()=>downloadArchive(true)} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-800 px-4 py-3 text-sm font-bold text-white hover:bg-teal-950 disabled:opacity-50"><Download size={18}/>{t("Export All Pending Months","Εξαγωγή όλων των εκκρεμών μηνών")}</button>
+          <button type="button" disabled={!pending?.months?.length||locked||loading} onClick={downloadArchive} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-800 px-4 py-3 text-sm font-bold text-white hover:bg-teal-950 disabled:opacity-50">{busy?<RefreshCw size={18} className="animate-spin"/>:<Download size={18}/>} {busy?t("Preparing / downloading…","Προετοιμασία / λήψη…"):t("Export All Pending Months","Εξαγωγή όλων των εκκρεμών μηνών")}</button>
         </div>
-        <div className="min-w-0 break-all rounded-xl bg-slate-50 p-3 text-xs font-semibold text-slate-600">Paros_Katoikia_{month}.zip</div>
-        <button type="button" disabled={!selected||locked||loading} onClick={()=>downloadArchive(false)} className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50">{busy?<RefreshCw size={18} className="animate-spin"/>:<Download size={18}/>} {busy?t("Preparing / downloading…","Προετοιμασία / λήψη…"):t("Export ZIP","Εξαγωγή ZIP")}</button>
       </div>
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center gap-2"><LockKeyhole size={20} className="text-slate-500"/><h2>{t("Delete monthly files","Διαγραφή μηνιαίων αρχείων")}</h2></div>
