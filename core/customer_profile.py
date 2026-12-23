@@ -4,7 +4,17 @@ from rest_framework.response import Response
 from .permissions import TechnicianEntryAccess
 from django.db import transaction
 from rest_framework import serializers
-from .models import House, HouseInfo, HouseTechnician, HouseWaterTank
+from .models import Customer, House, HouseInfo, HouseTechnician, HouseWaterTank
+
+
+class CustomerDetailsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Customer
+        fields = (
+            'id', 'name', 'company_name', 'email', 'phone', 'address',
+            'tax_number', 'notes', 'created_at',
+        )
+        read_only_fields = ('id', 'created_at')
 
 
 def villas():
@@ -54,12 +64,13 @@ class CustomerProfileView(APIView):
             data = []
             for h in houses:
                 info = infos.get(h.pk)
-                data.append(dict(id=h.pk, customer=h.customer.name, villa=h.name, area=h.area,
+                data.append(dict(id=h.pk, customer_id=h.customer_id, customer=h.customer.name, villa=h.name, area=h.area,
                                  completeness=completeness(h, info, list(info.technicians.all()) if info else [], list(h.water_tanks.all()))))
         else:
             h = get_object_or_404(villas(), pk=pk)
             info = HouseInfo.objects.filter(house=h).first()
-            data = dict(id=h.pk, customer=h.customer.name, villa=h.name, area=h.area,
+            data = dict(id=h.pk, customer_id=h.customer_id, customer=h.customer.name, villa=h.name, area=h.area,
+                        customer_details=CustomerDetailsSerializer(h.customer).data,
                         description=h.description,
                         completeness=completeness(h, info, list(info.technicians.all()) if info else [], list(h.water_tanks.all())),
                         info=fields(info, ('wifi_name', 'wifi_password', 'alarm_code', 'alarm_company', 'alarm_phone', 'water_meter_number', 'water_supply_number', 'electricity_meter_number', 'electricity_supply_number', 'access_instructions', 'emergency_notes')) if info else None,
@@ -71,6 +82,13 @@ class CustomerProfileView(APIView):
     def post(self, request, pk=None):
         h = get_object_or_404(villas().select_for_update(of=("self",)), pk=pk)
         payload = request.data
+        if 'customer_details' in payload:
+            customer = Customer.objects.select_for_update().get(pk=h.customer_id)
+            editor = CustomerDetailsSerializer(customer, data=payload['customer_details'], partial=True)
+            editor.is_valid(raise_exception=True)
+            if editor.validated_data:
+                editor.save()
+
         def save(model, instance, data, names, **fixed):
             class Editor(serializers.ModelSerializer):
                 class Meta:
@@ -80,7 +98,8 @@ class CustomerProfileView(APIView):
             editor = Editor(instance, data=data, partial=instance is not None)
             editor.is_valid(raise_exception=True)
             return editor.save(**fixed)
-        save(House, h, {'description': payload.get('description', '')}, ('description',))
+        if 'description' in payload:
+            save(House, h, {'description': payload['description']}, ('description',))
         info = HouseInfo.objects.filter(house=h).first()
         info = save(HouseInfo, info, payload.get('info', {}), ('wifi_name', 'wifi_password', 'alarm_code', 'alarm_company', 'alarm_phone', 'water_meter_number', 'water_supply_number', 'electricity_meter_number', 'electricity_supply_number', 'access_instructions', 'emergency_notes'), house=h)
         for item in payload.get('technicians', []):
