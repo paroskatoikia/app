@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import unicodedata
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -18,9 +18,9 @@ from django.db.models import Q
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.utils import simpleSplit
+from reportlab.lib.utils import simpleSplit, ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
@@ -40,11 +40,191 @@ from .company_holidays import is_company_day_off
 
 D = lambda value: Decimal(str(value or '0'))
 EURO = lambda value: f"{D(value):,.2f} EUR"
-NAVY = colors.HexColor('#203D36')
-GREEN = colors.HexColor('#3D7561')
-GOLD = colors.HexColor('#B99B65')
-LIGHT = colors.HexColor('#F3F6F3')
-MUTED = colors.HexColor('#61756C')
+NAVY = colors.HexColor('#393638')
+GREEN = colors.HexColor('#787275')
+GOLD = colors.HexColor('#B76B89')
+LIGHT = colors.HexColor('#F5F4F4')
+MUTED = colors.HexColor('#696467')
+HAIRLINE = colors.HexColor('#DEDADB')
+INK = colors.HexColor('#393638')
+PAPER = colors.HexColor('#F8F7F7')
+WARM = colors.HexColor('#F8F0F3')
+
+
+STATEMENT_EL = {
+    "CUSTOMER STATEMENT": "ΚΑΤΑΣΤΑΣΗ ΛΟΓΑΡΙΑΣΜΟΥ",
+    "BILLING PERIOD": "ΠΕΡΙΟΔΟΣ ΧΡΕΩΣΗΣ",
+    "VILLA MANAGEMENT": "ΔΙΑΧΕΙΡΙΣΗ ΚΑΤΟΙΚΙΩΝ",
+    "Customer statement": "Κατάσταση λογαριασμού",
+    "Page": "Σελίδα",
+    "Account statement": "Κατάσταση λογαριασμού",
+    "Services & charges": "Υπηρεσίες και χρεώσεις",
+    "VILLA BREAKDOWN": "Ανάλυση ανά βίλα",
+    "Period / Date": "Ημερομηνία",
+    "Date": "Ημερομηνία",
+    "Villa": "Βίλα",
+    "Service / Monthly Fee": "Περιγραφή υπηρεσίας",
+    "Service": "Υπηρεσία",
+    "Units": "Ώρες / μονάδες",
+    "Notes": "Σημειώσεις",
+    "Charge": "Χρέωση",
+    "Amount": "Ποσό",
+    "Monthly": "Μηνιαία",
+    "Recurring monthly fee": "Μηνιαία συνδρομή",
+    "House check": "Έλεγχος κατοικίας",
+    "Measurement": "Μέτρηση",
+    "Water tank measurement": "Μέτρηση δεξαμενής",
+    "Pool maintenance": "Συντήρηση πισίνας",
+    "House cleaning": "Καθαρισμός κατοικίας",
+    "Cleaning": "Καθαρισμός",
+    "Gardening": "Κηπουρική",
+    "Repairs": "Επισκευές",
+    "Maintenance": "Συντήρηση",
+    "Additional charges": "Επιπλέον χρεώσεις",
+    "Materials / purchases": "Υλικά / αγορές",
+    "Materials": "Υλικά",
+    "Pool chemicals": "Χημικά πισίνας",
+    "Paper products": "Χαρτικά",
+    "Cleaning products": "Καθαριστικά",
+    "Disinfectants": "Απολυμαντικά",
+    "Laundry products": "Προϊόντα πλυντηρίου",
+    "Personal hygiene": "Είδη προσωπικής υγιεινής",
+    "Garbage bags": "Σακούλες απορριμμάτων",
+    "Cleaning accessories": "Εξαρτήματα καθαρισμού",
+    "Cleaning equipment": "Εξοπλισμός καθαρισμού",
+    "Pool equipment": "Εξοπλισμός πισίνας",
+    "Garden supplies": "Είδη κήπου",
+    "Maintenance materials": "Υλικά συντήρησης",
+    "Other materials": "Λοιπά υλικά",
+    "Included": "Περιλαμβάνεται",
+    "Flat fee": "Συμφωνημένη τιμή",
+    "SUBTOTAL": "ΜΕΡΙΚΟ ΣΥΝΟΛΟ",
+    "SUPPLIER INVOICES": "ΤΙΜΟΛΟΓΙΑ ΠΡΟΜΗΘΕΥΤΩΝ",
+    "PREVIOUS AMOUNT": "ΠΡΟΗΓΟΥΜΕΝΟ ΥΠΟΛΟΙΠΟ",
+    "PAYMENTS THIS MONTH (-)": "ΠΛΗΡΩΜΕΣ ΜΗΝΑ (-)",
+    "AMOUNT DUE": "ΠΛΗΡΩΤΕΟ ΠΟΣΟ",
+    "CREDIT BALANCE": "ΠΙΣΤΩΤΙΚΟ ΥΠΟΛΟΙΠΟ",
+    "SUPPLIER INVOICES DETAIL": "Ανάλυση τιμολογίων προμηθευτών",
+    "Invoice number": "Αριθμός τιμολογίου",
+    "No records": "Δεν υπάρχουν εγγραφές",
+    "No charges recorded for this period.": "Δεν υπάρχουν χρεώσεις για την περίοδο.",
+    "Good": "Καλή κατάσταση",
+    "Needs attention": "Χρειάζεται προσοχή",
+    "Urgent": "Επείγον",
+}
+PROGRAM_LABELS = {
+    "bp": ("Basic property management", "Βασικό πακέτο διαχείρισης"),
+    "gardening": ("Garden maintenance", "Συντήρηση κήπου"),
+    "pool": ("Pool maintenance", "Συντήρηση πισίνας"),
+    "photovoltaic": ("Photovoltaic park management", "Διαχείριση φωτοβολταϊκού πάρκου"),
+    "desalination": ("Desalination services", "Υπηρεσίες αφαλάτωσης"),
+}
+# Known standard services can be displayed in either language, without
+# translating or changing user-entered work descriptions or customer names.
+_EL_FOLDED = {k.casefold(): v for k, v in STATEMENT_EL.items()}
+_EN_FOLDED = {v.casefold(): k for k, v in STATEMENT_EL.items()}
+_EN_FOLDED.update({
+    "υπηρεσίες οικιακής βοηθού": "House cleaning",
+    "έλεγχος κατοικίας": "House check",
+    "συντήρηση πισίνας": "Pool maintenance",
+    "μέτρηση": "Measurement",
+})
+
+
+def _statement_language(customer, language=None):
+    # Choose automatically from the customer name, independently of the app language.
+    # Mixed Greek/Latin names use Greek, as any Greek letter indicates Greek text.
+    name = unicodedata.normalize("NFC", str(customer.name or ""))
+    value = language or ("el" if any(
+        char.isalpha() and "GREEK" in unicodedata.name(char, "") for char in name
+    ) else "en")
+    if value not in ("en", "el"):
+        raise ValidationError("Statement language must be en or el.")
+    return value
+
+
+def _statement_text(value, language):
+    value = str(value)
+    if language == "el":
+        if value.startswith("VAT "):
+            return "ΦΠΑ " + value[4:]
+        if value.endswith(" hours"):
+            return value[:-6].replace(".", ",") + " ώρες"
+        if value.startswith("Extra Check - "):
+            return "Επιπλέον έλεγχος - " + value[len("Extra Check - "):]
+        if value.endswith(" (Flat fee)"):
+            return _statement_text(value[:-11], language) + " (Συμφωνημένη τιμή)"
+        return _EL_FOLDED.get(value.strip().casefold(), value)
+    return _EN_FOLDED.get(value.strip().casefold(), value)
+
+
+def _statement_program_label(program, language):
+    labels = PROGRAM_LABELS.get(program.program_type)
+    return labels[language == "el"] if labels else _statement_text(program.get_program_type_display(), language)
+
+
+def _statement_amount(value, language):
+    # Format for display only. Do not change the stored amount or tax calculation.
+    match = re.fullmatch(r"(-?[0-9,]+\.[0-9]{2}) EUR", str(value))
+    if not match:
+        return str(value)
+    amount = match.group(1)
+    if language == "el":
+        return amount.translate(str.maketrans(",.", ".,")) + " €"
+    return amount + " €"
+
+
+def _statement_brand_header(canvas, document, regular, bold, caption, language='en'):
+    """Shared print-friendly branding. Logo is a local, committed asset."""
+    left = document.leftMargin
+    right = A4[0] - document.rightMargin
+    top = A4[1]
+    canvas.saveState()
+    canvas.setFillColor(NAVY)
+    canvas.rect(0, top - 4, A4[0], 4, fill=1, stroke=0)
+    # Optional file setting; default works without editing settings.py.
+    logo_path = Path(getattr(settings, 'CUSTOMER_STATEMENT_LOGO_PATH', None)
+                     or Path(__file__).with_name('logo.webp'))
+    logo_drawn = False
+    if logo_path.is_file():
+        try:
+            image = ImageReader(str(logo_path))
+            iw, ih = image.getSize()
+            scale = min(180 / iw, 61 / ih)
+            width, height = iw * scale, ih * scale
+            canvas.drawImage(image, left, top - 73 + (61 - height) / 2,
+                             width=width, height=height, mask='auto')
+            logo_drawn = True
+        except (OSError, ValueError, ZeroDivisionError):
+            pass
+    if not logo_drawn:
+        canvas.setFillColor(NAVY)
+        canvas.setFont(bold, 15)
+        canvas.drawString(left, top - 38, 'PAROS KATOIKIA')
+        canvas.setFont(regular, 8)
+        canvas.setFillColor(MUTED)
+        canvas.drawString(left, top - 51, _statement_text('VILLA MANAGEMENT', language))
+    canvas.setFillColor(MUTED)
+    canvas.setFont(bold, 8)
+    canvas.drawRightString(right, top - 35, _statement_text('CUSTOMER STATEMENT', language))
+    canvas.setFont(regular, 8)
+    canvas.drawRightString(right, top - 49, caption)
+    canvas.setStrokeColor(GOLD)
+    canvas.setLineWidth(0.8)
+    canvas.line(left, top - 81, right, top - 81)
+    canvas.setStrokeColor(HAIRLINE)
+    canvas.setLineWidth(0.6)
+    canvas.line(left, 42, right, 42)
+    canvas.setFillColor(MUTED)
+    canvas.setFont(regular, 8)
+    canvas.drawString(left, 27, 'PAROS KATOIKIA  |  ' + _statement_text('Customer statement', language))
+    canvas.drawRightString(right, 27, f'{_statement_text("Page", language)} {document.page}')
+    canvas.restoreState()
+
+
+def _statement_col_widths(widths, available):
+    return [available * width / sum(widths) for width in widths]
+
 
 # Default Greek standard VAT. Override in Django settings for special cases.
 VAT_RATE = D(getattr(settings, 'CUSTOMER_STATEMENT_VAT_RATE', '0.24'))
@@ -180,8 +360,9 @@ def _font_names():
 
 
 class HorizontalBars(Flowable):
-    def __init__(self, items, width=475):
+    def __init__(self, items, width=475, language="en"):
         super().__init__()
+        self.language = language
         self.items = [(str(n), float(v)) for n, v in items if D(v) > 0]
         self.width = width
         self.height = max(34, len(self.items) * 39 + 8)
@@ -190,7 +371,7 @@ class HorizontalBars(Flowable):
         c = self.canv
         if not self.items:
             c.setFont('StatementRegular', 9)
-            c.drawString(5, 12, 'No charges recorded for this period.')
+            c.drawString(5, 12, _statement_text('No charges recorded for this period.', self.language))
             return
         largest = max(v for _, v in self.items)
         for i, (name, value) in enumerate(self.items):
@@ -204,7 +385,7 @@ class HorizontalBars(Flowable):
             c.roundRect(4, y, max(2, (self.width - 115) * value / largest), 10, 4, fill=1, stroke=0)
             c.setFillColor(NAVY)
             c.setFont('StatementRegular', 8)
-            c.drawRightString(self.width - 3, y + 1, EURO(value))
+            c.drawRightString(self.width - 3, y + 1, _statement_amount(EURO(value), self.language))
 
 
 def _month_count(program, today):
@@ -324,26 +505,19 @@ def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
 def _build_pdf(customer, villas, works, invoices, programs, payments, today):
     regular, bold = _font_names()
     buffer = BytesIO()
-    doc = BaseDocTemplate(buffer, pagesize=A4, leftMargin=48, rightMargin=48,
-                          topMargin=60, bottomMargin=54, title=f'Customer statement - {customer.name}')
+    doc = BaseDocTemplate(buffer, pagesize=A4, leftMargin=42, rightMargin=42,
+                          topMargin=97, bottomMargin=56, title=f'Customer statement - {customer.name}')
     frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, leftPadding=0,
                   rightPadding=0, topPadding=0, bottomPadding=0)
 
     def page(canvas, document):
-        canvas.saveState()
-        canvas.setFillColor(NAVY)
-        canvas.rect(0, A4[1] - 12, A4[0], 12, fill=1, stroke=0)
-        canvas.setFont(bold, 8)
-        canvas.drawString(48, 31, 'CUSTOMER WORK & FINANCIAL STATEMENT')
-        canvas.setFont(regular, 8)
-        canvas.drawRightString(A4[0] - 48, 31, f'Page {document.page}')
-        canvas.restoreState()
+        _statement_brand_header(canvas, document, regular, bold, 'CUSTOMER ACCOUNT')
 
     doc.addPageTemplates(PageTemplate(id='statement', frames=frame, onPage=page))
-    title = ParagraphStyle('title', fontName=bold, fontSize=23, leading=30, textColor=NAVY, spaceAfter=12)
-    h2 = ParagraphStyle('h2', fontName=bold, fontSize=13, leading=19, textColor=NAVY, spaceBefore=18, spaceAfter=10)
+    title = ParagraphStyle('title', fontName=bold, fontSize=24, leading=29, textColor=NAVY, spaceAfter=12)
+    h2 = ParagraphStyle('h2', fontName=bold, fontSize=12, leading=16, textColor=NAVY, spaceBefore=15, spaceAfter=8)
     body = ParagraphStyle('body', fontName=regular, fontSize=9, leading=15, textColor=NAVY, spaceAfter=9)
-    small = ParagraphStyle('small', fontName=regular, fontSize=7.4, leading=11, textColor=NAVY)
+    small = ParagraphStyle('small', fontName=regular, fontSize=8, leading=11, textColor=NAVY)
     muted = ParagraphStyle('muted', fontName=regular, fontSize=8, leading=12, textColor=MUTED, spaceAfter=9)
     story = [Paragraph('YOUR PROPERTY, IN PERSPECTIVE', muted),
              Paragraph('Customer statement', title),
@@ -399,13 +573,16 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
 
     def tabular(headers, rows, widths):
         table_data = [[Paragraph(str(h), ParagraphStyle('head', parent=small, fontName=bold, textColor=colors.white)) for h in headers]]
+        number_headers = {'Charge', 'Amount', 'Opening', 'Charges', 'Payments', 'Closing', 'Months'}
+        number_style = ParagraphStyle('number', parent=small, alignment=TA_RIGHT)
         for row in rows:
-            table_data.append([Paragraph(escape(str(_display_date(cell) if headers[index] in ('Date', 'Period / Date', 'From', 'To') else cell)).replace('\n', '<br/>'), small) for index, cell in enumerate(row)])
+            table_data.append([Paragraph(escape(str(_display_date(cell) if headers[index] in ('Date', 'Period / Date', 'From', 'To') else cell)).replace('\n', '<br/>'),
+                                         number_style if headers[index] in number_headers else small) for index, cell in enumerate(row)])
         if len(table_data) == 1:
             table_data.append([Paragraph('No records', small)] + [''] * (len(headers) - 1))
-        tab = Table(table_data, colWidths=widths, repeatRows=1, hAlign='LEFT')
+        tab = Table(table_data, colWidths=_statement_col_widths(widths, doc.width), repeatRows=1, hAlign='LEFT')
         tab.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), NAVY),
-                                 ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, LIGHT]),
+                                 ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, PAPER]),
                                  ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                                  ('LINEBELOW', (0, 0), (-1, 0), 0.5, GOLD),
                                  ('LEFTPADDING', (0, 0), (-1, -1), 7),
@@ -452,45 +629,38 @@ def _build_pdf(customer, villas, works, invoices, programs, payments, today):
 
 
 def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, today,
-               period_start=None, opening_balance=Decimal('0'), check_activities=None, split=None):
+               period_start=None, opening_balance=Decimal('0'), check_activities=None, split=None, language=None):
     """Monthly customer statement. Backward compatible with older overview exports."""
+    language = _statement_language(customer, language)
+    tr = lambda value: _statement_text(value, language)
     regular, bold = _font_names()
     period_start = period_start or today.replace(day=1)
     period_label = period_start.strftime('%m/%Y')
     buffer = BytesIO()
-    doc = BaseDocTemplate(buffer, pagesize=A4, leftMargin=48, rightMargin=48,
-                          topMargin=60, bottomMargin=54,
+    doc = BaseDocTemplate(buffer, pagesize=A4, leftMargin=42, rightMargin=42,
+                          topMargin=97, bottomMargin=56,
                           title=f'{period_label} statement - {customer.name}')
     frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height,
                   leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
 
     def page(canvas, document):
-        canvas.saveState()
-        canvas.setFillColor(NAVY)
-        canvas.rect(0, A4[1] - 12, A4[0], 12, fill=1, stroke=0)
-        canvas.setFont(bold, 8)
-        canvas.drawString(48, 31, f'MONTHLY CUSTOMER STATEMENT | {period_label}')
-        canvas.setFont(regular, 8)
-        canvas.drawRightString(A4[0] - 48, 31, f'Page {document.page}')
-        canvas.restoreState()
+        _statement_brand_header(canvas, document, regular, bold, f'{tr("BILLING PERIOD")}  {period_label}', language=language)
 
     doc.addPageTemplates(PageTemplate(id='statement', frames=frame, onPage=page))
-    title = ParagraphStyle('title', fontName=bold, fontSize=23, leading=30,
-                           textColor=NAVY, spaceAfter=12)
-    h2 = ParagraphStyle('h2', fontName=bold, fontSize=13, leading=19,
-                        textColor=NAVY, spaceBefore=18, spaceAfter=10)
+    title = ParagraphStyle('title', fontName=bold, fontSize=22, leading=26,
+                           textColor=NAVY, spaceAfter=5)
+    h2 = ParagraphStyle('h2', fontName=bold, fontSize=12, leading=16,
+                        textColor=NAVY, spaceBefore=10, spaceAfter=6, keepWithNext=True)
     body = ParagraphStyle('body', fontName=regular, fontSize=9, leading=15,
                           textColor=NAVY, spaceAfter=9)
-    small = ParagraphStyle('small', fontName=regular, fontSize=7.4, leading=11,
+    small = ParagraphStyle('small', fontName=regular, fontSize=8, leading=11,
                            textColor=NAVY)
     muted = ParagraphStyle('muted', fontName=regular, fontSize=8, leading=12,
                            textColor=MUTED, spaceAfter=9)
     story = [
-        Paragraph('PAROS KATOIKIA | MONTHLY BILLING', muted),
-        Paragraph('Customer statement', title),
+        Paragraph(tr('Account statement'), title),
         Paragraph(escape(customer.name), ParagraphStyle('customer', parent=h2,
-                                                         fontSize=16, spaceBefore=0)),
-        Paragraph(f'Billing period: {period_label} | Prepared {timezone.localdate():%d/%m/%Y}', muted),
+                                                         fontSize=15, leading=20, spaceBefore=0)),
     ]
 
     work_total = sum((D(w.customer_charge) for w in works), Decimal('0'))
@@ -512,37 +682,67 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     def tabular(headers, rows, widths, total_row=False, highlighted_rows=None, footer_count=0):
         head_style = ParagraphStyle('head', parent=small, fontName=bold,
                                     textColor=colors.white)
-        table_data = [[Paragraph(escape(str(h)), head_style) for h in headers]]
+        head_number = ParagraphStyle('head_number', parent=head_style, alignment=TA_RIGHT)
+        table_data = [[Paragraph(escape(tr(h)), head_number if h in ('Charge', 'Amount', 'Opening', 'Charges', 'Payments', 'Closing', 'Months') else head_style) for h in headers]]
+        number_headers = {'Charge', 'Amount', 'Opening', 'Charges', 'Payments', 'Closing', 'Months'}
+        number_style = ParagraphStyle('number', parent=small, alignment=TA_RIGHT)
+        def display_cell(header, cell):
+            if header in ('Date', 'Period / Date', 'From', 'To'):
+                return _display_date(cell)
+            if header in number_headers:
+                return _statement_amount(cell, language)
+            if header in ('Service', 'Service / Monthly Fee', 'Units'):
+                return tr(cell)
+            if header == 'Notes':
+                if cell == 'Materials / purchases':
+                    return tr(cell)
+                if language == 'el' and str(cell).startswith('DEYAP'):
+                    return 'ΔΕΥΑΠ' + str(cell)[5:]
+            return cell
+
         for row in rows:
-            table_data.append([Paragraph(escape(str(_display_date(cell) if headers[index] in ('Date', 'Period / Date', 'From', 'To') else cell)).replace('\n', '<br/>'), small) for index, cell in enumerate(row)])
+            table_data.append([Paragraph(escape(str(display_cell(headers[index], cell))).replace('\n', '<br/>'),
+                                         number_style if headers[index] in number_headers else small) for index, cell in enumerate(row)])
         if len(table_data) == 1:
-            table_data.append([Paragraph('No records', small)] + [''] * (len(headers) - 1))
-        tab = Table(table_data, colWidths=widths, repeatRows=1, hAlign='LEFT')
+            table_data.append([Paragraph(tr('No records'), small)] + [''] * (len(headers) - 1))
+        if footer_count:
+            footer_label = ParagraphStyle('footer_label', parent=small, fontName=bold)
+            footer_value = ParagraphStyle('footer_value', parent=number_style, fontName=bold)
+            final_label = ParagraphStyle('final_label', parent=footer_label, textColor=colors.white, fontSize=10, leading=14)
+            final_value = ParagraphStyle('final_value', parent=footer_value, textColor=colors.white, fontSize=10, leading=14)
+            for i, row in enumerate(rows[-footer_count:], start=len(table_data)-footer_count):
+                final = i == len(table_data)-1
+                table_data[i][0] = Paragraph(escape(tr(row[0])), final_label if final else footer_label)
+                table_data[i][-1] = Paragraph(escape(_statement_amount(row[-1], language)), final_value if final else footer_value)
+        tab = Table(table_data, colWidths=_statement_col_widths(widths, doc.width), repeatRows=1, hAlign='LEFT')
         tab.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), NAVY),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, LIGHT]),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, PAPER]),
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ('LINEBELOW', (0, 0), (-1, 0), 0.5, GOLD),
             ('LEFTPADDING', (0, 0), (-1, -1), 6),
             ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-            ('TOPPADDING', (0, 0), (-1, -1), 7),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 7),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LINEBELOW', (0, 1), (-1, -1), 0.25, HAIRLINE),
         ]))
         for index in (highlighted_rows or []):
             tab.setStyle(TableStyle([
-                ('BACKGROUND', (0, index), (-1, index), colors.HexColor('#E8E8E8')),
+                ('BACKGROUND', (0, index), (-1, index), WARM),
             ]))
         if footer_count:
             first_footer = len(table_data) - footer_count
             last_footer = len(table_data) - 1
             tab.setStyle(TableStyle([
-                ('BACKGROUND', (0, first_footer), (-1, last_footer), colors.HexColor('#EDEFEF')),
+                ('BACKGROUND', (0, first_footer), (-1, last_footer), PAPER),
+                ('NOSPLIT', (0, first_footer), (-1, last_footer)),
+                *[('SPAN', (0, i), (-2, i)) for i in range(first_footer, last_footer + 1)],
                 ('LINEABOVE', (0, first_footer), (-1, first_footer), 1.6, NAVY),
-                ('TOPPADDING', (0, first_footer), (-1, first_footer), 12),
+                ('TOPPADDING', (0, first_footer), (-1, first_footer), 7),
                 ('LINEABOVE', (0, last_footer), (-1, last_footer), 0.8, GREEN),
-                ('BACKGROUND', (0, last_footer), (-1, last_footer), colors.HexColor('#DDE6E1')),
-                ('TOPPADDING', (0, last_footer), (-1, last_footer), 10),
-                ('BOTTOMPADDING', (0, last_footer), (-1, last_footer), 10),
+                ('BACKGROUND', (0, last_footer), (-1, last_footer), NAVY),
+                ('TOPPADDING', (0, last_footer), (-1, last_footer), 7),
+                ('BOTTOMPADDING', (0, last_footer), (-1, last_footer), 7),
             ]))
         return tab
 
@@ -559,21 +759,18 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         for p, value in program_items:
             villa_totals[p.house.name] += value
         story.extend([
-            Paragraph('VILLA BREAKDOWN', h2),
+            Paragraph(tr('VILLA BREAKDOWN'), h2),
             HorizontalBars(sorted(villa_totals.items(), key=lambda x: -x[1]),
-                           width=doc.width),
+                           width=doc.width, language=language),
         ])
 
-    story.append(Paragraph('MONTHLY WORK & PROGRAM STATEMENT', h2))
-    story.append(Paragraph(
-        'Routine checks and pool visits are included in the applicable monthly programs. '
-        'Pool dates follow the full monthly schedule, including planned future visits.', muted))
+    story.append(Paragraph(tr('Services & charges'), h2))
     rows = []
     show_villa = len(villas) > 1
     for p, value in sorted(program_items, key=lambda x: (x[0].house.name, str(x[0].program_type))):
         row = (period_label, p.house.name,
-               f'MONTHLY FEE: {p.get_program_type_display()}', 'Monthly',
-               'Recurring monthly fee', EURO(value))
+               _statement_program_label(p, language), 'Monthly',
+               '', EURO(value))
         rows.append(row if show_villa else (row[0], *row[2:]))
     program_row_count = len(rows)
     for row in _statement_activity_rows(works, check_activities or []):
@@ -588,11 +785,11 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
             ('SUPPLIER INVOICES', '', '', '', '', EURO(invoice_total)),
             ('PREVIOUS AMOUNT', '', '', '', '', EURO(opening_balance)),
             ('PAYMENTS THIS MONTH (-)', '', '', '', '', EURO(-paid)),
-            ('TOTAL', '', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
+            ('AMOUNT DUE' if closing >= 0 else 'CREDIT BALANCE', '', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
         ])
         story.append(tabular(['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units',
                               'Notes', 'Charge'],
-                             rows, [76, 70, 100, 47, 113, 75], footer_count=6,
+                             rows, [70, 69, 100, 45, 99, 98], footer_count=6,
                              highlighted_rows=range(1, program_row_count + 1)))
     else:
         rows.extend([
@@ -601,64 +798,18 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
             ('SUPPLIER INVOICES', '', '', '', EURO(invoice_total)),
             ('PREVIOUS AMOUNT', '', '', '', EURO(opening_balance)),
             ('PAYMENTS THIS MONTH (-)', '', '', '', EURO(-paid)),
-            ('TOTAL', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
+            ('AMOUNT DUE' if closing >= 0 else 'CREDIT BALANCE', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
         ])
         story.append(tabular(['Period / Date', 'Service / Monthly Fee', 'Units',
                               'Notes', 'Charge'],
-                             rows, [88, 126, 54, 130, 83], footer_count=6,
+                             rows, [82, 124, 52, 124, 99], footer_count=6,
                              highlighted_rows=range(1, program_row_count + 1)))
 
-    if split:
-        story.append(Paragraph('SUPPLIER INVOICE REIMBURSEMENTS', h2))
-        story.append(tabular(['Invoice number', 'Date', 'Amount'], [(i.invoice_number, i.invoice_date.isoformat(), EURO(i.amount)) for i in invoices], [190, 130, 161]))
-        story.append(tabular(['Account', 'Opening', 'Charges', 'Payments', 'Closing'], split['rows'], [105,94,94,94,94]))
-        story.append(Paragraph('Total outstanding: ' + EURO(split['outstanding']), body))
-        doc.build(story)
-        return buffer.getvalue()
-    story.append(Paragraph('MONTHLY ACCOUNT SUMMARY', h2))
-    cards = [
-        [Paragraph('OPENING BALANCE', muted),
-         Paragraph('MONTHLY CHARGES', muted)],
-        [Paragraph(EURO(opening_balance), body),
-         Paragraph(EURO(gross_charges), body)],
-        [Paragraph('ADDITIONAL CHARGES (included above)', muted), Paragraph('', muted)],
-        [Paragraph(EURO(additional_total), body), Paragraph('', body)],
-        [Paragraph('SUPPLIER INVOICES TOTAL', muted),
-         Paragraph('INVOICES THIS MONTH', muted)],
-        [Paragraph(EURO(invoice_total), body),
-         Paragraph(str(len(invoices)), body)],
-        [Paragraph('PAYMENTS THIS MONTH', muted),
-         Paragraph('CLOSING BALANCE / AMOUNT DUE' if closing >= 0
-                   else 'CLOSING CREDIT BALANCE', muted)],
-        [Paragraph(EURO(paid), body),
-         Paragraph(EURO(abs(closing)), body)],
-    ]
-    t = Table(cards, colWidths=[doc.width / 2] * 2)
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, -1), LIGHT),
-        ('BOX', (0, 0), (-1, -1), 0.4, colors.HexColor('#DDE8E0')),
-        ('TOPPADDING', (0, 0), (-1, -1), 9),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 7),
-    ]))
-    story.extend([t, Spacer(1, 12)])
-    story.append(Paragraph(
-        f'In {period_label}, villa programs contributed <b>{EURO(program_total)}</b>, '
-        f'work services <b>{EURO(work_total)}</b>, additional charges <b>{EURO(additional_total)}</b>, and villa-linked supplier invoices '
-        f'<b>{EURO(invoice_total)}</b> with no additional VAT. VAT on monthly fees and services is '
-        f'<b>{EURO(vat_charges)}</b>. Payments recorded in the month were '
-        f'<b>{EURO(paid)}</b>; the closing account balance is <b>{EURO(closing)}</b>' + (' (credit).' if closing < 0 else '.'), body))
-
-    story.append(Spacer(1, 16))
-    story.append(Paragraph('STATEMENT NOTES', h2))
-    story.append(Paragraph(
-        'Opening balance is the net balance of all recorded charges and payments '
-        'before this billing month; it is not a separately posted opening-balance '
-        'transaction. All recorded customer payments reduce the combined account balance. '
-        'Programs are charged in full for '
-        'each overlapping month, without proration. Programs without a start '
-        'date are excluded. VAT applies to monthly fees and services only; '
-        'supplier invoices and additional charges are included at their recorded amounts without additional VAT. '
-        'This is a management statement, not a tax invoice.', muted))
+    if invoices:
+        story.append(Paragraph(tr('SUPPLIER INVOICES DETAIL'), h2))
+        story.append(tabular(['Invoice number', 'Date', 'Amount'],
+                             [(i.invoice_number, i.invoice_date.isoformat(), EURO(i.amount)) for i in invoices],
+                             [190, 130, 161]))
     doc.build(story)
     return buffer.getvalue()
 
@@ -715,7 +866,7 @@ def construction_projects_for_month(customer, month):
     ).select_related("house__customer").order_by("title", "pk")
 
 
-def export_customer_statement(customer, month=None, output_format="zip"):
+def export_customer_statement(customer, month=None, output_format="zip", language=None):
     """Generate one monthly statement ZIP with the month's supporting invoices."""
     today = timezone.localdate()
     month = month or today.strftime('%Y-%m')
@@ -800,7 +951,7 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     pdf = _build_monthly_pdf(customer, villas, works, invoices, active_programs,
                      payments, cutoff, period_start=start,
                       opening_balance=opening_balance,
-                      check_activities=check_activities, split=split)
+                      check_activities=check_activities, split=split, language=language)
     if output_format == 'pdf':
         response = HttpResponse(pdf, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="Customer_{customer.pk}_Statement_{month}.pdf"'
