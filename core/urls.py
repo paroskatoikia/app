@@ -112,7 +112,11 @@ router.register('ika-gifts', IkaGiftViewSet, basename='ika-gift')
 router.register('special-projects', SpecialProjectViewSet, basename='special-project')
 
 
+from .customer_profile import CustomerProfileView
+
 urlpatterns = [
+    path("customer-profiles/", CustomerProfileView.as_view(), name="customer-profiles"),
+    path("customer-profiles/<int:pk>/", CustomerProfileView.as_view(), name="customer-profile-detail"),
     path(
         'confidential/unlock/',
         ConfidentialUnlockView.as_view(),

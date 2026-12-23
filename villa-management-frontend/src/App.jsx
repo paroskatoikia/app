@@ -1,3 +1,4 @@
+import CustomerProfile from "./CustomerProfile";
 import ConfidentialWorkspace from './ConfidentialWorkspace';
 import { createPortal } from "react-dom";
 
@@ -110,6 +111,7 @@ const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api").re
 
 let uiLanguage = typeof localStorage !== "undefined" && localStorage.getItem("pk_language") === "el" ? "el" : "en";
 const greek = {
+  "Customer Profile": "Καρτέλα Πελάτη",
   "Pool Maintenance — Included": "Συντήρηση πισίνας — Περιλαμβάνεται",
   "Configured weekly pool schedule": "Εβδομαδιαίο πρόγραμμα πισίνας",
   "Registered pool visits this week": "Καταχωρισμένες επισκέψεις πισίνας εβδομάδας",
@@ -777,6 +779,7 @@ const navigation = [
   { id: "storage", label: "Storage Manager", icon: ClipboardList },
   { id: "monthlyArchive", label: "Storage & Archive", icon: HardDrive },
   { id: "customers", label: "Customers", icon: Users, group: "CUSTOMERS" },
+  { id: "customerProfile", label: "Customer Profile", icon: Users },
   { id: "villas", label: "Villas", icon: Building2 },
   { id: "groupedVillas", label: "Communal expenses", icon: Building2 },
   { id: "customerPayments", label: "Customer Payments", icon: Wallet },
@@ -5254,7 +5257,7 @@ export default function App() {
   const technician = verified && identity.role === "technician";
   const canArchive = verified && !technician && identity.can_archive === true;
   const [requestedPage, setActivePage] = useState("overview");
-  const activePage = technician && !["houseChecks", "waterMeasurements"].includes(requestedPage) ? "houseChecks" : requestedPage === "monthlyArchive" && !canArchive ? "overview" : requestedPage;
+  const activePage = technician && !["houseChecks", "waterMeasurements", "customerProfile"].includes(requestedPage) ? "houseChecks" : requestedPage === "monthlyArchive" && !canArchive ? "overview" : requestedPage;
   const [weeklyRefresh, setWeeklyRefresh] = useState(0);
   useEffect(() => {
     if (!token) return;
@@ -5852,7 +5855,7 @@ export default function App() {
     </section></main>;
   }
   if(privateSession && privateSession.owner===token && privateSession.expires>Date.now()) return <ConfidentialWorkspace apiRequest={apiRequest} session={privateSession} onLock={lockPrivate} DataTable={DataTable} StatCard={StatCard}/>;
-  const currentPage = activePage === "projections" ? { title: "Financial Projections" } : activePage === "storage" ? { title: "Storage Manager" } : activePage === "companyGas" ? { title: "Company Gas" } : activePage === "houseChecks"
+  const currentPage = activePage === "customerProfile" ? { title: "Customer Profile" } : activePage === "projections" ? { title: "Financial Projections" } : activePage === "storage" ? { title: "Storage Manager" } : activePage === "companyGas" ? { title: "Company Gas" } : activePage === "houseChecks"
     ? { title: "House Checks" }
     : activePage === "waterMeasurements"
       ? { title: "Water Measurements" }
@@ -5904,7 +5907,7 @@ export default function App() {
 
 
         <nav className="side-nav">
-          {(technician ? navigation.filter(item => ["houseChecks", "waterMeasurements"].includes(item.id)) : navigation.filter(item => item.id !== "monthlyArchive" || canArchive)).map(({ id, label, icon: Icon, group }) => (
+          {(technician ? navigation.filter(item => ["houseChecks", "waterMeasurements", "customerProfile"].includes(item.id)) : navigation.filter(item => item.id !== "monthlyArchive" || canArchive)).map(({ id, label, icon: Icon, group }) => (
             <div key={id}>{group && <div className="nav-caption">{tr(group)}</div>}<button
               key={id}
               title={tr(label)} aria-label={tr(label)} aria-current={activePage === id ? "page" : undefined} className={`nav-item ${activePage === id ? "active" : ""}`}
@@ -6014,6 +6017,8 @@ export default function App() {
             <ImportantJobsPage token={token} customers={data.customers} villas={data.villas} />
           ) : activePage === "poolMaintenance" && !technician ? (
             <PoolMaintenancePage key={token} apiRequest={apiRequest} />
+          ) : activePage === "customerProfile" ? (
+            <CustomerProfile key={token} apiRequest={apiRequest} language={uiLanguage}/>
           ) : activePage === "houseChecks" || activePage === "waterMeasurements" ? (
             <WeeklyOperationsPage
               key={`${token}-${activePage}-${weeklyRefresh}`}
