@@ -1945,14 +1945,20 @@ class GroupedVillaViewSet(BaseModelViewSet):
     @action(detail=True, methods=["get"], url_path="communal-expenses")
     def communal_expenses(self, request, pk=None):
         """Read the actual allocated charges, including older members of this group."""
+        return self._communal_expense_report(
+            self.get_object(),
+            request.query_params.get("month", timezone.localdate().strftime("%Y-%m")),
+        )
+
+    def _communal_expense_report(self, group, month, *, include_confidential=False):
+        """Shared calculation for the normal report and management-only archive."""
         from calendar import monthrange
         from datetime import date
         from decimal import Decimal
         from .customer_statement_export import _vat_parts
 
-        group = self.get_object()
         try:
-            start = date.fromisoformat(request.query_params.get("month", timezone.localdate().strftime("%Y-%m")) + "-01")
+            start = date.fromisoformat(month + "-01")
             end = min(start.replace(day=monthrange(start.year, start.month)[1]), timezone.localdate())
         except (ValueError, TypeError):
             raise APIValidationError({"month": "Enter a valid month (YYYY-MM)."})
@@ -1969,8 +1975,10 @@ class GroupedVillaViewSet(BaseModelViewSet):
         invoices = Invoice.objects.filter(grouped_villa=group, shared_batch_id__isnull=False, grouped_as_normal=False)
         # A villa can become confidential after a job is saved. Hide the entire
         # corresponding batch so the visible charges never disclose a partial split.
-        blocked_work = entries.filter(house__customer__is_confidential=True).values("shared_batch_id")
-        blocked_invoices = invoices.filter(house__customer__is_confidential=True).values("shared_batch_id")
+        blocked_work = (entries.none() if include_confidential else
+                        entries.filter(house__customer__is_confidential=True)).values("shared_batch_id")
+        blocked_invoices = (invoices.none() if include_confidential else
+                            invoices.filter(house__customer__is_confidential=True)).values("shared_batch_id")
         restricted = (
             entries.filter(shared_batch_id__in=blocked_work, work_date__range=(start, end)).exists()
             or invoices.filter(shared_batch_id__in=blocked_invoices, invoice_date__range=(start, end)).exists()
@@ -2018,7 +2026,7 @@ class GroupedVillaViewSet(BaseModelViewSet):
 
         utility_bills = []
         for bill in group.utility_bills.filter(invoice_date__range=(start, end)).order_by("invoice_date", "pk"):
-            if not self._utility_visible(bill):
+            if not include_confidential and not self._utility_visible(bill):
                 restricted = True
                 continue
             utility_bills.append(bill)
@@ -2346,3 +2354,144 @@ class PoolMaintenanceView(APIView):
             house_ids=self._houses().values_list("pk", flat=True),
         )
         return Response(result)
+
+
+# Monthly offline archive: management-only, independent of financial entries.
+def _archive_communal_pdf(group, month):
+    from io import BytesIO
+    from decimal import Decimal
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, LongTable, TableStyle, Spacer
+    from .customer_statement_export import _font_names
+
+    # Reuse the existing communal calculator, including confidential customers
+    # only in this management-only export. The normal endpoint is unchanged.
+    report = GroupedVillaViewSet()._communal_expense_report(
+        group, month, include_confidential=True
+    ).data
+    normal, bold = _font_names()
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=28, rightMargin=28,
+                            topMargin=30, bottomMargin=30)
+    ink = colors.HexColor("#1E293B")
+    teal = colors.HexColor("#115E59")
+    style = ParagraphStyle("archive-cell", fontName=normal, fontSize=8.5,
+                           leading=12, textColor=ink)
+    head = ParagraphStyle("archive-header", parent=style, fontName=bold,
+                          textColor=colors.white)
+    title = ParagraphStyle("archive-title", parent=style, fontName=bold,
+                           fontSize=18, leading=24, textColor=teal)
+    section = ParagraphStyle("archive-section", parent=style, fontName=bold,
+                             fontSize=12, leading=17, textColor=teal)
+
+    def p(value, st=style):
+        return Paragraph(escape(str(value or "")).replace("\n", "<br/>"), st)
+
+    def money(value):
+        return f"€{Decimal(str(value or 0)):,.2f}"
+
+    def table(headers, rows, widths):
+        t = LongTable([[p(h, head) for h in headers]] +
+                      [[p(v) for v in row] for row in rows],
+                      colWidths=[w * doc.width for w in widths], repeatRows=1,
+                      splitInRow=1, hAlign="LEFT")
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), teal),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F5F9")]),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+            ("LINEBELOW", (0, 0), (-1, -1), .3, colors.HexColor("#CBD5E1")),
+        ]))
+        return t
+
+    villa_rows = [[v["name"], v["xiliosta"] if v["xiliosta"] is not None else "—",
+                   *[money(v[key]) for key in ("programs", "work_gross", "extras",
+                                               "invoices", "utilities", "total")]]
+                  for v in report["villas"]]
+    if not villa_rows:
+        villa_rows = [["—", "—"] + [money(0)] * 6]
+
+    item_rows = [[i["date"], i["kind"], " ; ".join(i["labels"]),
+                  " ; ".join(i["references"]), " ; ".join(i["descriptions"]),
+                  money(i["total"])] for i in report["items"]]
+    story = [
+        p(f"Κοινόχρηστα — {group.name}", title),
+        p(f"Μήνας: {month}   |   Σύνολο: {money(report['total'])}", section),
+        Spacer(1, 12),
+        p("Κατανομή ανά βίλα", section), Spacer(1, 6),
+        table(["Βίλα", "Χιλιοστά", "Προγράμματα", "Εργασίες με ΦΠΑ",
+               "Επιπλέον", "Τιμολόγια", "Λογαριασμοί", "Σύνολο"],
+              villa_rows, [.22, .09, .11, .13, .10, .11, .12, .12]),
+        Spacer(1, 12),
+        p(f"Σύνολο προγραμμάτων με ΦΠΑ: {money(report['program_gross'])}"),
+    ]
+    if report["program_unallocated"]:
+        story.append(p(f"Μη κατανεμημένα προγράμματα: {money(report['program_unallocated'])}"))
+    story += [Spacer(1, 12), p("Κοινόχρηστες εγγραφές", section), Spacer(1, 6)]
+    if item_rows:
+        story.append(table(["Ημερομηνία", "Τύπος", "Περιγραφή", "Αρ. παραστατικού",
+                            "Σημειώσεις", "Ποσό εγγραφής"],
+                           item_rows, [.12, .12, .19, .14, .31, .12]))
+        story.append(p("Τα ποσά εγγραφών εμφανίζονται όπως στον πίνακα κοινοχρήστων. "
+                       "Ο ΦΠΑ εργασιών περιλαμβάνεται στην κατανομή ανά βίλα."))
+    else:
+        story.append(p("Δεν υπάρχουν πρόσθετες εγγραφές για τον μήνα."))
+    doc.build(story)
+    return buf.getvalue()
+
+
+class MonthlyArchiveViewSet(viewsets.ViewSet):
+    # Both are required: authenticated staff AND not a restricted technician.
+    permission_classes = [IsAdminUser, BusinessAccess]
+
+    @staticmethod
+    def _error(exc):
+        return APIValidationError({
+            "detail": exc.messages[0],
+            "code": getattr(exc, "code", None) or "archive_error",
+        })
+
+    def list(self, request):
+        from .monthly_archive import archive_status
+        try:
+            result = archive_status(request.query_params.get("month"), request.user.pk)
+        except ModelValidationError as exc:
+            raise self._error(exc)
+        return Response(result, headers={"Cache-Control": "private, no-store"})
+
+    @action(detail=False, methods=["get"], url_path="export")
+    def export(self, request):
+        from .monthly_archive import export_month
+        try:
+            return export_month(request.query_params.get("month"), request.user.pk,
+                                communal_pdf=_archive_communal_pdf)
+        except ModelValidationError as exc:
+            raise self._error(exc)
+
+    @action(detail=False, methods=["post"], url_path="delete-files")
+    def delete_files(self, request):
+        from django.core.files.storage import default_storage
+        from .monthly_archive import verified_deletion_paths, same_day_receipt
+        from rest_framework.exceptions import APIException
+        month = request.data.get("month")
+        if request.data.get("confirmed") is not True:
+            raise APIValidationError({"detail": "Confirm that the ZIP was saved and verified."})
+        try:
+            paths = verified_deletion_paths(month, request.user.pk)
+            receipt = same_day_receipt(month, request.user.pk)
+            if receipt is None:
+                from .monthly_archive import SAME_DAY_MESSAGE
+                raise ModelValidationError(SAME_DAY_MESSAGE, code="archive_same_day_required")
+            # The protected-storage cleanup method is added in the next step.
+            # Until then, this endpoint is deliberately unable to remove files.
+            archive_files = getattr(default_storage, "archive_verified_files", None)
+            if archive_files is None:
+                raise APIException("Archive cleanup is not enabled yet.")
+            removed = archive_files(paths, month=month, receipt=receipt, user_id=request.user.pk)
+        except ModelValidationError as exc:
+            raise self._error(exc)
+        return Response({"deleted_files": removed}, headers={"Cache-Control": "private, no-store"})

@@ -72,7 +72,7 @@ import { Children as ReactChildren, useEffect, useRef, useMemo, useState, create
 import {
   ArrowLeft, UploadCloud, CheckCircle2, Building2, Users, UserRound, BriefcaseBusiness,
   ClipboardList, Sprout, FileText, ChartNoAxesCombined, Settings,
-  Search, Bell, Menu, X, RefreshCw, LogOut, CircleAlert, Wallet, Truck, CreditCard, Download, ClipboardCheck, Droplets
+  Search, Bell, Menu, X, RefreshCw, LogOut, CircleAlert, Wallet, Truck, CreditCard, Download, ClipboardCheck, Droplets, HardDrive, LockKeyhole
 } from "lucide-react";
 import {
   ResponsiveContainer, BarChart, Bar, Legend as RechartsLegend,
@@ -390,6 +390,7 @@ const greek = {
 "Record the villa condition independently from water measurements.": "Καταχωρίστε την κατάσταση κατοικίας ανεξάρτητα από τις μετρήσεις νερού.",
   "Storage data unavailable — total incomplete":"Μη διαθέσιμα στοιχεία αποθήκης — ελλιπές σύνολο",
   "Storage Manager":"Διαχείριση αποθήκης",
+  "Storage & Archive":"Αποθήκευση & Αρχειοθέτηση",
   "Gift type":"Είδος δώρου", "Christmas gift":"Δώρο Χριστουγέννων", "Leave gift":"Δώρο Άδειας", "Easter gift":"Δώρο Πάσχα",
   "Add IKA Gift":"Προσθήκη δώρου ΙΚΑ", "IKA Gift / month":"Δώρο ΙΚΑ / μήνα", "Salary cost + IKA + gifts":"Μισθολογικό κόστος + ΙΚΑ + δώρα",
   "Service":"Υπηρεσία", "Payment details":"Στοιχεία πληρωμής", "Invoice summary":"Σύνοψη τιμολογίου", "After this payment":"Μετά την πληρωμή", "Choose receipt":"Επιλογή αποδεικτικού", "Back to payments":"Επιστροφή στις πληρωμές", "Select a party and invoice to see the balance.":"Επιλέξτε συναλλασσόμενο και τιμολόγιο για το υπόλοιπο.", "Register a service payment":"Καταχώριση πληρωμής υπηρεσίας", "Saving...":"Αποθήκευση...", "Payment exceeds outstanding balance":"Το ποσό υπερβαίνει το υπόλοιπο", "PDF or image":"PDF ή εικόνα",
@@ -774,6 +775,7 @@ const navigation = [
   { id: "supplierPayments", label: "Supplier Payments", icon: CreditCard },
   { id: "companyGas", label: "Company Gas", icon: Truck },
   { id: "storage", label: "Storage Manager", icon: ClipboardList },
+  { id: "monthlyArchive", label: "Storage & Archive", icon: HardDrive },
   { id: "customers", label: "Customers", icon: Users, group: "CUSTOMERS" },
   { id: "villas", label: "Villas", icon: Building2 },
   { id: "groupedVillas", label: "Communal expenses", icon: Building2 },
@@ -4924,6 +4926,191 @@ function GroupedVillasPage({data, apiRequest, loadAll, onGroupsChange,initialSel
 
 Object.assign(greek,{"Grouped Villas":"Ομάδες Βιλών","Communal expenses":"Κοινόχρηστα"});
 
+function MonthlyArchivePage({apiRequest, token, language}) {
+  const t = (en, el) => language === "el" ? el : en;
+  const athensMonth = () => {
+    const parts = new Intl.DateTimeFormat("en-CA", {timeZone:"Europe/Athens", year:"numeric", month:"2-digit"}).formatToParts(new Date());
+    return parts.find(x=>x.type==="year").value+"-"+parts.find(x=>x.type==="month").value;
+  };
+  const currentMonth = athensMonth();
+  const [month, setMonth] = useState(currentMonth);
+  const [refresh, setRefresh] = useState(0);
+  const [stats, setStats] = useState({});
+  const [errors, setErrors] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [downloadError, setDownloadError] = useState("");
+  const activeDownload = useRef(null);
+  const mounted = useRef(true);
+  useEffect(()=>{
+    mounted.current=true;
+    return ()=>{mounted.current=false;activeDownload.current?.abort();};
+  },[]);
+  const recent = useMemo(()=>{
+    const [y,m] = currentMonth.split("-").map(Number);
+    const list = Array.from({length:3},(_,i)=>new Date(Date.UTC(y,m-1-i,1)).toISOString().slice(0,7));
+    return [...new Set([month,...list])].sort().reverse();
+  },[month,currentMonth]);
+  useEffect(()=>{
+    const controller = new AbortController();
+    let alive = true;
+    setLoading(true);setErrors({});setStats({});
+    Promise.all(recent.map(async key=>{
+      try {
+        const data = await apiRequest("/monthly-archive/?month="+encodeURIComponent(key),{signal:controller.signal,cache:"no-store"});
+        if(alive)setStats(old=>({...old,[key]:data}));
+      } catch(e) {
+        if(alive&&!controller.signal.aborted)setErrors(old=>({...old,[key]:e.message}));
+      }
+    })).finally(()=>{if(alive)setLoading(false);});
+    return ()=>{alive=false;controller.abort();};
+  },[recent,refresh,token]);
+
+  const selected = stats[month];
+  const disk = selected || Object.values(stats)[0];
+  const total = Number(disk?.total_bytes || 0);
+  const used = Number(disk?.used_bytes || 0);
+  const free = Number(disk?.free_bytes ?? Math.max(0,total-used));
+  const pct = total ? Math.max(0,Math.min(100,used/total*100)) : 0;
+  const color = pct >= 90 ? "bg-rose-500" : pct >= 80 ? "bg-amber-500" : "bg-teal-500";
+  const size = value => {
+    const n=Number(value);
+    if(!Number.isFinite(n))return "—";
+    if(n===0)return "0 B";
+    const i=Math.min(3,Math.max(0,Math.floor(Math.log(n)/Math.log(1024))));
+    return (n/1024**i).toLocaleString(language==="el"?"el-GR":"en-GB",{maximumFractionDigits:2})+" "+["B","KiB","MiB","GiB"][i];
+  };
+  const num = n=>Number(n||0).toLocaleString(language==="el"?"el-GR":"en-GB");
+  const monthLabel = key=>new Intl.DateTimeFormat(language==="el"?"el-GR":"en-GB",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(key+"-01T00:00:00Z"));
+  const changeMonth = value=>{
+    if(!value||value>currentMonth)return;
+    setMonth(value);setNotice("");setDownloadError("");
+  };
+
+  async function downloadArchive(){
+    if(!selected||busy)return;
+    const targetMonth=month;
+    const filename="Paros_Katoikia_"+targetMonth+".zip";
+    const controller=new AbortController();
+    activeDownload.current=controller;
+    setBusy(true);setNotice("");setDownloadError("");
+    let writable=null;
+    try {
+      // Chrome/Edge can stream huge ZIPs directly to a user-selected file.
+      // Other browsers use the existing Blob download pattern for smaller archives.
+      let handle=null;
+      if(typeof window.showSaveFilePicker==="function"){
+        try{
+          handle=await window.showSaveFilePicker({suggestedName:filename,types:[{description:"ZIP archive",accept:{"application/zip":[".zip"]}}]});
+        }catch(e){
+          if(e.name==="AbortError")return;
+          if(e.name!=="SecurityError"&&e.name!=="NotSupportedError")throw e;
+        }
+      }
+      if(!handle && Number(selected.available_bytes)>512*1024*1024){
+        throw new Error(t("For archives over 512 MiB, use Chrome or Edge to save the ZIP directly to disk.","Για αρχεία άνω των 512 MiB, χρησιμοποιήστε Chrome ή Edge για απευθείας αποθήκευση του ZIP στον δίσκο."));
+      }
+      const response=await fetch(API_URL+"/monthly-archive/export/?month="+encodeURIComponent(targetMonth),{
+        headers:{Authorization:"Bearer "+token},cache:"no-store",signal:controller.signal
+      });
+      if(!response.ok){
+        const body=await response.json().catch(()=>({}));
+        throw new Error(body.detail||body.message||t("Archive export failed.","Η εξαγωγή απέτυχε."));
+      }
+      if(handle){
+        if(!response.body)throw new Error(t("No download stream received.","Δεν ελήφθη ροή λήψης."));
+        writable=await handle.createWritable();
+        await response.body.pipeTo(writable,{signal:controller.signal});
+        writable=null;
+      }else{
+        const blob=await response.blob();
+        if(!blob.size)throw new Error(t("The ZIP is empty.","Το ZIP είναι κενό."));
+        const url=URL.createObjectURL(blob), a=document.createElement("a");
+        a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),60000);
+      }
+      if(mounted.current){
+        setNotice(t("Download completed. Open and verify the ZIP on your computer. No files have been deleted.","Η λήψη ολοκληρώθηκε. Ανοίξτε και ελέγξτε το ZIP στον υπολογιστή σας. Δεν διαγράφηκε κανένα αρχείο."));
+        setRefresh(n=>n+1);
+      }
+    }catch(e){
+      if(writable)await writable.abort().catch(()=>{});
+      if(mounted.current&&e.name!=="AbortError")setDownloadError(e.message);
+    }finally{
+      if(activeDownload.current===controller)activeDownload.current=null;
+      if(mounted.current)setBusy(false);
+    }
+  }
+
+  return <section className="space-y-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="!mb-1">{t("Storage & Archive","Αποθήκευση & Αρχειοθέτηση")}</h1>
+        <p className="text-sm text-slate-500">{t("Render persistent disk · monthly offline backups","Μόνιμος δίσκος Render · μηνιαία αντίγραφα ασφαλείας")}</p>
+      </div>
+      <button type="button" disabled={loading||busy} onClick={()=>setRefresh(v=>v+1)} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm hover:bg-teal-50 disabled:opacity-50"><RefreshCw size={17} className={loading?"animate-spin":""}/>{t("Refresh","Ανανέωση")}</button>
+    </div>
+
+    <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-teal-950 px-5 py-5 text-white sm:px-7">
+        <div className="flex items-center gap-3"><span className="rounded-2xl bg-white/10 p-3"><HardDrive size={25}/></span><div><div className="font-bold">{t("Persistent disk","Μόνιμος δίσκος")}</div><div className="mt-1 text-xs text-teal-200">/var/data/media</div></div></div>
+        {disk&&<span className={"rounded-full px-3 py-1.5 text-xs font-bold "+(pct>=90?"bg-rose-100 text-rose-800":pct>=80?"bg-amber-100 text-amber-900":"bg-teal-100 text-teal-900")}>{pct>=90?t("Critical capacity","Κρίσιμη χωρητικότητα"):pct>=80?t("Archive recommended","Συνιστάται αρχειοθέτηση"):t("Normal capacity","Κανονική χωρητικότητα")}</span>}
+      </div>
+      <div className="p-5 sm:p-7">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[[t("Used storage","Χρησιμοποιημένος χώρος"),disk?size(used):"—","text-slate-900"],[t("Available storage","Διαθέσιμος χώρος"),disk?size(free):"—","text-teal-800"],[t("Total capacity","Συνολική χωρητικότητα"),disk?size(total):"—","text-slate-900"]].map(([label,value,cls])=><div key={label} className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 p-4"><div className="text-xs font-semibold text-slate-500">{label}</div><div className={"mt-2 text-2xl font-extrabold tabular-nums "+cls}>{value}</div></div>)}
+        </div>
+        <div className="mt-6 flex items-end justify-between"><div className="text-sm font-bold text-slate-700">{t("Disk usage","Χρήση δίσκου")}</div><div className="text-2xl font-extrabold tabular-nums text-teal-900">{disk?pct.toFixed(1)+"%":"—"}</div></div>
+        <div className="relative mt-3 h-4 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={t("Disk usage","Χρήση δίσκου")} aria-valuenow={disk?Math.round(pct):undefined} aria-valuemin={0} aria-valuemax={100}>
+          <div className={"h-full rounded-full transition-all "+color} style={{width:pct+"%"}}/>
+          <div className="absolute inset-y-0 border-l-2 border-dashed border-slate-600/70" style={{left:"80%"}}/>
+          <div className="absolute inset-y-0 border-l-2 border-dashed border-rose-700/70" style={{left:"90%"}}/>
+        </div>
+        <div className="mt-2 flex flex-wrap justify-between gap-1 text-xs text-slate-500"><span>0%</span><span>{t("Warning at 80% · critical at 90%","Προειδοποίηση 80% · κρίσιμο 90%")}</span><span>100%</span></div>
+        {disk&&pct>=80&&<p role="status" className={"mt-4 rounded-xl p-3 text-sm font-semibold "+(pct>=90?"bg-rose-50 text-rose-800":"bg-amber-50 text-amber-900")}>{t("Download and verify an archive of older files to prepare for cleanup.","Κατεβάστε και ελέγξτε ένα αρχείο παλαιότερων μηνών για εκκαθάριση.")}</p>}
+      </div>
+    </div>
+
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 p-5">
+        <div><h2>{t("Monthly files","Μηνιαία αρχεία")}</h2><p className="mt-1 text-sm text-slate-500">{t("All customers, including confidential customers, company and communal documents.","Όλοι οι πελάτες, συμπεριλαμβανομένων των εμπιστευτικών, εταιρικά και κοινόχρηστα αρχεία.")}</p></div>
+        <label className="grid gap-1 text-xs font-semibold text-slate-600">{t("Select month","Επιλογή μήνα")}<input type="month" max={currentMonth} value={month} disabled={busy} onChange={e=>changeMonth(e.target.value)} className="min-h-11 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 disabled:opacity-50"/></label>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm"><thead className="bg-slate-50 text-xs font-bold text-slate-500"><tr><th className="px-5 py-3 text-left">{t("Month","Μήνας")}</th><th className="px-4 py-3 text-right">{t("Files online","Διαθέσιμα αρχεία")}</th><th className="px-4 py-3 text-right">{t("Size","Μέγεθος")}</th><th className="px-4 py-3 text-right">{t("Unavailable","Μη διαθέσιμα")}</th><th className="px-5 py-3 text-left">{t("Export today","Εξαγωγή σήμερα")}</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {recent.map(key=>{const row=stats[key];return <tr key={key} className={key===month?"bg-teal-50/60":"hover:bg-slate-50"}><td className="px-5 py-4"><button type="button" disabled={busy} onClick={()=>changeMonth(key)} className={"flex items-center gap-2 text-left font-bold capitalize "+(key===month?"text-teal-800":"text-slate-700")}><span className={"h-2 w-2 shrink-0 rounded-full "+(key===month?"bg-teal-600":"bg-slate-300")}/>{monthLabel(key)}</button></td><td className="px-4 py-4 text-right tabular-nums font-semibold">{row?num(row.available_files):"—"}</td><td className="px-4 py-4 text-right tabular-nums">{row?size(row.available_bytes):"—"}</td><td className="px-4 py-4 text-right tabular-nums">{row?num(row.missing_files):"—"}</td><td className="px-5 py-4">{row?<span className={"inline-flex rounded-full px-2.5 py-1 text-xs font-semibold "+(row.downloaded_today?"bg-emerald-100 text-emerald-800":"bg-slate-100 text-slate-600")}>{row.downloaded_today?t("Completed","Ολοκληρώθηκε"):t("Not yet","Εκκρεμεί")}</span>:<span className="text-xs text-slate-500">{errors[key]?t("Unavailable","Μη διαθέσιμο"):t("Loading…","Φόρτωση…")}</span>}</td></tr>;})}
+          </tbody>
+        </table>
+      </div>
+      {errors[month]&&<p role="alert" className="m-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{errors[month]}</p>}
+      <div className="grid gap-3 border-t border-slate-100 p-5 sm:grid-cols-3">
+        <div><div className="text-xs text-slate-500">{t("Selected month","Επιλεγμένος μήνας")}</div><div className="mt-1 font-bold capitalize text-slate-800">{monthLabel(month)}</div></div>
+        <div><div className="text-xs text-slate-500">{t("Eligible for cleanup","Διαθέσιμα για εκκαθάριση")}</div><div className="mt-1 font-bold text-slate-800">{selected?num(selected.deletable_files):"—"} {t("files","αρχεία")}</div></div>
+        <div><div className="text-xs text-slate-500">{t("Potential space recovered","Δυνητική ανάκτηση χώρου")}</div><div className="mt-1 font-bold text-teal-800">{selected?size(selected.deletable_bytes):"—"}</div></div>
+      </div>
+    </div>
+
+    <div className="grid gap-4 lg:grid-cols-2">
+      <div className="flex flex-col gap-3 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm">
+        <div className="flex items-center gap-2"><Download size={20} className="text-teal-700"/><h2>{t("Export ZIP","Εξαγωγή ZIP")}</h2></div>
+        <p className="text-sm leading-relaxed text-slate-600">{t("Includes monthly statement PDFs, customer attachments, company expenses and communal documents.","Περιλαμβάνει μηνιαίες καταστάσεις PDF, αρχεία πελατών, εταιρικές δαπάνες και κοινόχρηστα.")}</p>
+        <div className="min-w-0 break-all rounded-xl bg-slate-50 p-3 text-xs font-semibold text-slate-600">Paros_Katoikia_{month}.zip</div>
+        <button type="button" disabled={!selected||busy||loading} onClick={downloadArchive} className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50">{busy?<RefreshCw size={18} className="animate-spin"/>:<Download size={18}/>} {busy?t("Preparing / downloading…","Προετοιμασία / λήψη…"):t("Export ZIP","Εξαγωγή ZIP")}</button>
+      </div>
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex items-center gap-2"><LockKeyhole size={20} className="text-slate-500"/><h2>{t("Delete monthly files","Διαγραφή μηνιαίων αρχείων")}</h2></div>
+        <p className="text-sm leading-relaxed text-slate-600">{t("Deletion is disabled during export testing. Historical database records are never deleted.","Η διαγραφή είναι απενεργοποιημένη κατά τη δοκιμή εξαγωγής. Τα ιστορικά δεδομένα της βάσης δεν διαγράφονται ποτέ.")}</p>
+        <div className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900">{t("Download on the same day and verify the ZIP before any future cleanup.","Απαιτείται λήψη την ίδια ημέρα και έλεγχος του ZIP πριν από την εκκαθάριση.")}</div>
+        <button type="button" disabled className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-4 py-3 text-sm font-bold text-slate-400 cursor-not-allowed"><LockKeyhole size={17}/>{t("Delete Files — disabled","Διαγραφή αρχείων — ανενεργή")}</button>
+      </div>
+    </div>
+    {notice&&<p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">{notice}</p>}
+    {downloadError&&<p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-800">{downloadError}</p>}
+  </section>;
+}
+
 export default function App() {
   const [language, setLanguage] = useState(() => localStorage.getItem("pk_language") === "el" ? "el" : "en");
   const [mobileTableMode, setMobileTableMode] = useState(() => localStorage.getItem("pk_mobile_tables") === "compact" ? "compact" : "cards");
@@ -4987,8 +5174,9 @@ export default function App() {
   const [identityRetry, setIdentityRetry] = useState(0);
   const verified = identity?.token === token && Boolean(token);
   const technician = verified && identity.role === "technician";
+  const canArchive = verified && !technician && identity.can_archive === true;
   const [requestedPage, setActivePage] = useState("overview");
-  const activePage = technician && !["houseChecks", "waterMeasurements"].includes(requestedPage) ? "houseChecks" : requestedPage;
+  const activePage = technician && !["houseChecks", "waterMeasurements"].includes(requestedPage) ? "houseChecks" : requestedPage === "monthlyArchive" && !canArchive ? "overview" : requestedPage;
   const [weeklyRefresh, setWeeklyRefresh] = useState(0);
   useEffect(() => {
     if (!token) return;
@@ -5638,7 +5826,7 @@ export default function App() {
 
 
         <nav className="side-nav">
-          {(technician ? navigation.filter(item => ["houseChecks", "waterMeasurements"].includes(item.id)) : navigation).map(({ id, label, icon: Icon, group }) => (
+          {(technician ? navigation.filter(item => ["houseChecks", "waterMeasurements"].includes(item.id)) : navigation.filter(item => item.id !== "monthlyArchive" || canArchive)).map(({ id, label, icon: Icon, group }) => (
             <div key={id}>{group && <div className="nav-caption">{tr(group)}</div>}<button
               key={id}
               title={tr(label)} aria-label={tr(label)} aria-current={activePage === id ? "page" : undefined} className={`nav-item ${activePage === id ? "active" : ""}`}
@@ -5738,6 +5926,8 @@ export default function App() {
 
           {!technician && entryPage === "invoiceWorkspace" ? <PendingInvoiceWorkspace data={data} apiRequest={apiRequest} loadAll={apiRequestAllPages} token={token} onRefresh={loadDashboard} onClose={()=>setEntryPage(null)}/> : !technician && ["constructionNew","constructionList"].includes(entryPage) ? <ConstructionProjects key={entryPage} initialNew={entryPage==="constructionNew"} villas={data.villas} apiRequest={apiRequest} loadProjects={apiRequestAllPages} onClose={()=>setEntryPage(null)}/> : !technician && ["communalWork","communalInvoice"].includes(entryPage?.kind) ? <RecordEntry key={entryPage.kind+"-"+entryPage.group.id} page={entryPage.kind==="communalInvoice"?"invoices":"workEntries"} communalGroup={entryPage.group} data={data} apiRequest={apiRequest} loadProjects={apiRequestAllPages} onClose={()=>{setCommunalReturn(entryPage.group);setEntryPage(null);}} onSaved={loadDashboard}/> : !technician && entryPage ? <RecordEntry key={entryPage} page={entryPage} data={data} apiRequest={apiRequest} loadProjects={apiRequestAllPages} onClose={()=>setEntryPage(null)} onSaved={loadDashboard}/> : activePage === "attendance" && !technician ? <AttendanceWorkspace key={token} apiRequest={apiRequest} employees={data.employees}/> : activePage === "projections" ? (
             <ProjectionBaselinePage key={token} apiRequest={apiRequest} onPrivateEntrance={()=>{setPrivateError('');setPrivatePrompt(true);}}/>
+          ) : activePage === "monthlyArchive" && canArchive ? (
+            <MonthlyArchivePage key={token} apiRequest={apiRequest} token={token} language={language}/>
           ) : activePage === "storage" ? (
             <StorageManager key={storageVisit} data={data} apiRequest={apiRequest} onRefresh={loadDashboard}/>
           ) : activePage === "companyGas" ? (

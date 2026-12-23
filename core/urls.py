@@ -1,11 +1,12 @@
-
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
 from .permissions import BusinessAccess, is_technician
+
 from .views import (
     CustomerViewSet, HouseViewSet, VillaProgramViewSet, DepartmentViewSet,
     ServiceCategoryViewSet, VillaServicePriceViewSet, EmployeeViewSet,
@@ -15,15 +16,24 @@ from .views import (
     HouseInspectionViewSet, WeeklyChecksView, ImportantJobReminderViewSet,
     CompanyGasViewSet, IKAViewSet, IkaGiftViewSet, SpecialProjectViewSet,
 )
+
 from .views import ExtraCheckViewSet, PendingInvoiceViewSet, EmployeeGroupViewSet
 from .views import GroupedVillaViewSet
 from .views import PoolMaintenanceView
+
+# Monthly archive
+from .views import MonthlyArchiveViewSet
+
 from .weekly_checks_api import (
-    HouseWaterReadingViewSet, HouseWaterTankViewSet, HouseWaterTankReadingViewSet,
+    HouseWaterReadingViewSet,
+    HouseWaterTankViewSet,
+    HouseWaterTankReadingViewSet,
 )
+
 from .business_overview_export import export_business_overview
 from .storage_api import StorageManagerView
 from .projections import ProjectionBaselineView
+
 from .confidential_api import (
     ConfidentialUnlockView,
     ConfidentialStatusView,
@@ -41,22 +51,29 @@ class BusinessOverviewExportView(APIView):
 
 
 class RestrictedStorageManagerView(StorageManagerView):
-    permission_classes = [BusinessAccess, *StorageManagerView.permission_classes]
+    permission_classes = [
+        BusinessAccess,
+        *StorageManagerView.permission_classes
+    ]
 
 
 class CurrentUserView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        technician = is_technician(request.user)
+
         return Response({
             'username': request.user.get_username(),
-            'role': 'technician' if is_technician(request.user) else 'business'
+            'role': 'technician' if technician else 'business',
+            'can_archive': request.user.is_staff and not technician,
         })
 
 
 class BusinessRouter(DefaultRouter):
     def get_api_root_view(self, api_urls=None):
         view = super().get_api_root_view(api_urls)
+
         return self.APIRootView.as_view(
             api_root_dict=view.initkwargs['api_root_dict'],
             permission_classes=[BusinessAccess]
@@ -94,19 +111,88 @@ router.register('ika', IKAViewSet, basename='ika')
 router.register('ika-gifts', IkaGiftViewSet, basename='ika-gift')
 router.register('special-projects', SpecialProjectViewSet, basename='special-project')
 
+
 urlpatterns = [
-    path('confidential/unlock/', ConfidentialUnlockView.as_view(), name='confidential-unlock'),
-    path('confidential/status/', ConfidentialStatusView.as_view(), name='confidential-status'),
-    path('confidential/lock/', ConfidentialLockView.as_view(), name='confidential-lock'),
-    path('confidential/records/<str:dataset>/', ConfidentialRecordsView.as_view(), name='confidential-records'),
-    path('confidential/statements/<int:customer_id>/<str:output_format>/', ConfidentialStatementView.as_view(), name='confidential-statement'),
-    path('projections/baseline/', ProjectionBaselineView.as_view(), name='projection-baseline'),
-    path('business-export/', BusinessOverviewExportView.as_view(), name='business-overview-export'),
-    path('weekly-checks/', WeeklyChecksView.as_view(), name='weekly-checks'),
-    path('pool-maintenance/', PoolMaintenanceView.as_view(), name='pool-maintenance'),
-    path('storage/', RestrictedStorageManagerView.as_view(), name='storage-manager'),
-    path('auth/me/', CurrentUserView.as_view(), name='current-user'),
-    path('auth/login/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
-    path('auth/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path(
+        'confidential/unlock/',
+        ConfidentialUnlockView.as_view(),
+        name='confidential-unlock'
+    ),
+    path(
+        'confidential/status/',
+        ConfidentialStatusView.as_view(),
+        name='confidential-status'
+    ),
+    path(
+        'confidential/lock/',
+        ConfidentialLockView.as_view(),
+        name='confidential-lock'
+    ),
+    path(
+        'confidential/records/<str:dataset>/',
+        ConfidentialRecordsView.as_view(),
+        name='confidential-records'
+    ),
+    path(
+        'confidential/statements/<int:customer_id>/<str:output_format>/',
+        ConfidentialStatementView.as_view(),
+        name='confidential-statement'
+    ),
+    path(
+        'projections/baseline/',
+        ProjectionBaselineView.as_view(),
+        name='projection-baseline'
+    ),
+    path(
+        'business-export/',
+        BusinessOverviewExportView.as_view(),
+        name='business-overview-export'
+    ),
+    path(
+        'weekly-checks/',
+        WeeklyChecksView.as_view(),
+        name='weekly-checks'
+    ),
+    path(
+        'pool-maintenance/',
+        PoolMaintenanceView.as_view(),
+        name='pool-maintenance'
+    ),
+    path(
+        'storage/',
+        RestrictedStorageManagerView.as_view(),
+        name='storage-manager'
+    ),
+
+    # Monthly archive — DOWNLOAD ONLY during testing
+    path(
+        'monthly-archive/',
+        MonthlyArchiveViewSet.as_view({'get': 'list'}),
+        name='monthly-archive-status'
+    ),
+    path(
+        'monthly-archive/export/',
+        MonthlyArchiveViewSet.as_view({'get': 'export'}),
+        name='monthly-archive-export'
+    ),
+
+    # Deletion endpoint intentionally disabled until exports are verified.
+
+    path(
+        'auth/me/',
+        CurrentUserView.as_view(),
+        name='current-user'
+    ),
+    path(
+        'auth/login/',
+        TokenObtainPairView.as_view(),
+        name='token_obtain_pair'
+    ),
+    path(
+        'auth/refresh/',
+        TokenRefreshView.as_view(),
+        name='token_refresh'
+    ),
+
     path('', include(router.urls)),
 ]
