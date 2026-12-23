@@ -4936,9 +4936,15 @@ function MonthlyArchivePage({apiRequest, token, language}) {
   const [month, setMonth] = useState(currentMonth);
   const [refresh, setRefresh] = useState(0);
   const [stats, setStats] = useState({});
+  const [pending, setPending] = useState(null);
+  const [pendingError, setPendingError] = useState("");
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [archiveChecked, setArchiveChecked] = useState(false);
+  const locked = busy || deleting || !!confirmDelete;
   const [notice, setNotice] = useState("");
   const [downloadError, setDownloadError] = useState("");
   const activeDownload = useRef(null);
@@ -4955,15 +4961,17 @@ function MonthlyArchivePage({apiRequest, token, language}) {
   useEffect(()=>{
     const controller = new AbortController();
     let alive = true;
-    setLoading(true);setErrors({});setStats({});
-    Promise.all(recent.map(async key=>{
+    setLoading(true);setErrors({});setStats({});setPending(null);setPendingError("");
+    Promise.all([apiRequest("/monthly-archive/?all=1",{signal:controller.signal,cache:"no-store"})
+      .then(data=>{if(alive)setPending(data);})
+      .catch(e=>{if(alive&&!controller.signal.aborted)setPendingError(e.message);}), ...recent.map(async key=>{
       try {
         const data = await apiRequest("/monthly-archive/?month="+encodeURIComponent(key),{signal:controller.signal,cache:"no-store"});
         if(alive)setStats(old=>({...old,[key]:data}));
       } catch(e) {
         if(alive&&!controller.signal.aborted)setErrors(old=>({...old,[key]:e.message}));
       }
-    })).finally(()=>{if(alive)setLoading(false);});
+    })]).finally(()=>{if(alive)setLoading(false);});
     return ()=>{alive=false;controller.abort();};
   },[recent,refresh,token]);
 
@@ -4984,14 +4992,15 @@ function MonthlyArchivePage({apiRequest, token, language}) {
   const num = n=>Number(n||0).toLocaleString(language==="el"?"el-GR":"en-GB");
   const monthLabel = key=>new Intl.DateTimeFormat(language==="el"?"el-GR":"en-GB",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(key+"-01T00:00:00Z"));
   const changeMonth = value=>{
-    if(!value||value>currentMonth)return;
+    if(locked||!value||value>currentMonth)return;
     setMonth(value);setNotice("");setDownloadError("");
   };
 
-  async function downloadArchive(){
-    if(!selected||busy)return;
+  async function downloadArchive(all=false){
+    if(locked||loading||(all?!pending?.months?.length:!selected))return;
     const targetMonth=month;
-    const filename="Paros_Katoikia_"+targetMonth+".zip";
+    const filename=all?"Paros_Katoikia_All_Months.zip":"Paros_Katoikia_"+targetMonth+".zip";
+    const query=all?"all=1":"month="+encodeURIComponent(targetMonth);
     const controller=new AbortController();
     activeDownload.current=controller;
     setBusy(true);setNotice("");setDownloadError("");
@@ -5008,10 +5017,10 @@ function MonthlyArchivePage({apiRequest, token, language}) {
           if(e.name!=="SecurityError"&&e.name!=="NotSupportedError")throw e;
         }
       }
-      if(!handle && Number(selected.available_bytes)>512*1024*1024){
+      if(!handle && Number(all?pending.available_bytes:selected.available_bytes)>512*1024*1024){
         throw new Error(t("For archives over 512 MiB, use Chrome or Edge to save the ZIP directly to disk.","Για αρχεία άνω των 512 MiB, χρησιμοποιήστε Chrome ή Edge για απευθείας αποθήκευση του ZIP στον δίσκο."));
       }
-      const response=await fetch(API_URL+"/monthly-archive/export/?month="+encodeURIComponent(targetMonth),{
+      const response=await fetch(API_URL+"/monthly-archive/export/?"+query,{
         headers:{Authorization:"Bearer "+token},cache:"no-store",signal:controller.signal
       });
       if(!response.ok){
@@ -5024,7 +5033,24 @@ function MonthlyArchivePage({apiRequest, token, language}) {
         await response.body.pipeTo(writable,{signal:controller.signal});
         writable=null;
       }else{
-        const blob=await response.blob();
+        let blob;
+        if(response.body){
+          const reader=response.body.getReader(), chunks=[];
+          let bytes=0;
+          while(true){
+            const {done,value}=await reader.read();
+            if(done)break;
+            bytes+=value.byteLength;
+            if(bytes>512*1024*1024){
+              await reader.cancel();
+              throw new Error(t("This ZIP exceeds 512 MiB. Use Chrome or Edge to save directly to disk.","Το ZIP ξεπερνά τα 512 MiB. Χρησιμοποιήστε Chrome ή Edge για απευθείας αποθήκευση."));
+            }
+            chunks.push(value);
+          }
+          blob=new Blob(chunks,{type:"application/zip"});
+        }else{
+          throw new Error(t("No download stream received.","Δεν ελήφθη ροή λήψης."));
+        }
         if(!blob.size)throw new Error(t("The ZIP is empty.","Το ZIP είναι κενό."));
         const url=URL.createObjectURL(blob), a=document.createElement("a");
         a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
@@ -5043,13 +5069,45 @@ function MonthlyArchivePage({apiRequest, token, language}) {
     }
   }
 
+  const sameDayMessage = t("You must download the archive for the selected month today before deleting its files.","Πρέπει να κατεβάσετε το αρχείο του επιλεγμένου μήνα σήμερα πριν διαγράψετε τα αρχεία του.");
+
+  function beginDelete(){
+    if(!selected||locked||loading)return;
+    setNotice("");setDownloadError("");
+    if(!selected.downloaded_today){setDownloadError(sameDayMessage);return;}
+    if(!Number(selected.deletable_files)){
+      setNotice(t("No files are eligible for cleanup in this month.","Δεν υπάρχουν αρχεία προς διαγραφή για αυτόν τον μήνα."));
+      return;
+    }
+    setArchiveChecked(false);
+    setConfirmDelete({month,files:selected.deletable_files,bytes:selected.deletable_bytes});
+  }
+
+  async function confirmDeletion(){
+    if(!confirmDelete||!archiveChecked||deleting||busy||confirmDelete.month!==month)return;
+    setDeleting(true);setNotice("");setDownloadError("");
+    try{
+      const data=await apiRequest("/monthly-archive/delete-files/",{
+        method:"POST",body:JSON.stringify({month:confirmDelete.month,confirmed:true})
+      });
+      if(mounted.current)setNotice(t(
+        num(data.deleted_files)+" files removed from the server. All database records were retained.",
+        "Διαγράφηκαν "+num(data.deleted_files)+" αρχεία από τον διακομιστή. Όλες οι εγγραφές της βάσης διατηρήθηκαν."
+      ));
+    }catch(e){
+      if(mounted.current)setDownloadError(e.message.includes("You must download the archive for the selected month today")?sameDayMessage:e.message);
+    }finally{
+      if(mounted.current){setDeleting(false);setConfirmDelete(null);setArchiveChecked(false);setRefresh(n=>n+1);}
+    }
+  }
+
   return <section className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="!mb-1">{t("Storage & Archive","Αποθήκευση & Αρχειοθέτηση")}</h1>
         <p className="text-sm text-slate-500">{t("Render persistent disk · monthly offline backups","Μόνιμος δίσκος Render · μηνιαία αντίγραφα ασφαλείας")}</p>
       </div>
-      <button type="button" disabled={loading||busy} onClick={()=>setRefresh(v=>v+1)} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm hover:bg-teal-50 disabled:opacity-50"><RefreshCw size={17} className={loading?"animate-spin":""}/>{t("Refresh","Ανανέωση")}</button>
+      <button type="button" disabled={loading||locked} onClick={()=>setRefresh(v=>v+1)} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm hover:bg-teal-50 disabled:opacity-50"><RefreshCw size={17} className={loading?"animate-spin":""}/>{t("Refresh","Ανανέωση")}</button>
     </div>
 
     <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
@@ -5075,12 +5133,12 @@ function MonthlyArchivePage({apiRequest, token, language}) {
     <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 p-5">
         <div><h2>{t("Monthly files","Μηνιαία αρχεία")}</h2><p className="mt-1 text-sm text-slate-500">{t("All customers, including confidential customers, company and communal documents.","Όλοι οι πελάτες, συμπεριλαμβανομένων των εμπιστευτικών, εταιρικά και κοινόχρηστα αρχεία.")}</p></div>
-        <label className="grid gap-1 text-xs font-semibold text-slate-600">{t("Select month","Επιλογή μήνα")}<input type="month" max={currentMonth} value={month} disabled={busy} onChange={e=>changeMonth(e.target.value)} className="min-h-11 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 disabled:opacity-50"/></label>
+        <label className="grid gap-1 text-xs font-semibold text-slate-600">{t("Select month","Επιλογή μήνα")}<input type="month" max={currentMonth} value={month} disabled={locked} onChange={e=>changeMonth(e.target.value)} className="min-h-11 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 disabled:opacity-50"/></label>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm"><thead className="bg-slate-50 text-xs font-bold text-slate-500"><tr><th className="px-5 py-3 text-left">{t("Month","Μήνας")}</th><th className="px-4 py-3 text-right">{t("Files online","Διαθέσιμα αρχεία")}</th><th className="px-4 py-3 text-right">{t("Size","Μέγεθος")}</th><th className="px-4 py-3 text-right">{t("Unavailable","Μη διαθέσιμα")}</th><th className="px-5 py-3 text-left">{t("Export today","Εξαγωγή σήμερα")}</th></tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {recent.map(key=>{const row=stats[key];return <tr key={key} className={key===month?"bg-teal-50/60":"hover:bg-slate-50"}><td className="px-5 py-4"><button type="button" disabled={busy} onClick={()=>changeMonth(key)} className={"flex items-center gap-2 text-left font-bold capitalize "+(key===month?"text-teal-800":"text-slate-700")}><span className={"h-2 w-2 shrink-0 rounded-full "+(key===month?"bg-teal-600":"bg-slate-300")}/>{monthLabel(key)}</button></td><td className="px-4 py-4 text-right tabular-nums font-semibold">{row?num(row.available_files):"—"}</td><td className="px-4 py-4 text-right tabular-nums">{row?size(row.available_bytes):"—"}</td><td className="px-4 py-4 text-right tabular-nums">{row?num(row.missing_files):"—"}</td><td className="px-5 py-4">{row?<span className={"inline-flex rounded-full px-2.5 py-1 text-xs font-semibold "+(row.downloaded_today?"bg-emerald-100 text-emerald-800":"bg-slate-100 text-slate-600")}>{row.downloaded_today?t("Completed","Ολοκληρώθηκε"):t("Not yet","Εκκρεμεί")}</span>:<span className="text-xs text-slate-500">{errors[key]?t("Unavailable","Μη διαθέσιμο"):t("Loading…","Φόρτωση…")}</span>}</td></tr>;})}
+            {recent.map(key=>{const row=stats[key];return <tr key={key} className={key===month?"bg-teal-50/60":"hover:bg-slate-50"}><td className="px-5 py-4"><button type="button" disabled={locked} onClick={()=>changeMonth(key)} className={"flex items-center gap-2 text-left font-bold capitalize "+(key===month?"text-teal-800":"text-slate-700")}><span className={"h-2 w-2 shrink-0 rounded-full "+(key===month?"bg-teal-600":"bg-slate-300")}/>{monthLabel(key)}</button></td><td className="px-4 py-4 text-right tabular-nums font-semibold">{row?num(row.available_files):"—"}</td><td className="px-4 py-4 text-right tabular-nums">{row?size(row.available_bytes):"—"}</td><td className="px-4 py-4 text-right tabular-nums">{row?num(row.missing_files):"—"}</td><td className="px-5 py-4">{row?<span className={"inline-flex rounded-full px-2.5 py-1 text-xs font-semibold "+(row.downloaded_today?"bg-emerald-100 text-emerald-800":"bg-slate-100 text-slate-600")}>{row.downloaded_today?t("Completed","Ολοκληρώθηκε"):t("Not yet","Εκκρεμεί")}</span>:<span className="text-xs text-slate-500">{errors[key]?t("Unavailable","Μη διαθέσιμο"):t("Loading…","Φόρτωση…")}</span>}</td></tr>;})}
           </tbody>
         </table>
       </div>
@@ -5095,19 +5153,42 @@ function MonthlyArchivePage({apiRequest, token, language}) {
     <div className="grid gap-4 lg:grid-cols-2">
       <div className="flex flex-col gap-3 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm">
         <div className="flex items-center gap-2"><Download size={20} className="text-teal-700"/><h2>{t("Export ZIP","Εξαγωγή ZIP")}</h2></div>
-        <p className="text-sm leading-relaxed text-slate-600">{t("Includes monthly statement PDFs, customer attachments, company expenses and communal documents.","Περιλαμβάνει μηνιαίες καταστάσεις PDF, αρχεία πελατών, εταιρικές δαπάνες και κοινόχρηστα.")}</p>
+        <p className="text-sm leading-relaxed text-slate-600">{t("Includes monthly and construction statement PDFs, customer attachments, company expenses and communal documents.","Περιλαμβάνει μηνιαίες καταστάσεις και καταστάσεις κατασκευαστικών έργων PDF, αρχεία πελατών, εταιρικές δαπάνες και κοινόχρηστα.")}</p>
+        <div className="rounded-xl border border-teal-200 bg-teal-50 p-4">
+          <div className="font-bold text-teal-950">{t("All pending months","Όλοι οι εκκρεμείς μήνες")}</div>
+          <p className="mt-1 text-xs text-teal-800">{t("Includes months with files still online and months not previously exported, plus the current month. Each month keeps its own folder.","Περιλαμβάνει μήνες με διαθέσιμα αρχεία, μήνες χωρίς προηγούμενη εξαγωγή και τον τρέχοντα μήνα. Κάθε μήνας διατηρεί τον δικό του φάκελο.")}</p>
+          {pending&&<div className="my-3 text-sm text-teal-900"><strong>{num(pending.months.length)} {t("months","μήνες")}</strong> · {size(pending.available_bytes)} {t("attachments","συνημμένα")}<div className="mt-2 max-h-24 overflow-y-auto text-xs">{pending.months.map(monthLabel).join(" · ")}</div></div>}
+          {pendingError&&<p role="alert" className="my-2 text-xs text-rose-800">{pendingError}</p>}
+          <button type="button" disabled={!pending?.months?.length||locked||loading} onClick={()=>downloadArchive(true)} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-800 px-4 py-3 text-sm font-bold text-white hover:bg-teal-950 disabled:opacity-50"><Download size={18}/>{t("Export All Pending Months","Εξαγωγή όλων των εκκρεμών μηνών")}</button>
+        </div>
         <div className="min-w-0 break-all rounded-xl bg-slate-50 p-3 text-xs font-semibold text-slate-600">Paros_Katoikia_{month}.zip</div>
-        <button type="button" disabled={!selected||busy||loading} onClick={downloadArchive} className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50">{busy?<RefreshCw size={18} className="animate-spin"/>:<Download size={18}/>} {busy?t("Preparing / downloading…","Προετοιμασία / λήψη…"):t("Export ZIP","Εξαγωγή ZIP")}</button>
+        <button type="button" disabled={!selected||locked||loading} onClick={()=>downloadArchive(false)} className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50">{busy?<RefreshCw size={18} className="animate-spin"/>:<Download size={18}/>} {busy?t("Preparing / downloading…","Προετοιμασία / λήψη…"):t("Export ZIP","Εξαγωγή ZIP")}</button>
       </div>
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center gap-2"><LockKeyhole size={20} className="text-slate-500"/><h2>{t("Delete monthly files","Διαγραφή μηνιαίων αρχείων")}</h2></div>
-        <p className="text-sm leading-relaxed text-slate-600">{t("Deletion is disabled during export testing. Historical database records are never deleted.","Η διαγραφή είναι απενεργοποιημένη κατά τη δοκιμή εξαγωγής. Τα ιστορικά δεδομένα της βάσης δεν διαγράφονται ποτέ.")}</p>
-        <div className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900">{t("Download on the same day and verify the ZIP before any future cleanup.","Απαιτείται λήψη την ίδια ημέρα και έλεγχος του ZIP πριν από την εκκαθάριση.")}</div>
-        <button type="button" disabled className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-4 py-3 text-sm font-bold text-slate-400 cursor-not-allowed"><LockKeyhole size={17}/>{t("Delete Files — disabled","Διαγραφή αρχείων — ανενεργή")}</button>
+        <p className="text-sm leading-relaxed text-slate-600">{t("Remove only eligible attachments for the selected month. Historical database records and amounts are retained.","Διαγράφονται μόνο τα επιλέξιμα αρχεία του επιλεγμένου μήνα. Οι ιστορικές εγγραφές και τα ποσά παραμένουν στη βάση.")}</p>
+        <div className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900">{t("Download and verify the ZIP today before deleting the files.","Κατεβάστε και ελέγξτε το ZIP σήμερα πριν από τη διαγραφή των αρχείων.")}</div>
+        <button type="button" disabled={!selected||locked||loading} onClick={beginDelete} className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"><LockKeyhole size={17}/>{deleting?t("Deleting…","Διαγραφή…"):t("Delete Files","Διαγραφή αρχείων")}</button>
       </div>
     </div>
     {notice&&<p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">{notice}</p>}
     {downloadError&&<p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-800">{downloadError}</p>}
+    {confirmDelete&&createPortal(<div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/60 p-4" onKeyDown={e=>{if(e.key==="Escape"&&!deleting){setConfirmDelete(null);setArchiveChecked(false);}}}>
+      <div role="dialog" aria-modal="true" aria-labelledby="archive-delete-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+        <h2 id="archive-delete-title" className="!mb-2 text-xl font-bold text-rose-800">{t("Confirm file deletion","Επιβεβαίωση διαγραφής αρχείων")}</h2>
+        <p className="text-sm text-slate-600">{t("Files will no longer be available online. Keep your downloaded ZIP safely backed up. No database records will be deleted.","Τα αρχεία δεν θα είναι πλέον διαθέσιμα online. Φυλάξτε με ασφάλεια το ZIP. Δεν θα διαγραφούν εγγραφές από τη βάση.")}</p>
+        <dl className="my-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-sm">
+          <dt className="text-slate-500">{t("Month","Μήνας")}</dt><dd className="text-right font-bold capitalize">{monthLabel(confirmDelete.month)}</dd>
+          <dt className="text-slate-500">{t("Eligible files","Επιλέξιμα αρχεία")}</dt><dd className="text-right font-bold">{num(confirmDelete.files)}</dd>
+          <dt className="text-slate-500">{t("Space recovered","Ανάκτηση χώρου")}</dt><dd className="text-right font-bold">{size(confirmDelete.bytes)}</dd>
+        </dl>
+        <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-950"><input autoFocus type="checkbox" className="mt-1 h-4 w-4 shrink-0" disabled={deleting} checked={archiveChecked} onChange={e=>setArchiveChecked(e.target.checked)}/>{t("I saved and opened today's ZIP for this month and verified its contents.","Αποθήκευσα και άνοιξα το σημερινό ZIP του συγκεκριμένου μήνα και έλεγξα το περιεχόμενό του.")}</label>
+        <div className="mt-5 flex flex-wrap justify-end gap-3">
+          <button type="button" disabled={deleting} onClick={()=>{setConfirmDelete(null);setArchiveChecked(false);}} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">{t("Cancel","Ακύρωση")}</button>
+          <button type="button" disabled={!archiveChecked||deleting} onClick={confirmDeletion} className="inline-flex items-center gap-2 rounded-xl bg-rose-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-rose-800 disabled:opacity-50">{deleting&&<RefreshCw size={16} className="animate-spin"/>}{deleting?t("Deleting…","Διαγραφή…"):t("Delete files permanently","Οριστική διαγραφή αρχείων")}</button>
+        </div>
+      </div>
+    </div>,document.body)}
   </section>;
 }
 

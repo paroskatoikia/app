@@ -681,6 +681,40 @@ def _program_active(program, start, next_month):
             and (program.end_date is None or program.end_date >= start))
 
 
+def construction_projects_for_month(customer, month):
+    """Projects relevant to the selected month, kept separate from normal billing."""
+    from .models import SpecialProject
+
+    start, next_month = _period_bounds(month)
+    cutoff = min(timezone.localdate(), next_month - timedelta(days=1))
+    if cutoff < start:
+        return SpecialProject.objects.none()
+
+    work_ids = WorkEntry.objects.filter(
+        special_project__isnull=False, work_date__range=(start, cutoff)
+    ).values("special_project_id")
+    invoice_ids = Invoice.objects.filter(
+        special_project__isnull=False, invoice_date__range=(start, cutoff)
+    ).values("special_project_id")
+    payment_ids = CustomerPayment.objects.filter(
+        invoice__special_project__isnull=False, payment_date__range=(start, cutoff)
+    ).values("invoice__special_project_id")
+
+    active_in_month = (
+        Q(status__in=("accepted", "in_progress", "completed"))
+        & (Q(start_date__lte=cutoff) |
+           Q(start_date__isnull=True, created_at__date__lte=cutoff))
+        & (Q(completion_date__isnull=True) | Q(completion_date__gte=start))
+    )
+
+    return SpecialProject.objects.filter(
+        house__customer=customer, house__is_company_property=False
+    ).filter(
+        active_in_month | Q(pk__in=work_ids) | Q(pk__in=invoice_ids) |
+        Q(pk__in=payment_ids)
+    ).select_related("house__customer").order_by("title", "pk")
+
+
 def export_customer_statement(customer, month=None, output_format="zip"):
     """Generate one monthly statement ZIP with the month's supporting invoices."""
     today = timezone.localdate()
@@ -691,11 +725,12 @@ def export_customer_statement(customer, month=None, output_format="zip"):
     villas = list(House.objects.filter(customer=customer, is_company_property=False).order_by('name'))
     villa_ids = [v.pk for v in villas]
 
+    # Construction projects are billed separately from monthly villa management.
     works = list(WorkEntry.objects.filter(
-        ownership="customer", house_id__in=villa_ids, work_date__gte=start, work_date__lte=cutoff
+        ownership="customer", house_id__in=villa_ids, work_date__gte=start, work_date__lte=cutoff, special_project__isnull=True
     ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).select_related('house', 'service__department', 'special_project', 'extra_check').order_by('work_date', 'pk'))
     invoices = list(Invoice.objects.filter(
-        ownership="customer", house_id__in=villa_ids, invoice_date__gte=start, invoice_date__lte=cutoff
+        ownership="customer", house_id__in=villa_ids, invoice_date__gte=start, invoice_date__lte=cutoff, special_project__isnull=True
     ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).select_related('house', 'department', 'supplier').order_by('invoice_date', 'pk'))
     programs = list(VillaProgram.objects.filter(
         house_id__in=villa_ids
@@ -704,19 +739,20 @@ def export_customer_statement(customer, month=None, output_format="zip"):
                        and p.start_date <= cutoff]
     payments = list(CustomerPayment.objects.filter(
         customer=customer, payment_date__gte=start, payment_date__lte=cutoff
-    ).order_by('payment_date', 'pk'))
+    ).exclude(invoice__special_project__isnull=False).order_by('payment_date', 'pk'))
 
     # Opening balance uses every historical charge/payment before this month.
     old_work = WorkEntry.objects.filter(
-        ownership="customer", house_id__in=villa_ids, work_date__lt=start
+        ownership="customer", house_id__in=villa_ids, work_date__lt=start, special_project__isnull=True
     ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).values_list('customer_charge', flat=True)
     old_additional = WorkEntry.objects.filter(
-        ownership="customer", house_id__in=villa_ids, work_date__lt=start
+        ownership="customer", house_id__in=villa_ids, work_date__lt=start, special_project__isnull=True
     ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).values_list('additional_charges', flat=True)
     old_invoices = Invoice.objects.filter(
-        ownership="customer", house_id__in=villa_ids, invoice_date__lt=start
+        ownership="customer", house_id__in=villa_ids, invoice_date__lt=start, special_project__isnull=True
     ).exclude(grouped_villa__isnull=False, grouped_as_normal=False).values_list('amount', flat=True)
-    old_payments = list(CustomerPayment.objects.filter(customer=customer, payment_date__lt=start))
+    old_payments = list(CustomerPayment.objects.filter(customer=customer, payment_date__lt=start)
+                        .exclude(invoice__special_project__isnull=False))
     # All recorded customer receipts reduce the same account balance.
     old_paid = sum((D(p.amount) for p in old_payments), D(0))
     paid = sum((D(p.amount) for p in payments), D(0))
@@ -780,6 +816,41 @@ def export_customer_statement(customer, month=None, output_format="zip"):
         archive.writestr(f'{prefix}/Customer_Statement_{month}.xlsx', excel)
         from .business_overview_export import build_customer_financial_analysis
         archive.writestr(f'{prefix}/Financial_Analysis.pdf', build_customer_financial_analysis(customer, today))
+        # Construction has its own PDF(s) in the customer ZIP, not the
+        # normal management statement. Only customer-facing supporting
+        # invoices/receipts are included here; company costs remain private.
+        from .construction_statement_export import build_construction_statement
+        for project in construction_projects_for_month(customer, month):
+            project_prefix = f'{prefix}/Construction Projects/{_safe(project.title)}_{project.project_number}'
+            project_pdf = build_construction_statement(project, month=month)
+            archive.writestr(
+                f'{project_prefix}/Construction_Statement_{month}.pdf', project_pdf
+            )
+            project_invoices = Invoice.objects.filter(
+                special_project=project, ownership="customer", house__customer=customer,
+                invoice_date__range=(start, cutoff)
+            ).order_by("invoice_date", "pk")
+            project_payments = CustomerPayment.objects.filter(
+                customer=customer, invoice__special_project=project,
+                invoice__ownership="customer", payment_date__range=(start, cutoff)
+            ).order_by("payment_date", "pk")
+
+            for records, field, category in (
+                (project_invoices, "attachment", "Invoices"),
+                (project_payments, "receipt", "Payment Receipts"),
+            ):
+                for record in records:
+                    attachment = getattr(record, field)
+                    if not attachment or not attachment.name:
+                        continue
+                    try:
+                        with attachment.open("rb") as source:
+                            name = PurePosixPath(attachment.name.replace("\\", "/")).name
+                            archive.writestr(f'{project_prefix}/{category}/{record.pk}_{_safe(name)}',
+                                             source.read())
+                    except (OSError, ValueError):
+                        archive.writestr(f'{project_prefix}/{category}/MISSING_{record.pk}.txt',
+                                         "Attachment unavailable or previously archived.\n")
         if not invoices:
             archive.writestr(f'{prefix}/Invoices/NO_INVOICES.txt',
                              'No villa-linked invoices for this billing month.\n')

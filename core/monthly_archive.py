@@ -17,13 +17,17 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.http import StreamingHttpResponse
+from django.db.models import Min
 from django.utils import timezone
 
 from . import models as m
-from .customer_statement_export import export_customer_statement
+from .customer_statement_export import export_customer_statement, construction_projects_for_month
+from .construction_statement_export import build_construction_statement
 
 ATHENS = ZoneInfo("Europe/Athens")
 CHUNK = 1024 * 1024
+# Require a fresh export after enabling cleanup with construction statements.
+ARCHIVE_FORMAT_VERSION = 2
 SAME_DAY_MESSAGE = (
     "You must download the archive for the selected month today "
     "before deleting its files."
@@ -192,11 +196,17 @@ def source_path(name):
     return target
 
 
-def inventory(month):
-    start, end = month_bounds(month)
+def attachment_references():
     all_refs = defaultdict(list)
     for row in attachment_records():
         all_refs[row["source"]].append(row)
+    return all_refs
+
+
+def inventory(month, all_refs=None):
+    start, end = month_bounds(month)
+    if all_refs is None:
+        all_refs = attachment_references()
 
     selected = []
     for name, refs in all_refs.items():
@@ -254,7 +264,8 @@ def same_day_receipt(month, user_id):
         return None
     if (receipt.get("month") != month or receipt.get("user_id") != int(user_id)
             or receipt.get("date") != today().isoformat()
-            or receipt.get("completed") is not True):
+            or receipt.get("completed") is not True
+            or receipt.get("format_version") != ARCHIVE_FORMAT_VERSION):
         return None
     return receipt
 
@@ -301,22 +312,89 @@ def file_digest(path):
     return h.hexdigest()
 
 
-def export_month(month, user_id, communal_pdf):
-    """Return a streamed ZIP; communal_pdf(group, month) returns PDF bytes.
+def export_history_path(month, user_id):
+    return receipt_path(month, user_id).with_name(f"history-{int(user_id)}-{month}.json")
 
-    Completion receipt is published only after the archive stream is exhausted.
-    Receipt is not proof the user's computer saved the ZIP; confirmation is
-    still required by the cleanup endpoint.
+
+def previously_exported(month, user_id):
+    # History survives cleanup; old receipts are also recognized.
+    for path in (export_history_path(month, user_id), receipt_path(month, user_id)):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if (data.get("month") == month and data.get("user_id") == int(user_id)
+                    and data.get("completed") is True
+                    and data.get("format_version") == ARCHIVE_FORMAT_VERSION):
+                return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def pending_archives(user_id):
+    """All months with online files, plus months whose statements were not exported.
+
+    Start with the earliest dated business record, not a fixed 3/6-month window.
+    Months with retained files are deliberately included again so one download
+    can authorize same-day cleanup for every month.
     """
-    start, _ = month_bounds(month)
-    label = start.strftime("%Y-%m %B")
-    items = inventory(month)
-    receipt_file = receipt_path(month, user_id)
-    receipt_file.unlink(missing_ok=True)
+    refs = attachment_references()
+    starts = [r["date"] for rows in refs.values() for r in rows
+              if r["date"] and not (r["protected"] and r["folder"] == "UNASSIGNED")]
+    for model, field in (
+        (m.VillaProgram, "start_date"), (m.GroupedVillaProgram, "start_date"),
+        (m.WorkEntry, "work_date"), (m.Invoice, "invoice_date"),
+        (m.CustomerPayment, "payment_date"), (m.SupplierPayment, "payment_date"),
+        (m.Company_Gas, "date"), (m.DepartmentCost, "cost_date"),
+        (m.HouseInspection, "inspection_date"), (m.HouseWaterReading, "reading_date"),
+        (m.HouseWaterTankReading, "reading_date"), (m.ExtraCheck, "check_date"),
+        (m.PoolMaintenance, "maintenance_date"), (m.SpecialProject, "start_date"),
+        (m.GroupedVillaUtilityBill, "invoice_date"),
+        (m.HouseWaterBill, "billing_to"), (m.HouseElectricityBill, "billing_to"),
+        (m.HouseWaterDelivery, "delivery_date"),
+    ):
+        value = model.objects.aggregate(first=Min(field))["first"]
+        if value:
+            starts.append(record_day(value))
+    current = today().replace(day=1)
+    first = min([current, *starts]).replace(day=1)
+    months = {}
+    while first <= current:
+        key = first.strftime("%Y-%m")
+        items = inventory(key, refs)
+        if any(i["available"] for i in items) or key == current.strftime("%Y-%m") or not previously_exported(key, user_id):
+            months[key] = items
+        first = date(first.year + (first.month == 12), first.month % 12 + 1, 1)
+    return months
+
+
+def pending_archive_status(user_id):
+    months = pending_archives(user_id)
+    return {
+        "months": list(months),
+        "available_bytes": sum(i["size"] * len(i["destinations"]) for items in months.values()
+                               for i in items if i["available"]),
+    }
+
+
+def export_month(month, user_id, communal_pdf):
+    month_bounds(month)
+    return export_months({month: inventory(month)}, user_id, communal_pdf)
+
+
+def export_all_pending(user_id, communal_pdf):
+    return export_months(pending_archives(user_id), user_id, communal_pdf, bulk=True)
+
+
+def export_months(months, user_id, communal_pdf, bulk=False):
+    """Stream one ZIP, publishing per-month receipts only after completion."""
+    if not months:
+        raise ValidationError("No months are available for export.")
+    for month in months:
+        receipt_path(month, user_id).unlink(missing_ok=True)
 
     def stream():
         sink = ZipBuffer()
-        manifest = []
+        manifests = {}
         used_names = set()
 
         def unique(name):
@@ -331,59 +409,82 @@ def export_month(month, user_id, communal_pdf):
 
         with zipfile.ZipFile(sink, mode="w", compression=zipfile.ZIP_STORED,
                              allowZip64=True) as archive:
-            for customer in m.Customer.objects.order_by("name", "pk").iterator():
-                pdf = export_customer_statement(customer, month=month, output_format="pdf")
-                if pdf.status_code != 200 or not pdf.content.startswith(b"%PDF"):
-                    raise RuntimeError("Customer PDF generation failed.")
-                archive.writestr(unique(f"{customer_folder(customer)}/{label}/"
-                                        f"Customer_Statement_{month}.pdf"), pdf.content)
-                yield sink.drain()
-
-            for group in m.GroupedVilla.objects.order_by("name", "pk").iterator():
-                pdf = communal_pdf(group, month)
-                if not pdf.startswith(b"%PDF"):
-                    raise RuntimeError("Communal PDF generation failed.")
-                archive.writestr(unique(f"{group_folder(group)}/{label}/"
-                                        f"Communal_Statement_{month}.pdf"), pdf)
-                yield sink.drain()
-
-            for item in items:
-                record = {**item, "archive_paths": [], "sha256": None}
-                manifest.append(record)
-                if not item["available"]:
-                    continue
-                path = source_path(item["source"])
-                expected_hash = None
-                for folder, category in item["destinations"]:
-                    original = safe_component(PurePosixPath(item["source"]).name)
-                    dest = unique(f"{folder}/{label}/{category}/{original}")
-                    h = hashlib.sha256()
-                    count = 0
-                    with path.open("rb") as source, archive.open(dest, "w", force_zip64=True) as target:
-                        while chunk := source.read(CHUNK):
-                            target.write(chunk)
-                            h.update(chunk)
-                            count += len(chunk)
-                            yield sink.drain()
+            for month, items in months.items():
+                start, _ = month_bounds(month)
+                label = start.strftime("%Y-%m %B")
+                manifest = []
+                manifests[month] = manifest
+                index_name = f"Archive_Index_{month}.json" if bulk else "Archive_Index.json"
+                for customer in m.Customer.objects.order_by("name", "pk").iterator():
+                    pdf = export_customer_statement(customer, month=month, output_format="pdf")
+                    if pdf.status_code != 200 or not pdf.content.startswith(b"%PDF"):
+                        raise RuntimeError("Customer PDF generation failed.")
+                    archive.writestr(unique(f"{customer_folder(customer)}/{label}/"
+                                            f"Customer_Statement_{month}.pdf"), pdf.content)
                     yield sink.drain()
-                    digest = h.hexdigest()
-                    if count != item["size"] or (expected_hash and digest != expected_hash):
-                        raise RuntimeError("Attachment changed during export. Download again.")
-                    expected_hash = digest
-                    record["archive_paths"].append(dest)
-                    record["sha256"] = digest
-            archive.writestr("Archive_Index.json", json.dumps({
-                "month": month, "files": manifest,
-            }, ensure_ascii=False, indent=2).encode("utf-8"))
-            yield sink.drain()
+
+                    # Separate project statements, including confidential customers
+                    # (selected by the management-only monthly export).
+                    for project in construction_projects_for_month(customer, month):
+                        project_folder = f"{safe_component(project.title)} [{project.project_number}]"
+                        project_pdf = build_construction_statement(project, month=month)
+                        archive.writestr(unique(
+                            f"{customer_folder(customer)}/{label}/Construction Projects/"
+                            f"{project_folder}/Construction_Statement_{month}.pdf"
+                        ), project_pdf)
+                        yield sink.drain()
+
+                for group in m.GroupedVilla.objects.order_by("name", "pk").iterator():
+                    pdf = communal_pdf(group, month)
+                    if not pdf.startswith(b"%PDF"):
+                        raise RuntimeError("Communal PDF generation failed.")
+                    archive.writestr(unique(f"{group_folder(group)}/{label}/"
+                                            f"Communal_Statement_{month}.pdf"), pdf)
+                    yield sink.drain()
+
+                for item in items:
+                    record = {**item, "archive_paths": [], "sha256": None}
+                    manifest.append(record)
+                    if not item["available"]:
+                        continue
+                    path = source_path(item["source"])
+                    expected_hash = None
+                    for folder, category in item["destinations"]:
+                        original = safe_component(PurePosixPath(item["source"]).name)
+                        dest = unique(f"{folder}/{label}/{category}/{original}")
+                        h = hashlib.sha256()
+                        count = 0
+                        with path.open("rb") as source, archive.open(dest, "w", force_zip64=True) as target:
+                            while chunk := source.read(CHUNK):
+                                target.write(chunk)
+                                h.update(chunk)
+                                count += len(chunk)
+                                yield sink.drain()
+                        yield sink.drain()
+                        digest = h.hexdigest()
+                        if count != item["size"] or (expected_hash and digest != expected_hash):
+                            raise RuntimeError("Attachment changed during export. Download again.")
+                        expected_hash = digest
+                        record["archive_paths"].append(dest)
+                        record["sha256"] = digest
+                archive.writestr(index_name, json.dumps({
+                    "month": month, "files": manifest,
+                }, ensure_ascii=False, indent=2).encode("utf-8"))
+                yield sink.drain()
         yield sink.drain()
-        write_receipt(receipt_file, {
-            "month": month, "date": today().isoformat(), "user_id": int(user_id),
-            "completed": True, "files": manifest,
-        })
+        for month, manifest in manifests.items():
+            receipt = {
+                "month": month, "date": today().isoformat(), "user_id": int(user_id),
+                "completed": True, "format_version": ARCHIVE_FORMAT_VERSION, "files": manifest,
+            }
+            write_receipt(receipt_path(month, user_id), receipt)
+            write_receipt(export_history_path(month, user_id), {
+                k: v for k, v in receipt.items() if k != "files"
+            })
 
     response = StreamingHttpResponse(stream(), content_type="application/zip")
-    response["Content-Disposition"] = f'attachment; filename="Paros_Katoikia_{month}.zip"'
+    filename = f"Paros_Katoikia_{min(months)}_to_{max(months)}.zip" if bulk else f"Paros_Katoikia_{next(iter(months))}.zip"
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
     response["Cache-Control"] = "private, no-store"
     return response
 

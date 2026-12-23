@@ -2456,17 +2456,20 @@ class MonthlyArchiveViewSet(viewsets.ViewSet):
         })
 
     def list(self, request):
-        from .monthly_archive import archive_status
+        from .monthly_archive import archive_status, pending_archive_status
         try:
-            result = archive_status(request.query_params.get("month"), request.user.pk)
+            result = (pending_archive_status(request.user.pk) if request.query_params.get('all') == '1'
+                      else archive_status(request.query_params.get('month'), request.user.pk))
         except ModelValidationError as exc:
             raise self._error(exc)
         return Response(result, headers={"Cache-Control": "private, no-store"})
 
     @action(detail=False, methods=["get"], url_path="export")
     def export(self, request):
-        from .monthly_archive import export_month
+        from .monthly_archive import export_month, export_all_pending
         try:
+            if request.query_params.get('all') == '1':
+                return export_all_pending(request.user.pk, communal_pdf=_archive_communal_pdf)
             return export_month(request.query_params.get("month"), request.user.pk,
                                 communal_pdf=_archive_communal_pdf)
         except ModelValidationError as exc:
