@@ -5957,7 +5957,7 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
-<NotificationCentre key={identity.username} token={token} technician={technician} language={language} navigate={page=>{setEntryPage(null);setActivePage(page);}}/>
+            {!technician && <NotificationCentre key={identity.username} token={token} technician={technician} language={language} navigate={page=>{setEntryPage(null);setActivePage(page);}}/>}
             <button type="button" className="icon-button" title={language === "el" ? "English" : "Ελληνικά"} aria-label={language === "el" ? "English" : "Ελληνικά"} onClick={() => setLanguage(v => v === "el" ? "en" : "el")}><svg width="30" height="20" viewBox="0 0 30 20" aria-hidden="true" style={{display:"block",borderRadius:3,boxShadow:"0 1px 5px #123b4633"}}>{language === "el" ? <><rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" strokeWidth="5"/><path d="M0 0L30 20M30 0L0 20" stroke="#C8102E" strokeWidth="2"/><path d="M15 0V20M0 10H30" stroke="#fff" strokeWidth="7"/><path d="M15 0V20M0 10H30" stroke="#C8102E" strokeWidth="4"/></> : <><rect width="30" height="20" fill="#fff"/>{[0,2,4,6,8].map(i => <rect key={i} x="0" y={i*20/9} width="30" height={20/9} fill="#0D5EAF"/>)}<rect width={100/9} height={100/9} fill="#0D5EAF"/><path d="M0 5.5556H11.1111M5.5556 0V11.1111" stroke="#fff" strokeWidth={20/9}/></>}</svg></button>
 
             <button
@@ -6018,7 +6018,7 @@ export default function App() {
           ) : activePage === "poolMaintenance" && !technician ? (
             <PoolMaintenancePage key={token} apiRequest={apiRequest} />
           ) : activePage === "customerProfile" ? (
-            <CustomerProfile key={token} apiRequest={apiRequest} language={uiLanguage}/>
+            <CustomerProfile key={token} apiRequest={apiRequest} language={uiLanguage} canEdit={!technician}/>
           ) : activePage === "houseChecks" || activePage === "waterMeasurements" ? (
             <WeeklyOperationsPage
               key={`${token}-${activePage}-${weeklyRefresh}`}
