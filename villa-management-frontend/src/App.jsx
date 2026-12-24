@@ -15,7 +15,7 @@ function SearchableSelect({children, searchText, searchPlaceholder, exactKind, e
       try {
         const token=localStorage.getItem('pk_access_token');
         if(!token)return;
-        const response=await fetch(`${API_URL}/customers/exact-name/`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({name:query,language:searchLanguage}),signal:controller.signal,cache:'no-store'});
+        const response=await apiFetch(`${API_URL}/customers/exact-name/`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({name:query,language:searchLanguage}),signal:controller.signal,cache:'no-store'});
         if(!response.ok)return;
         const result=await response.json();
         if(controller.signal.aborted)return;
@@ -107,6 +107,94 @@ function CartesianGrid(props) {
 }
 
 const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api").replace(/\/$/, "");
+
+
+// The React session key stays stable when the bearer token rotates. Changing
+// the key here would remount open forms and discard their unsaved fields.
+let sessionKey = localStorage.getItem("pk_session_id");
+let loginAccess = localStorage.getItem("pk_access_token");
+let pendingRefresh = null;
+
+function sessionChangedError() {
+  return new Error(uiLanguage === "el"
+    ? "Η σύνδεση άλλαξε. Συνδεθείτε ξανά."
+    : "The signed-in session has changed. Sign in again.");
+}
+
+function currentAccess(expectedSession) {
+  const access = localStorage.getItem("pk_access_token");
+  if (!access || sessionKey !== expectedSession || localStorage.getItem("pk_session_id") !== expectedSession) {
+    throw sessionChangedError();
+  }
+  return access;
+}
+
+function refreshAccess(expectedSession, rejectedAccess) {
+  if (pendingRefresh?.session === expectedSession) return pendingRefresh.promise;
+
+  async function renew() {
+    const access = currentAccess(expectedSession);
+    if (access !== rejectedAccess) return access;
+    const refresh = localStorage.getItem("pk_refresh_token");
+    if (!refresh) return null;
+    const response = await fetch(API_URL + "/auth/refresh/", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({refresh}),
+      cache: "no-store",
+    });
+    const data = await response.json().catch(() => null);
+    const latest = currentAccess(expectedSession);
+    if (latest !== rejectedAccess) return latest;
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) return null;
+      throw new Error(uiLanguage === "el" ? "Αδυναμία ανανέωσης σύνδεσης. Δοκιμάστε ξανά." : "Could not renew your session. Please try again.");
+    }
+    if (!data?.access || typeof data.access !== "string") throw sessionChangedError();
+    if (data.refresh) localStorage.setItem("pk_refresh_token", data.refresh);
+    localStorage.setItem("pk_access_token", data.access);
+    return data.access;
+  }
+
+  // Coordinate refresh-token rotation across open tabs where Web Locks are available.
+  const promise = navigator.locks?.request
+    ? navigator.locks.request("pk-refresh-access", renew)
+    : renew();
+  const entry = {session: expectedSession, promise};
+  pendingRefresh = entry;
+  promise.then(clear, clear);
+  function clear() { if (pendingRefresh === entry) pendingRefresh = null; }
+  return promise;
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers);
+  const authorization = headers.get("Authorization");
+  if (!authorization?.startsWith("Bearer ")) return fetch(url, options);
+  const base = new URL(API_URL + "/", window.location.href);
+  const target = new URL(url, window.location.href);
+  if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname)) {
+    throw new Error("Unexpected API URL");
+  }
+
+  const session = sessionKey;
+  const access = currentAccess(session);
+  const supplied = authorization.slice(7);
+  if (supplied !== loginAccess && supplied !== access) throw sessionChangedError();
+  headers.set("Authorization", "Bearer " + access);
+  const response = await fetch(url, {...options, headers});
+  if (response.status !== 401) return response;
+  const body = await response.clone().json().catch(() => null);
+  if (body?.code !== "token_not_valid" || options.signal?.aborted) return response;
+
+  const renewed = await refreshAccess(session, access);
+  if (!renewed) {
+    throw new Error(uiLanguage === "el" ? "Η σύνδεση έληξε. Απαιτείται νέα είσοδος." : "Your session has expired. Please sign in again.");
+  }
+  options.signal?.throwIfAborted?.();
+  headers.set("Authorization", "Bearer " + currentAccess(session));
+  return fetch(url, {...options, headers});
+}
 
 
 let uiLanguage = typeof localStorage !== "undefined" && localStorage.getItem("pk_language") === "el" ? "el" : "en";
@@ -2023,7 +2111,7 @@ function AccountAnalytics({ kind, data, onRefresh, token }) {
     setExportError("");
     try {
       const endpoint = {zip: "export-statement", pdf: "statement-pdf", excel: "statement-excel"}[output];
-      const response = await fetch(`${API_URL}/customers/${customer.id}/${endpoint}/?month=${encodeURIComponent(exportMonth)}`, {
+      const response = await apiFetch(`${API_URL}/customers/${customer.id}/${endpoint}/?month=${encodeURIComponent(exportMonth)}`, {
         cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -3486,7 +3574,7 @@ function WeeklyOperationsPage({ kind, token, villas: businessVillas, technicianU
   };
 
   async function request(path, options = {}) {
-    const response = await fetch(path.startsWith(`${API_URL}/`) ? path : `${API_URL}${path}`, {
+    const response = await apiFetch(path.startsWith(`${API_URL}/`) ? path : `${API_URL}${path}`, {
       ...options,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -3927,7 +4015,7 @@ function ImportantJobsPage({ token, customers, villas = [] }) {
   async function request(path, options = {}) {
     const url = new URL(path.startsWith('http') ? path : `${API_URL}${path}`);
     if (url.origin !== new URL(API_URL).origin) throw new Error('Unexpected API origin');
-    const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...(options.body ? {'Content-Type':'application/json'} : {}) } });
+    const response = await apiFetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...(options.body ? {'Content-Type':'application/json'} : {}) } });
     const body = await response.json().catch(() => null);
     if (!response.ok) throw new Error(body?.detail || JSON.stringify(body) || `Request failed (${response.status})`);
     return body;
@@ -4005,7 +4093,7 @@ function CompanyGasPage({ token, employees }) {
           const url = new URL(next, `${API_URL}/`);
           if (url.origin !== new URL(API_URL).origin || visited.has(url.href)) throw new Error('Invalid pagination link');
           visited.add(url.href);
-          const response = await fetch(url, {headers:{Authorization:`Bearer ${token}`}, signal:controller.signal});
+          const response = await apiFetch(url, {headers:{Authorization:`Bearer ${token}`}, signal:controller.signal});
           if (!response.ok) throw new Error(`Company Gas API request failed (${response.status}). Check /api/company-gas/ and your permissions.`);
           const body = await response.json();
           all.push(...getArray(body)); next = body?.next;
@@ -4296,11 +4384,11 @@ function saveOperationsPdf({problems,urgent,technician,language,level,daily,stor
 function NotificationCentre({token, technician, language, navigate}) {
  const t=(a,b)=>language==='el'?b:a;
  const [open,setOpen]=useState(true), [checks,setChecks]=useState([]), [jobs,setJobs]=useState([]), [busy,setBusy]=useState(true), [error,setError]=useState(false), [rev,setRev]=useState(0), [read,setRead]=useState([]);
- useEffect(()=>{const c=new AbortController(); async function all(path){let next=API_URL+path;const rows=[],seen=new Set();while(next){const u=new URL(next,API_URL+'/');if(u.origin!==new URL(API_URL).origin||seen.has(u.href))throw Error('Pagination');seen.add(u.href);const r=await fetch(u,{headers:{Authorization:`Bearer ${token}`},signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);const b=await r.json();if(!Array.isArray(b)&&!Array.isArray(b?.results))throw Error('Invalid response');rows.push(...getArray(b));next=b.next;}return rows;}setBusy(true);Promise.allSettled([all('/house-inspections/'),technician?Promise.resolve([]):all('/important-job-reminders/?completed=all')]).then(r=>{if(c.signal.aborted)return;if(r[0].status==='fulfilled')setChecks(r[0].value);if(r[1].status==='fulfilled')setJobs(r[1].value);setError(r.some(x=>x.status==='rejected'));setBusy(false);});return()=>c.abort();},[token,technician,rev]);
+ useEffect(()=>{const c=new AbortController(); async function all(path){let next=API_URL+path;const rows=[],seen=new Set();while(next){const u=new URL(next,API_URL+'/');if(u.origin!==new URL(API_URL).origin||seen.has(u.href))throw Error('Pagination');seen.add(u.href);const r=await apiFetch(u,{headers:{Authorization:`Bearer ${token}`},signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);const b=await r.json();if(!Array.isArray(b)&&!Array.isArray(b?.results))throw Error('Invalid response');rows.push(...getArray(b));next=b.next;}return rows;}setBusy(true);Promise.allSettled([all('/house-inspections/'),technician?Promise.resolve([]):all('/important-job-reminders/?completed=all')]).then(r=>{if(c.signal.aborted)return;if(r[0].status==='fulfilled')setChecks(r[0].value);if(r[1].status==='fulfilled')setJobs(r[1].value);setError(r.some(x=>x.status==='rejected'));setBusy(false);});return()=>c.abort();},[token,technician,rev]);
  useEffect(()=>{const refresh=()=>setRev(v=>v+1);const timer=setInterval(refresh,120000);window.addEventListener('pk-record-saved',refresh);return()=>{clearInterval(timer);window.removeEventListener('pk-record-saved',refresh);};},[]);
  const [reviewTab,setReviewTab]=useState(false),[reviewBusy,setReviewBusy]=useState(false);
  const reviewed=checks.filter(r=>r.reviewed_at&&r.condition!=='good');
- async function reviewCheck(r,undo=false){setReviewBusy(true);try{const response=await fetch(`${API_URL}/house-inspections/${r.id}/${undo?'undo-review':'review'}/`,{method:'POST',headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw Error(`HTTP ${response.status}`);const updated=await response.json();setChecks(old=>old.map(x=>x.id===updated.id?updated:x));setRev(v=>v+1);toast.success(t(undo?'Review undone':'Check reviewed',undo?'Η αξιολόγηση αναιρέθηκε':'Ο έλεγχος αξιολογήθηκε'));}catch(e){toast.error(t('Review update failed','Η ενημέρωση αξιολόγησης απέτυχε'));}finally{setReviewBusy(false);}}
+ async function reviewCheck(r,undo=false){setReviewBusy(true);try{const response=await apiFetch(`${API_URL}/house-inspections/${r.id}/${undo?'undo-review':'review'}/`,{method:'POST',headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw Error(`HTTP ${response.status}`);const updated=await response.json();setChecks(old=>old.map(x=>x.id===updated.id?updated:x));setRev(v=>v+1);toast.success(t(undo?'Review undone':'Check reviewed',undo?'Η αξιολόγηση αναιρέθηκε':'Ο έλεγχος αξιολογήθηκε'));}catch(e){toast.error(t('Review update failed','Η ενημέρωση αξιολόγησης απέτυχε'));}finally{setReviewBusy(false);}}
  const problems=checks.filter(r=>['attention','urgent'].includes(r.condition)&&!r.reviewed_at).sort((a,b)=>Number(b.condition==='urgent')-Number(a.condition==='urgent')||new Date(b.inspection_date)-new Date(a.inspection_date));
  const level=j=>JOB_LEVELS.find(l=>l.key===j.importance)||JOB_LEVELS[4];const urgent=jobs.filter(j=>!j.completed).sort((a,b)=>level(b).score-level(a).score||String(a.deadline).localeCompare(String(b.deadline))||a.id-b.id).slice(0,10);
  const items=[...problems.map(r=>({id:'c'+r.id,title:`${r.house_name||tr('Villa')+' #'+r.house} — ${tr(r.condition==='urgent'?'Urgent issue':'Needs attention')}`,detail:`${dateTimeLabel(new Date(r.inspection_date))}\n${tr('Checked by')}: ${r.checked_by||'—'}\n${tr('Notes')}: ${r.notes||'—'}`,record:r,page:'houseChecks'})),...urgent.map(j=>({id:`j${j.id}:${j.importance}:${j.deadline}`,title:`${j.customer_name} — ${tr(level(j).label)}`,detail:`${j.description}\n${tr('Deadline')}: ${dateLabel(j.deadline)}\n${tr('Recommended start')}: ${dateLabel(j.recommended_start_date)}\n${tr('Time remaining')}: ${j.days_remaining} ${tr('days')}`,page:'importantJobs'}))];
@@ -4309,7 +4397,7 @@ function NotificationCentre({token, technician, language, navigate}) {
  const [sharing,setSharing]=useState(false);
  const athensDay=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Athens',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const [reportDay,setReportDay]=useState(athensDay),[daily,setDaily]=useState(null),[dailyError,setDailyError]=useState(false);
- useEffect(()=>{if(technician||!open)return;const c=new AbortController();setDaily(null);setDailyError(false);fetch(`${API_URL}/work-entries/daily-report/?date=${encodeURIComponent(reportDay)}`,{headers:{Authorization:`Bearer ${token}`},signal:c.signal}).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();}).then(v=>{if(!c.signal.aborted)setDaily(v);}).catch(e=>{if(!c.signal.aborted)setDailyError(true);});return()=>c.abort();},[token,technician,open,reportDay,rev]);
+ useEffect(()=>{if(technician||!open)return;const c=new AbortController();setDaily(null);setDailyError(false);apiFetch(`${API_URL}/work-entries/daily-report/?date=${encodeURIComponent(reportDay)}`,{headers:{Authorization:`Bearer ${token}`},signal:c.signal}).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();}).then(v=>{if(!c.signal.aborted)setDaily(v);}).catch(e=>{if(!c.signal.aborted)setDailyError(true);});return()=>c.abort();},[token,technician,open,reportDay,rev]);
  const dailyReady=technician||(!dailyError&&daily?.day===reportDay);
  const greeting='Καλησπέρα σας, κ. Κουμούτση. Σας αποστέλλω την ημερήσια αναφορά με τις εργασίες προτεραιότητας, τα προβλήματα κατοικιών προς αξιολόγηση και τις εργασίες του προσωπικού.';
  function makePdf(){if(!dailyReady)throw Error("Daily report not ready");return saveOperationsPdf({problems,urgent,technician,language,level,daily});}
@@ -4929,6 +5017,86 @@ function GroupedVillasPage({data, apiRequest, loadAll, onGroupsChange,initialSel
 
 Object.assign(greek,{"Grouped Villas":"Ομάδες Βιλών","Communal expenses":"Κοινόχρηστα"});
 
+function beginZipProgress(progress, phase = "preparing") {
+  progress.current = {phase, started: Date.now(), received: 0, total: 0, lastChunk: 0};
+}
+
+// Count the actual response bytes, including ZIPs written directly to disk.
+async function receiveZip(response, progress, {file = null, maxBytes = Infinity, limitMessage, emptyMessage} = {}) {
+  const state = progress.current;
+  const length = Number(response.headers.get("Content-Length"));
+  state.total = Number.isSafeInteger(length) && length > 0 && !response.headers.get("Content-Encoding") ? length : 0;
+  if (!response.body) {
+    if (file || Number.isFinite(maxBytes)) throw new Error(emptyMessage);
+    const blob = await response.blob();
+    if (!blob.size) throw new Error(emptyMessage);
+    if (blob.size > maxBytes) throw new Error(limitMessage);
+    return blob;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (!value.byteLength) continue;
+      state.received += value.byteLength;
+      state.lastChunk = Date.now();
+      state.phase = "receiving";
+      if (state.received > maxBytes) throw new Error(limitMessage);
+      if (file) await file.write(value);
+      else chunks.push(value);
+    }
+    if (!state.received) throw new Error(emptyMessage);
+    state.phase = "saving";
+    if (file) {
+      await file.close();
+      return null;
+    }
+    return new Blob(chunks, {type: "application/zip"});
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function ZipProgressPanel({progress, language}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+  const t = (en, el) => language === "el" ? el : en;
+  const {phase, started, received, total, lastChunk} = progress.current;
+  const elapsed = Math.max(0, Math.floor((now - started) / 1000));
+  const idle = Math.max(0, Math.floor((now - lastChunk) / 1000));
+  const fmt = new Intl.NumberFormat(language === "el" ? "el-GR" : "en-GB", {maximumFractionDigits: 1});
+  const amount = n => n < 1024 ? fmt.format(n) + " B" : n < 1048576 ? fmt.format(n / 1024) + " KiB" : fmt.format(n / 1048576) + " MiB";
+  const labels = {
+    picker: t("Choose where to save the ZIP", "Επιλέξτε πού θα αποθηκευτεί το ZIP"),
+    preparing: t("Preparing your ZIP…", "Προετοιμασία του ZIP…"),
+    receiving: t("Receiving ZIP data…", "Λήψη δεδομένων ZIP…"),
+    saving: t("Saving your ZIP…", "Αποθήκευση του ZIP…"),
+  };
+  const percent = total && received && received <= total ? Math.floor(100 * received / total) : null;
+  return <section aria-label={t("ZIP export progress","Πρόοδος εξαγωγής ZIP")} className="my-3 rounded-xl border border-teal-200 bg-white p-4 text-slate-800 shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong role="status" className="inline-flex items-center gap-2 text-sm text-teal-900">
+        <RefreshCw size={17} aria-hidden="true" className="motion-safe:animate-spin"/>{labels[phase]}
+      </strong>
+      <span className="text-xs tabular-nums text-slate-600">{t("Elapsed", "Χρόνος")} {Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,"0")}</span>
+    </div>
+    <progress aria-label={t("ZIP transfer", "Μεταφορά ZIP")} max={100} value={percent ?? undefined} className="mt-3 block h-2 w-full accent-teal-700"/>
+    <p className="mt-2 text-sm tabular-nums text-slate-600">
+      {phase === "preparing" && t("Waiting for the first ZIP data from the server.", "Αναμονή για τα πρώτα δεδομένα ZIP από τον διακομιστή.")}
+      {received > 0 && <>{t("Received", "Ελήφθησαν")} {amount(received)}{percent !== null && ` / ${amount(total)} (${percent}%)`}</>}
+      {phase === "receiving" && idle >= 5 && <> · {t("Last data received", "Τελευταία λήψη πριν από")} {idle} {t("seconds ago", "δευτ.")}</>}
+    </p>
+  </section>;
+}
+
 function MonthlyArchivePage({apiRequest, token, language}) {
   const t = (en, el) => language === "el" ? el : en;
   const athensMonth = () => {
@@ -4951,6 +5119,7 @@ function MonthlyArchivePage({apiRequest, token, language}) {
   const [notice, setNotice] = useState("");
   const [downloadError, setDownloadError] = useState("");
   const activeDownload = useRef(null);
+  const archiveProgress = useRef(null);
   const mounted = useRef(true);
   useEffect(()=>{
     mounted.current=true;
@@ -5000,11 +5169,12 @@ function MonthlyArchivePage({apiRequest, token, language}) {
   };
 
   async function downloadArchive(){
-    if(locked||loading||!pending?.months?.length)return;
+    if(activeDownload.current||locked||loading||!pending?.months?.length)return;
     const filename="Paros_Katoikia_All_Months.zip";
     const query="all=1";
     const controller=new AbortController();
     activeDownload.current=controller;
+    beginZipProgress(archiveProgress, typeof window.showSaveFilePicker === "function" ? "picker" : "preparing");
     setBusy(true);setNotice("");setDownloadError("");
     let writable=null;
     try {
@@ -5022,38 +5192,23 @@ function MonthlyArchivePage({apiRequest, token, language}) {
       if(!handle && Number(pending.available_bytes)>512*1024*1024){
         throw new Error(t("For archives over 512 MiB, use Chrome or Edge to save the ZIP directly to disk.","Για αρχεία άνω των 512 MiB, χρησιμοποιήστε Chrome ή Edge για απευθείας αποθήκευση του ZIP στον δίσκο."));
       }
-      const response=await fetch(API_URL+"/monthly-archive/export/?"+query,{
+      archiveProgress.current.phase = "preparing";
+      const response=await apiFetch(API_URL+"/monthly-archive/export/?"+query,{
         headers:{Authorization:"Bearer "+token},cache:"no-store",signal:controller.signal
       });
       if(!response.ok){
         const body=await response.json().catch(()=>({}));
         throw new Error(body.detail||body.message||t("Archive export failed.","Η εξαγωγή απέτυχε."));
       }
-      if(handle){
-        if(!response.body)throw new Error(t("No download stream received.","Δεν ελήφθη ροή λήψης."));
-        writable=await handle.createWritable();
-        await response.body.pipeTo(writable,{signal:controller.signal});
-        writable=null;
-      }else{
-        let blob;
-        if(response.body){
-          const reader=response.body.getReader(), chunks=[];
-          let bytes=0;
-          while(true){
-            const {done,value}=await reader.read();
-            if(done)break;
-            bytes+=value.byteLength;
-            if(bytes>512*1024*1024){
-              await reader.cancel();
-              throw new Error(t("This ZIP exceeds 512 MiB. Use Chrome or Edge to save directly to disk.","Το ZIP ξεπερνά τα 512 MiB. Χρησιμοποιήστε Chrome ή Edge για απευθείας αποθήκευση."));
-            }
-            chunks.push(value);
-          }
-          blob=new Blob(chunks,{type:"application/zip"});
-        }else{
-          throw new Error(t("No download stream received.","Δεν ελήφθη ροή λήψης."));
-        }
-        if(!blob.size)throw new Error(t("The ZIP is empty.","Το ZIP είναι κενό."));
+      if (handle) writable = await handle.createWritable();
+      const blob = await receiveZip(response, archiveProgress, {
+        file: writable,
+        maxBytes: handle ? Infinity : 512*1024*1024,
+        limitMessage: t("This ZIP exceeds 512 MiB. Use Chrome or Edge to save directly to disk.","Το ZIP ξεπερνά τα 512 MiB. Χρησιμοποιήστε Chrome ή Edge για απευθείας αποθήκευση."),
+        emptyMessage: t("No ZIP data received.","Δεν ελήφθησαν δεδομένα ZIP."),
+      });
+      writable = null;
+      if (blob) {
         const url=URL.createObjectURL(blob), a=document.createElement("a");
         a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
         setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -5161,6 +5316,7 @@ function MonthlyArchivePage({apiRequest, token, language}) {
           <p className="mt-1 text-xs text-teal-800">{t("Includes months with files still online and months not previously exported, plus the current month. Each month keeps its own folder.","Περιλαμβάνει μήνες με διαθέσιμα αρχεία, μήνες χωρίς προηγούμενη εξαγωγή και τον τρέχοντα μήνα. Κάθε μήνας διατηρεί τον δικό του φάκελο.")}</p>
           {pending&&<div className="my-3 text-sm text-teal-900"><strong>{num(pending.months.length)} {t("months","μήνες")}</strong> · {size(pending.available_bytes)} {t("attachments","συνημμένα")}<div className="mt-2 max-h-24 overflow-y-auto text-xs">{pending.months.map(monthLabel).join(" · ")}</div></div>}
           {pendingError&&<p role="alert" className="my-2 text-xs text-rose-800">{pendingError}</p>}
+          {busy && <ZipProgressPanel progress={archiveProgress} language={language}/>}
           <button type="button" disabled={!pending?.months?.length||locked||loading} onClick={downloadArchive} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-800 px-4 py-3 text-sm font-bold text-white hover:bg-teal-950 disabled:opacity-50">{busy?<RefreshCw size={18} className="animate-spin"/>:<Download size={18}/>} {busy?t("Preparing / downloading…","Προετοιμασία / λήψη…"):t("Export All Pending Months","Εξαγωγή όλων των εκκρεμών μηνών")}</button>
         </div>
       </div>
@@ -5287,6 +5443,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCompact,setSidebarCompact] = useState(false);
   const [overviewExporting, setOverviewExporting] = useState(false);
+  const overviewProgress = useRef(null);
 
   // Controls which chart is displayed.
   const [chartView, setChartView] = useState("monthly");
@@ -5320,7 +5477,7 @@ export default function App() {
 
   async function apiRequest(path, options = {}, accessToken = token) {
     const requestUrl = /^https?:\/\//i.test(path) ? path : `${API_URL}${path}`;
-    const response = await fetch(requestUrl, {
+    const response = await apiFetch(requestUrl, {
       ...options,
       headers: {
         ...(options.body && !(options.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
@@ -5388,11 +5545,12 @@ export default function App() {
         );
       }
 
+      sessionKey = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+      loginAccess = access;
+      localStorage.setItem("pk_session_id", sessionKey);
       localStorage.setItem("pk_access_token", access);
-
-      if (result.refresh) {
-        localStorage.setItem("pk_refresh_token", result.refresh);
-      }
+      if (result.refresh) localStorage.setItem("pk_refresh_token", result.refresh);
+      else localStorage.removeItem("pk_refresh_token");
 
       setToken(access);
     } catch (err) {
@@ -5405,6 +5563,9 @@ export default function App() {
   }
 
   function logout() {
+    sessionKey = null;
+    loginAccess = null;
+    localStorage.removeItem("pk_session_id");
     localStorage.removeItem("pk_access_token");
     localStorage.removeItem("pk_refresh_token");
 
@@ -5419,17 +5580,20 @@ export default function App() {
 
   async function exportBusinessOverview() {
     if (!verified || technician || overviewExporting) return;
+    beginZipProgress(overviewProgress);
     setOverviewExporting(true);
     setError("");
     try {
-      const response = await fetch(`${API_URL}/business-export/`, {
+      const response = await apiFetch(`${API_URL}/business-export/`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
         throw new Error(body.detail || body.message || `Export failed (${response.status})`);
       }
-      const blob = await response.blob();
+      const blob = await receiveZip(response, overviewProgress, {
+        emptyMessage: language === "el" ? "Δεν ελήφθησαν δεδομένα ZIP." : "No ZIP data received.",
+      });
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -6062,6 +6226,7 @@ export default function App() {
                 </button>
               </div>
 
+              {overviewExporting && <ZipProgressPanel progress={overviewProgress} language={language}/>}
               <div className="stats-grid">
                 <StatCard
                   label={tr("Registered Villas")}
@@ -7017,7 +7182,7 @@ function PendingInvoiceWorkspace({data, apiRequest, loadAll, token, onRefresh, o
   async function reload(){const list=await loadAll('/pending-invoices/');setRows(list);return list;}
   useEffect(()=>{reload().then(list=>choose(list[0]||null)).catch(e=>setError(e.message));loadAll('/special-projects/').then(setProjects).catch(e=>setError(e.message));},[]);
   function choose(row){if(row?.id!==selected?.id){previewId.current=null;setPreview('');}setOcrRetry(0);setSelected(row);setZoom(75);setRotation(0);setForm(row?{supplier:row.suggested_supplier||'',invoice_number:row.suggested_invoice_number||'',invoice_date:row.suggested_invoice_date||'',amount:row.suggested_amount??'',department:'',ownership:'',company_fuel:false,fuel_employee:'',gas_type:'',house:'',grouped_villa:'',grouped_as_normal:false,special_project:'',project_cost_type:'materials',description:''}:{});}
-  useEffect(()=>{setPreview('');if(!selected)return;let cancelled=false,url='';const controller=new AbortController();fetch(`${API_URL}/pending-invoices/${selected.id}/preview/`,{headers:{Authorization:`Bearer ${token}`},signal:controller.signal}).then(r=>{if(!r.ok)throw Error(`Preview failed (${r.status})`);return r.blob();}).then(blob=>{if(!cancelled){url=URL.createObjectURL(blob);previewId.current=selected.id;setPreview(url);}}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;controller.abort();if(url)URL.revokeObjectURL(url);};},[selected?.id,token]);
+  useEffect(()=>{setPreview('');if(!selected)return;let cancelled=false,url='';const controller=new AbortController();apiFetch(`${API_URL}/pending-invoices/${selected.id}/preview/`,{headers:{Authorization:`Bearer ${token}`},signal:controller.signal}).then(r=>{if(!r.ok)throw Error(`Preview failed (${r.status})`);return r.blob();}).then(blob=>{if(!cancelled){url=URL.createObjectURL(blob);previewId.current=selected.id;setPreview(url);}}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;controller.abort();if(url)URL.revokeObjectURL(url);};},[selected?.id,token]);
   useEffect(()=>{
     if(busy||!preview||!selected||previewId.current!==selected.id||selected.ocr_status==='ready'||(selected.ocr_status==='failed'&&ocrRetry===0))return;
     let active=true; const id=selected.id;
