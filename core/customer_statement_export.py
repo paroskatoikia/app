@@ -3,6 +3,7 @@ Install alongside core/views.py and expose via CustomerViewSet action.
 Requires reportlab (pip install reportlab).
 """
 from collections import defaultdict
+from functools import lru_cache
 from xml.sax.saxutils import escape
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -174,6 +175,21 @@ def _statement_amount(value, language):
     return amount + " €"
 
 
+@lru_cache(maxsize=4)
+def _statement_logo_image(filename, modified_ns):
+    """Reuse a print-resolution compressed logo, not a full-resolution image per PDF."""
+    from PIL import Image
+    with Image.open(filename) as original:
+        original.thumbnail((720, 244), Image.Resampling.LANCZOS)
+        rgba = original.convert("RGBA")
+        paper = Image.new("RGB", rgba.size, "white")
+        paper.paste(rgba, mask=rgba.getchannel("A"))
+        output = BytesIO()
+        paper.save(output, format="JPEG", quality=90, optimize=True)
+        output.seek(0)
+    return ImageReader(output)
+
+
 def _statement_brand_header(canvas, document, regular, bold, caption, language='en'):
     """Shared print-friendly branding. Logo is a local, committed asset."""
     left = document.leftMargin
@@ -188,7 +204,7 @@ def _statement_brand_header(canvas, document, regular, bold, caption, language='
     logo_drawn = False
     if logo_path.is_file():
         try:
-            image = ImageReader(str(logo_path))
+            image = _statement_logo_image(str(logo_path), logo_path.stat().st_mtime_ns)
             iw, ih = image.getSize()
             scale = min(180 / iw, 61 / ih)
             width, height = iw * scale, ih * scale
@@ -250,14 +266,20 @@ def _display_date(value):
 def _money(value):
     return D(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
-def _vat_parts(value):
+def _vat_parts(value, customer=None):
     """Return (net, VAT, gross) based on the configured source-price convention."""
     value = _money(value)
     if PRICES_INCLUDE_VAT:
         net = _money(value / (Decimal('1') + VAT_RATE))
-        return net, value - net, value
-    vat = _money(value * VAT_RATE)
-    return value, vat, value + vat
+        vat = value - net
+    else:
+        net = value
+        vat = _money(value * VAT_RATE)
+    # Customer-facing pricing concession only. Original tax invoices and
+    # accounting records must retain their actual tax amounts.
+    if customer is not None and customer.is_confidential:
+        return net, Decimal('0.00'), net
+    return net, vat, net + vat
 
 
 
@@ -404,7 +426,7 @@ def _extra_check_rows(villa_ids, start, cutoff):
 def _extra_row_total(rows):
     return sum((D(r[-1].replace(" EUR", "").replace(",", "")) for r in rows if r[2].startswith("Extra Check - ") and r[3] == "Flat fee"), D(0))
 
-def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
+def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None, pool_prepared=False):
     """Report-only activity rows; never create WorkEntry or add billable charges.
 
     Returns (date, villa name, service label, units, details, charge).
@@ -463,9 +485,10 @@ def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
             item.tank.house.name, 'Water tank measurement', 'Included', details, EURO(0),
         ))
 
-    generate_pool_maintenance_for_period(
-        house_ids=villa_ids, start=start, through_date=cutoff,
-    )
+    if not pool_prepared:
+        generate_pool_maintenance_for_period(
+            house_ids=villa_ids, start=start, through_date=cutoff,
+        )
     pool_visits = (PoolMaintenance.objects.filter(
         house_id__in=villa_ids,
         maintenance_date__range=(start, cutoff),
@@ -481,23 +504,34 @@ def _customer_check_activity(villa_ids, start, cutoff, pool_through_date=None):
     # Do not register future maintenance records or create billable work.
     pool_through_date = pool_through_date or cutoff
     day = cutoff + timedelta(days=1)
-    while day <= pool_through_date:
-        if not is_company_day_off(day):
-            active_houses = VillaProgram.objects.filter(program_type='pool').filter(
-                Q(start_date__isnull=True) | Q(start_date__lte=day),
-                Q(end_date__isnull=True) | Q(end_date__gte=day),
-            ).values('house_id')
-            schedules = PoolSchedule.objects.filter(
-                weekday=day.weekday(), house_id__in=villa_ids,
-                house__is_company_property=False, house__customer__isnull=False,
-            ).filter(house_id__in=active_houses).select_related('house')
-            for schedule in schedules:
-                activities.append((
-                    day.isoformat(),
-                    schedule.house.name, 'Pool maintenance', 'Included',
-                    '', EURO(0),
-                ))
-        day += timedelta(days=1)
+    if day <= pool_through_date:
+        from .company_holidays import greek_holidays
+        from .models import CompanyHoliday
+        overrides = dict(CompanyHoliday.objects.filter(
+            date__range=(day, pool_through_date)
+        ).values_list("date", "is_day_off"))
+        active_periods = defaultdict(list)
+        for house_id, begins, ends in VillaProgram.objects.filter(
+            house_id__in=villa_ids, program_type="pool"
+        ).filter(Q(start_date__isnull=True) | Q(start_date__lte=pool_through_date)).filter(
+            Q(end_date__isnull=True) | Q(end_date__gte=day)
+        ).values_list("house_id", "start_date", "end_date"):
+            active_periods[house_id].append((begins, ends))
+        schedules = defaultdict(list)
+        for weekday, house_id, name in PoolSchedule.objects.filter(
+            house_id__in=active_periods, house__is_company_property=False,
+            house__customer__isnull=False,
+        ).values_list("weekday", "house_id", "house__name"):
+            schedules[weekday].append((house_id, name))
+        while day <= pool_through_date:
+            if not overrides.get(day, day in greek_holidays(day.year)):
+                for house_id, name in schedules[day.weekday()]:
+                    if any((begins is None or begins <= day) and (ends is None or ends >= day)
+                           for begins, ends in active_periods[house_id]):
+                        activities.append((
+                            day.isoformat(), name, "Pool maintenance", "Included", "", EURO(0),
+                        ))
+            day += timedelta(days=1)
 
     return sorted(activities, key=lambda row: (row[0], row[1], row[2]))
 
@@ -674,9 +708,9 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     # Supplier invoices are pass-through amounts: do not apply VAT again.
     work_total += _extra_row_total(check_activities or [])
     taxable_charges = work_total + program_total
-    net_charges, vat_charges, gross_taxable_charges = _vat_parts(taxable_charges)
+    net_charges, vat_charges, gross_taxable_charges = _vat_parts(taxable_charges, customer)
     gross_charges = gross_taxable_charges + additional_total + invoice_total
-    # Opening balance already includes historical VAT using the same convention.
+    # Opening balance uses the same customer pricing convention as this month.
     closing = opening_balance + gross_charges - paid
 
     def tabular(headers, rows, widths, total_row=False, highlighted_rows=None, footer_count=0):
@@ -777,11 +811,13 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         rows.append(row if show_villa else (row[0], *row[2:]))
     # Program rows use light grey; a ruled footer separates totals from entries.
     entry_total = program_total + work_total
-    entry_net, entry_vat, entry_gross = _vat_parts(entry_total)
+    entry_net, entry_vat, entry_gross = _vat_parts(entry_total, customer)
+    show_vat = not customer.is_confidential
+    footer_count = 6 if show_vat else 5
     if show_villa:
         rows.extend([
             ('SUBTOTAL', '', '', '', '', EURO(entry_net + additional_total)),
-            (f'VAT {VAT_RATE:.0%}', '', '', '', '', EURO(entry_vat)),
+            *([(f'VAT {VAT_RATE:.0%}', '', '', '', '', EURO(entry_vat))] if show_vat else []),
             ('SUPPLIER INVOICES', '', '', '', '', EURO(invoice_total)),
             ('PREVIOUS AMOUNT', '', '', '', '', EURO(opening_balance)),
             ('PAYMENTS THIS MONTH (-)', '', '', '', '', EURO(-paid)),
@@ -789,12 +825,12 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         ])
         story.append(tabular(['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units',
                               'Notes', 'Charge'],
-                             rows, [70, 69, 100, 45, 99, 98], footer_count=6,
+                             rows, [70, 69, 100, 45, 99, 98], footer_count=footer_count,
                              highlighted_rows=range(1, program_row_count + 1)))
     else:
         rows.extend([
             ('SUBTOTAL', '', '', '', EURO(entry_net + additional_total)),
-            (f'VAT {VAT_RATE:.0%}', '', '', '', EURO(entry_vat)),
+            *([(f'VAT {VAT_RATE:.0%}', '', '', '', EURO(entry_vat))] if show_vat else []),
             ('SUPPLIER INVOICES', '', '', '', EURO(invoice_total)),
             ('PREVIOUS AMOUNT', '', '', '', EURO(opening_balance)),
             ('PAYMENTS THIS MONTH (-)', '', '', '', EURO(-paid)),
@@ -802,7 +838,7 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         ])
         story.append(tabular(['Period / Date', 'Service / Monthly Fee', 'Units',
                               'Notes', 'Charge'],
-                             rows, [82, 124, 52, 124, 99], footer_count=6,
+                             rows, [82, 124, 52, 124, 99], footer_count=footer_count,
                              highlighted_rows=range(1, program_row_count + 1)))
 
     if invoices:
@@ -866,8 +902,23 @@ def construction_projects_for_month(customer, month):
     ).select_related("house__customer").order_by("title", "pk")
 
 
-def export_customer_statement(customer, month=None, output_format="zip", language=None):
-    """Generate one monthly statement ZIP with the month's supporting invoices."""
+def prepare_archive_pool_visits(month):
+    """Register due visits once for the archive month, not once per customer."""
+    start, next_month = _period_bounds(month)
+    cutoff = min(timezone.localdate(), next_month - timedelta(days=1))
+    if cutoff < start:
+        return
+    house_ids = list(House.objects.filter(
+        customer__isnull=False, is_company_property=False
+    ).values_list("pk", flat=True))
+    if house_ids:
+        generate_pool_maintenance_for_period(
+            house_ids=house_ids, start=start, through_date=cutoff,
+        )
+
+
+def export_customer_statement(customer, month=None, output_format="zip", language=None, pool_prepared=False, only_if_due=False):
+    """Generate a monthly statement. Archive callers may skip accounts with no amount due."""
     today = timezone.localdate()
     month = month or today.strftime('%Y-%m')
     start, next_month = _period_bounds(month)
@@ -918,18 +969,20 @@ def export_customer_statement(customer, month=None, output_format="zip", languag
     )
     historical_invoice_total = sum((D(v) for v in old_invoices), Decimal('0'))
     opening_balance = (
-        _vat_parts(historical_taxable_charges)[2]
+        _vat_parts(historical_taxable_charges, customer)[2]
         + sum((D(v) for v in old_additional), Decimal('0'))
         + material_total(villa_ids, cutoff=start - timedelta(days=1))
         + historical_invoice_total
         - old_paid
     )
 
-    service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)) + extra_check_total(villa_ids, start, cutoff))[2] + sum((D(w.additional_charges) for w in works), D(0))
+    service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)) + extra_check_total(villa_ids, start, cutoff), customer)[2] + sum((D(w.additional_charges) for w in works), D(0))
     service_charges += material_total(villa_ids, start, cutoff)
     invoice_charges = sum((D(i.amount) for i in invoices), D(0))
     charges = service_charges + invoice_charges
     closing = opening_balance + charges - paid
+    if only_if_due and _money(closing) <= 0:
+        return None
     raw_rows = [('Customer account', opening_balance, charges, paid, closing)]
     split = {'rows': [(r[0], *(EURO(v) for v in r[1:])) for r in raw_rows], 'raw_rows': raw_rows, 'outstanding': max(D(0), closing)}
     material_rows = [(day.isoformat(), name, category, '', '', EURO(amount))
@@ -940,6 +993,7 @@ def export_customer_statement(customer, month=None, output_format="zip", languag
     material_rows = [(r[0], r[1], english.get(r[2], labels.get(r[2], r[2])), '', 'Materials', r[5]) for r in material_rows]
     check_activities = _customer_check_activity(
         villa_ids, start, cutoff, pool_through_date=next_month - timedelta(days=1),
+        pool_prepared=pool_prepared,
     ) + material_rows + _extra_check_rows(villa_ids, start, cutoff)
     if output_format == 'excel':
         sheets = _statement_sheets(customer, start, opening_balance, works, invoices,
@@ -1028,13 +1082,13 @@ def _statement_sheets(customer, start, opening, works, invoices, programs, payme
     extra = sum((D(w.additional_charges) for w in works), D(0)) + sum((D(r[-1].replace(' EUR', '').replace(',', '')) for r in checks if (r[3] == '' and r[4] == 'Materials')), D(0))
     fees = sum((D(p.price) for p in programs), D(0))
     paid = sum((D(p.amount) for p in payments), D(0))
-    net, vat, gross = _vat_parts(work + fees + _extra_row_total(checks))
+    net, vat, gross = _vat_parts(work + fees + _extra_row_total(checks), customer)
     def amount(v): return float(_money(v))
     rows = [[start.strftime('%m/%Y'), p.house.name, 'MONTHLY FEE: ' + p.get_program_type_display(), 'Monthly', 'Recurring monthly fee', amount(p.price)] for p in sorted(programs, key=lambda p: (p.house.name, str(p.program_type)))]
     for r in _statement_activity_rows(works, checks):
         rows.append([*r[:-1], float(r[-1].replace(' EUR', '').replace(',', '')) if r[-1] else None])
     rows.extend([[label, '', '', '', '', amount(value)] for label, value in [
-        ('SUBTOTAL', net + extra), (f'VAT {VAT_RATE:.0%}', vat), ('SUPPLIER INVOICES', sum((D(i.amount) for i in invoices), D(0))), ('PREVIOUS AMOUNT', opening),
+        ('SUBTOTAL', net + extra), *([(f'VAT {VAT_RATE:.0%}', vat)] if not customer.is_confidential else []), ('SUPPLIER INVOICES', sum((D(i.amount) for i in invoices), D(0))), ('PREVIOUS AMOUNT', opening),
         ('PAYMENTS THIS MONTH (-)', -paid), ('TOTAL', opening + gross + extra + sum((D(i.amount) for i in invoices), D(0)) - paid)]])
     headers = ['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units', 'Notes', 'Charge (EUR)']
     if villas is not None and len(villas) <= 1:

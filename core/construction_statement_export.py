@@ -1,3 +1,4 @@
+
 """Customer-facing construction statement, separate from villa management.
 
 No accounting records are created or changed. Fixed-price offers are shown
@@ -60,7 +61,7 @@ def construction_statement_data(project, month=None):
     extras = sum((D(w.additional_charges) for w in works), Decimal("0"))
     reimbursements = sum((D(i.amount) for i in invoices), Decimal("0"))
     paid = sum((D(p.amount) for p in payments), Decimal("0"))
-    net, vat, gross = _vat_parts(D(project.offer_amount) if fixed else labour)
+    net, vat, gross = _vat_parts(D(project.offer_amount) if fixed else labour, project.house.customer)
     total = gross if fixed else _money(gross + extras + reimbursements)
     inactive_offer = project.status in (
         SpecialProject.Status.DRAFT, SpecialProject.Status.SENT,
@@ -170,7 +171,7 @@ def build_construction_statement(project, month=None, language="en"):
     rows = [
         (t("Agreed price (net)" if data["fixed"] else "Labour (net)",
            "Συμφωνημένη τιμή (καθαρή)" if data["fixed"] else "Εργασίες (καθαρή αξία)"), EURO(data["net"])),
-        (t("VAT", "ΦΠΑ"), EURO(data["vat"])),
+        *([(t("VAT", "ΦΠΑ"), EURO(data["vat"]))] if not project.house.customer.is_confidential else []),
     ]
     if not data["fixed"]:
         rows += [(t("Additional charges", "Επιπλέον χρεώσεις"), EURO(data["extras"])),

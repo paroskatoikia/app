@@ -1,3 +1,4 @@
+
 """Read-only monthly archive export and download receipt verification.
 
 The ZIP is streamed directly from MEDIA_ROOT. This module does not delete
@@ -21,7 +22,8 @@ from django.db.models import Min
 from django.utils import timezone
 
 from . import models as m
-from .customer_statement_export import export_customer_statement, construction_projects_for_month
+from .customer_statement_export import (export_customer_statement, construction_projects_for_month,
+                                        prepare_archive_pool_visits)
 from .construction_statement_export import build_construction_statement
 
 ATHENS = ZoneInfo("Europe/Athens")
@@ -415,13 +417,18 @@ def export_months(months, user_id, communal_pdf, bulk=False):
                 manifest = []
                 manifests[month] = manifest
                 index_name = f"Archive_Index_{month}.json" if bulk else "Archive_Index.json"
+                prepare_archive_pool_visits(month)
                 for customer in m.Customer.objects.order_by("name", "pk").iterator():
-                    pdf = export_customer_statement(customer, month=month, output_format="pdf")
-                    if pdf.status_code != 200 or not pdf.content.startswith(b"%PDF"):
-                        raise RuntimeError("Customer PDF generation failed.")
-                    archive.writestr(unique(f"{customer_folder(customer)}/{label}/"
-                                            f"Customer_Statement_{month}.pdf"), pdf.content)
-                    yield sink.drain()
+                    pdf = export_customer_statement(customer, month=month, output_format="pdf",
+                                                    pool_prepared=True, only_if_due=True)
+                    # No amount due: skip rendering/exporting the management statement.
+                    # Still archive every source attachment and separate project report.
+                    if pdf is not None:
+                        if pdf.status_code != 200 or not pdf.content.startswith(b"%PDF"):
+                            raise RuntimeError("Customer PDF generation failed.")
+                        archive.writestr(unique(f"{customer_folder(customer)}/{label}/"
+                                                f"Customer_Statement_{month}.pdf"), pdf.content)
+                        yield sink.drain()
 
                     # Separate project statements, including confidential customers
                     # (selected by the management-only monthly export).
