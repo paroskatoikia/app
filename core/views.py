@@ -2539,7 +2539,7 @@ def _archive_communal_pdf(group, month):
         ref = " ; ".join(item["references"]) or "—"
         if kind == "invoice":
             label = "Τιμολόγιο"
-            description = " · ".join(dict.fromkeys(labels + descriptions))
+            description = " · ".join(dict.fromkeys(descriptions))
             ref = invoice_reference(item["references"])
         elif kind == "work":
             label = "Εργασία"
