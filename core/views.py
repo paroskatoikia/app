@@ -2376,113 +2376,264 @@ def _communal_house_sort_key(row):
 
 # Monthly offline archive: management-only, independent of financial entries.
 def _archive_communal_pdf(group, month):
-    from io import BytesIO
+    from collections import defaultdict
+    from datetime import date
     from decimal import Decimal
+    from io import BytesIO
+    from pathlib import Path
     from xml.sax.saxutils import escape
+
+    from django.conf import settings
     from reportlab.lib import colors
+    from reportlab.lib.enums import TA_RIGHT
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, LongTable, TableStyle, Spacer
-    from .customer_statement_export import _font_names
-    from reportlab.lib.utils import ImageReader
-    from django.conf import settings
-    from pathlib import Path
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, LongTable, TableStyle
+    from .customer_statement_export import _font_names, _statement_logo_image
 
-    # Reuse the existing communal calculator, including confidential customers
-    # only in this management-only export. The normal endpoint is unchanged.
     report = GroupedVillaViewSet()._communal_expense_report(
         group, month, include_confidential=True
     ).data
     normal, bold = _font_names()
+    zero = Decimal("0.00")
     buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=28, rightMargin=28,
-                            topMargin=94, bottomMargin=30)
-    ink = colors.HexColor("#1E293B")
-    teal = colors.HexColor("#115E59")
-    style = ParagraphStyle("archive-cell", fontName=normal, fontSize=8.5,
+    doc = SimpleDocTemplate(
+        buf, pagesize=landscape(A4), leftMargin=34, rightMargin=34,
+        topMargin=101, bottomMargin=36,
+        title=f"Υπηρεσίες διαχείρισης κοινοχρήστων - {group.name}",
+    )
+    ink = colors.HexColor("#393638")
+    muted = colors.HexColor("#746D71")
+    rose = colors.HexColor("#B76B89")
+    paper = colors.HexColor("#FAF8F9")
+    light = colors.HexColor("#F8F2F4")
+    line = colors.HexColor("#E5DCE0")
+    style = ParagraphStyle("communal-cell", fontName=normal, fontSize=9,
                            leading=12, textColor=ink)
-    head = ParagraphStyle("archive-header", parent=style, fontName=bold,
-                          textColor=colors.white)
-    title = ParagraphStyle("archive-title", parent=style, fontName=bold,
-                           fontSize=18, leading=24, textColor=teal)
-    section = ParagraphStyle("archive-section", parent=style, fontName=bold,
-                             fontSize=12, leading=17, textColor=teal)
+    head = ParagraphStyle("communal-header", parent=style, fontName=bold,
+                          fontSize=8.7, textColor=colors.white)
+    title = ParagraphStyle("communal-title", parent=style, fontSize=16, leading=21,
+                           spaceAfter=12)
+    section = ParagraphStyle("communal-section", parent=style, fontName=bold,
+                             fontSize=12, leading=17, spaceBefore=10, spaceAfter=6,
+                             keepWithNext=True)
+    note = ParagraphStyle("communal-note", parent=style, fontSize=8, leading=11,
+                          textColor=muted, spaceBefore=5)
+    number = ParagraphStyle("communal-number", parent=style, alignment=TA_RIGHT)
+    strong = ParagraphStyle("communal-strong", parent=style, fontName=bold)
+    strong_number = ParagraphStyle("communal-strong-number", parent=number, fontName=bold)
+    head_number = ParagraphStyle("communal-header-number", parent=head, alignment=TA_RIGHT)
 
     def p(value, st=style):
-        return Paragraph(escape(str(value or "")).replace("\n", "<br/>"), st)
+        return Paragraph(escape(str(value if value is not None else "")).replace("\n", "<br/>"), st)
+
+    def decimal(value):
+        return Decimal(str(value or 0))
 
     def money(value):
-        return f"€{Decimal(str(value or 0)):,.2f}"
+        return f"{decimal(value):,.2f}".translate(str.maketrans(",.", ".,"))
 
-    def table(headers, rows, widths):
-        t = LongTable([[p(h, head) for h in headers]] +
-                      [[p(v) for v in row] for row in rows],
-                      colWidths=[w * doc.width for w in widths], repeatRows=1,
-                      splitInRow=1, hAlign="LEFT")
+    def day(value):
+        return date.fromisoformat(value).strftime("%d/%m/%Y")
+
+    def xiliosta(value):
+        if value is None:
+            return "—"
+        return f"{decimal(value):,.3f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
+
+    def table(headers, rows, widths, numeric):
+        cells = [[p(h, head_number if i in numeric else head)
+                  for i, h in enumerate(headers)]]
+        for j, row in enumerate(rows):
+            last = j == len(rows) - 1
+            cells.append([
+                p(v, strong_number if i in numeric and (last or i == len(row)-1)
+                  else number if i in numeric else strong if last else style)
+                for i, v in enumerate(row)
+            ])
+        width = doc.width - 12
+        t = LongTable(cells, colWidths=[w / sum(widths) * width for w in widths],
+                      repeatRows=1, splitInRow=1, hAlign="LEFT")
         t.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), teal),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F5F9")]),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("BACKGROUND", (0, 0), (-1, 0), ink),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, paper]),
+            ("BACKGROUND", (0, -1), (-1, -1), light),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
             ("TOPPADDING", (0, 0), (-1, -1), 7),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
-            ("LINEBELOW", (0, 0), (-1, -1), .3, colors.HexColor("#CBD5E1")),
+            ("LINEBELOW", (0, 0), (-1, -1), .35, line),
+            ("LINEABOVE", (0, -1), (-1, -1), .8, rose),
         ]))
         return t
 
-    villa_rows = [[v["name"], v["xiliosta"] if v["xiliosta"] is not None else "—",
-                   *[money(v[key]) for key in ("programs", "work_gross", "extras",
-                                               "invoices", "utilities", "total")]]
-                  for v in report["villas"]]
-    if not villa_rows:
-        villa_rows = [["—", "—"] + [money(0)] * 6]
+    def suffix(index):
+        result = ""
+        while index:
+            index, remainder = divmod(index - 1, 26)
+            result = chr(97 + remainder) + result
+        return result
 
-    item_rows = [[i["date"], i["kind"], " ; ".join(i["labels"]),
-                  " ; ".join(i["references"]), " ; ".join(i["descriptions"]),
-                  money(i["total"])] for i in report["items"]]
+    def invoice_reference(references):
+        # Remove generated suffixes only when a complete split sequence matches.
+        # Do not strip letters that are part of an original invoice number.
+        refs = list(dict.fromkeys(str(r) for r in references if r))
+        for ref in refs:
+            if ref.endswith("a") and len(ref) > 1:
+                base = ref[:-1]
+                if set(refs) == {base + suffix(i) for i in range(1, len(refs) + 1)}:
+                    return base
+        return " ; ".join(refs) or "—"
+
+    # The existing report applies VAT per house, not per work batch.
+    # Distribute only that already-calculated difference to the corresponding
+    # work rows, so the two tables reconcile without altering any charges.
+    work_items = {i["id"]: i for i in report["items"] if i["kind"] == "work"}
+    work_net = defaultdict(lambda: defaultdict(Decimal))
+    if work_items:
+        start = date.fromisoformat(month + "-01")
+        next_month = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
+        for batch, work_date, house_id, charge in WorkEntry.objects.filter(
+            grouped_villa=group, shared_batch_id__isnull=False,
+            grouped_as_normal=False, ownership="customer",
+            house__customer__isnull=False, house__is_company_property=False,
+            work_date__gte=start, work_date__lt=next_month,
+            work_date__lte=timezone.localdate(),
+        ).values_list("shared_batch_id", "work_date", "house_id", "customer_charge"):
+            key = f"work-{batch}-{work_date}"
+            if key in work_items:
+                work_net[house_id][key] += decimal(charge)
+
+    work_adjustment = defaultdict(Decimal)
+    standalone_adjustment = zero
+    for v in report["villas"]:
+        delta = decimal(v["work_gross"]) - decimal(v["work"])
+        if not delta:
+            continue
+        weights = work_net[v["id"]]
+        total = sum(weights.values(), zero)
+        if total <= 0 or total != decimal(v["work"]) or any(w < 0 for w in weights.values()):
+            standalone_adjustment += delta
+            continue
+        # Largest-remainder allocation of the existing VAT cents.
+        cents = int(abs(delta) * 100)
+        exact = [(key, Decimal(cents) * weight / total) for key, weight in weights.items()]
+        parts = {key: int(value) for key, value in exact}
+        order = sorted(exact, key=lambda pair: (-(pair[1] - parts[pair[0]]), pair[0]))
+        for key, _ in order[:cents - sum(parts.values())]:
+            parts[key] += 1
+        for key, amount in parts.items():
+            work_adjustment[key] += Decimal(amount) / 100 * (1 if delta >= 0 else -1)
+
+    item_rows = [[date.fromisoformat(month + "-01").strftime("%m/%Y"),
+                  "Αμοιβή", "Μηνιαία αμοιβή διαχείρισης (με ΦΠΑ)", "—",
+                  money(report["program_gross"])]]
+    categories = {"invoice": 1, "work": 2, "water": 3, "electricity": 3}
+    for item in sorted(report["items"], key=lambda i: (categories.get(i["kind"], 4),
+                                                        i["date"], i["id"])):
+        kind = item["kind"]
+        labels = [str(v) for v in item["labels"] if v]
+        descriptions = [str(v) for v in item["descriptions"] if v]
+        amount = decimal(item["total"])
+        ref = " ; ".join(item["references"]) or "—"
+        if kind == "invoice":
+            label = "Τιμολόγιο"
+            description = " · ".join(dict.fromkeys(labels + descriptions))
+            ref = invoice_reference(item["references"])
+        elif kind == "work":
+            label = "Εργασία"
+            description = " · ".join(descriptions or labels)
+            amount += work_adjustment[item["id"]]
+        elif kind in ("water", "electricity"):
+            label = "Λογαριασμός"
+            labels = ["ΔΕΗ" if v.casefold() == "dei" else v for v in labels]
+            description = " · ".join(labels + descriptions) or ("Νερό" if kind == "water" else "Ρεύμα")
+        else:
+            label = "Λοιπά"
+            description = " · ".join(labels + descriptions)
+        item_rows.append([day(item["date"]), label, description or "—", ref, money(amount)])
+    if standalone_adjustment:
+        item_rows.append(["", "Εργασία", "Προσαρμογή ΦΠΑ εργασιών", "—",
+                          money(standalone_adjustment)])
+    item_rows.append(["Σύνολο", "", "", "", money(report["total"])])
+
+    villa_rows = []
+    fee = invoices = works = utilities = total = shares = zero
+    for v in report["villas"]:
+        work = decimal(v["work_gross"]) + decimal(v["extras"])
+        villa_rows.append([v["name"], xiliosta(v["xiliosta"]), money(v["programs"]),
+                           money(v["invoices"]), money(work), money(v["utilities"]),
+                           money(v["total"])])
+        shares += decimal(v["xiliosta"])
+        fee += decimal(v["programs"])
+        invoices += decimal(v["invoices"])
+        works += work
+        utilities += decimal(v["utilities"])
+        total += decimal(v["total"])
+
+    unallocated = decimal(report["program_unallocated"])
+    if unallocated:
+        villa_rows.append(["Μη κατανεμημένη αμοιβή", "—", money(unallocated),
+                           money(0), money(0), money(0), money(unallocated)])
+        fee += unallocated
+        total += unallocated
+    villa_rows.append(["Σύνολο", xiliosta(shares), money(fee), money(invoices),
+                       money(works), money(utilities), money(total)])
+
     story = [
-        p(f"Κοινόχρηστα — {group.name}", title),
-        p(f"Μήνας: {month}   |   Σύνολο: {money(report['total'])}", section),
-        Spacer(1, 12),
-        p("Κατανομή ανά βίλα", section), Spacer(1, 6),
-        table(["Βίλα", "Χιλιοστά", "Προγράμματα", "Εργασίες με ΦΠΑ",
-               "Επιπλέον", "Τιμολόγια", "Λογαριασμοί", "Σύνολο"],
-              villa_rows, [.22, .09, .11, .13, .10, .11, .12, .12]),
-        Spacer(1, 12),
-        p(f"Σύνολο προγραμμάτων με ΦΠΑ: {money(report['program_gross'])}"),
+        p("Υπηρεσίες διαχείρισης κοινοχρήστων", title),
+        p("Κοινόχρηστες εγγραφές", section),
+        table(["Ημερομηνία", "Τύπος", "Περιγραφή", "Αρ. παραστατικού", "Ποσό (€)"],
+              item_rows, [1.15, 1.3, 3.8, 1.55, 1.5], (4,)),
+        p("Οι εργασίες εμφανίζονται με ΦΠΑ και τυχόν επιπλέον χρεώσεις. "
+          "Τα ποσά συμφωνούν με την κατανομή ανά κατοικία.", note),
+        p("Κατανομή ανά κατοικία", section),
+        table(["Κατοικία", "Χιλιοστά", "Μηνιαία αμοιβή", "Τιμολόγια",
+               "Εργασίες με ΦΠΑ", "Λογαριασμοί", "Σύνολο (€)"],
+              villa_rows, [1.9, .85, 1.25, 1.1, 1.35, 1.15, 1.1], (1, 2, 3, 4, 5, 6)),
     ]
-    if report["program_unallocated"]:
-        story.append(p(f"Μη κατανεμημένα προγράμματα: {money(report['program_unallocated'])}"))
-    story += [Spacer(1, 12), p("Κοινόχρηστες εγγραφές", section), Spacer(1, 6)]
-    if item_rows:
-        story.append(table(["Ημερομηνία", "Τύπος", "Περιγραφή", "Αρ. παραστατικού",
-                            "Σημειώσεις", "Ποσό εγγραφής"],
-                           item_rows, [.12, .12, .19, .14, .31, .12]))
-        story.append(p("Τα ποσά εγγραφών εμφανίζονται όπως στον πίνακα κοινοχρήστων. "
-                       "Ο ΦΠΑ εργασιών περιλαμβάνεται στην κατανομή ανά βίλα."))
-    else:
-        story.append(p("Δεν υπάρχουν πρόσθετες εγγραφές για τον μήνα."))
+    if unallocated:
+        story.append(p("Η μηνιαία αμοιβή δεν έχει κατανεμηθεί στις κατοικίες. "
+                       "Ελέγξτε τα χιλιοστά της ομάδας.", note))
+
+    months = ("ΙΑΝΟΥΑΡΙΟΣ", "ΦΕΒΡΟΥΑΡΙΟΣ", "ΜΑΡΤΙΟΣ", "ΑΠΡΙΛΙΟΣ", "ΜΑΪΟΣ",
+              "ΙΟΥΝΙΟΣ", "ΙΟΥΛΙΟΣ", "ΑΥΓΟΥΣΤΟΣ", "ΣΕΠΤΕΜΒΡΙΟΣ", "ΟΚΤΩΒΡΙΟΣ",
+              "ΝΟΕΜΒΡΙΟΣ", "ΔΕΚΕΜΒΡΙΟΣ")
+    period = date.fromisoformat(month + "-01")
+    month_label = f"{months[period.month - 1]} {period.year}"
+
     def brand(canvas, document):
         width, height = document.pagesize
+        left = document.leftMargin + 6
+        right = width - document.rightMargin - 6
         path = Path(getattr(settings, "CUSTOMER_STATEMENT_LOGO_PATH", None)
                     or Path(__file__).with_name("logo.webp"))
         canvas.saveState()
-        drawn = False
-        if path.is_file():
-            try:
-                image = ImageReader(str(path))
-                iw, ih = image.getSize()
-                scale = min(180 / iw, 61 / ih)
-                canvas.drawImage(image, document.leftMargin, height - 76 + (61 - ih * scale) / 2,
-                                 width=iw * scale, height=ih * scale, mask="auto")
-                drawn = True
-            except (OSError, ValueError, ZeroDivisionError):
-                pass
-        if not drawn:
+        try:
+            image = _statement_logo_image(str(path), path.stat().st_mtime_ns)
+            iw, ih = image.getSize()
+            scale = min(170 / iw, 56 / ih)
+            canvas.drawImage(image, left, height - 23 - ih * scale,
+                             width=iw * scale, height=ih * scale, mask="auto")
+        except (OSError, ValueError, ZeroDivisionError):
             canvas.setFont(bold, 15)
             canvas.setFillColor(ink)
-            canvas.drawString(document.leftMargin, height - 45, "PAROS KATOIKIA")
-        canvas.setStrokeColor(colors.HexColor("#B76B89"))
-        canvas.line(document.leftMargin, height - 82, width - document.rightMargin, height - 82)
+            canvas.drawString(left, height - 45, "PAROS KATOIKIA")
+        canvas.setFillColor(muted)
+        canvas.setFont(bold, 10)
+        canvas.drawRightString(right, height - 39, month_label)
+        canvas.setFillColor(ink)
+        canvas.setFont(normal, 11)
+        canvas.drawRightString(right, height - 56, str(group.name))
+        canvas.setStrokeColor(rose)
+        canvas.line(left, height - 87, right, height - 87)
+        canvas.setStrokeColor(line)
+        canvas.line(left, 28, right, 28)
+        canvas.setFillColor(muted)
+        canvas.setFont(normal, 8)
+        canvas.drawString(left, 15, "PAROS KATOIKIA  |  Κοινόχρηστα")
+        canvas.drawRightString(right, 15, f"Σελίδα {document.page}")
         canvas.restoreState()
 
     doc.build(story, onFirstPage=brand, onLaterPages=brand)
