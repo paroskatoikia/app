@@ -4864,6 +4864,27 @@ function PlotUtilityBills({group,month,bills,apiRequest,onSaved}) {
   </section>;
 }
 
+function communalInvoiceReference(references) {
+  const refs = [...new Set(references.filter(Boolean).map(String))];
+  function suffix(index) {
+    let result = "";
+    while (index > 0) {
+      index--;
+      result = String.fromCharCode(97 + index % 26) + result;
+      index = Math.floor(index / 26);
+    }
+    return result;
+  }
+  // Remove only the generated sequence of split invoice suffixes.
+  for (const ref of refs) {
+    if (ref.length > 1 && ref.endsWith("a")) {
+      const base = ref.slice(0, -1);
+      if (refs.every((_, i) => refs.includes(base + suffix(i + 1)))) return base;
+    }
+  }
+  return refs.join(", ");
+}
+
 function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen,onSaved}) {
   const t=(en,el)=>uiLanguage==="el"?el:en;
   const groupId=group.id;
@@ -4951,9 +4972,9 @@ function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen,onSa
               <td className="align-top">{dateLabel(item.date)}</td>
               <td className="align-top">
                 <span className={"inline-block rounded-full px-2 py-1 text-xs font-semibold "+(item.kind==="work"?"bg-teal-100 text-teal-800":"bg-blue-100 text-blue-800")}>{item.kind==="work"?t("Work","Εργασία"):item.kind==="water"?t("Water","Νερό"):item.kind==="electricity"?t("Electricity","Ρεύμα"):t("Invoice","Τιμολόγιο")}</span>
-                <strong className="mt-1 block whitespace-normal text-slate-800">{item.labels.join(", ")}</strong>
+                {item.kind!=="invoice"&&<strong className="mt-1 block whitespace-normal text-slate-800">{item.labels.join(", ")}</strong>}
                 {!!item.descriptions.length&&<div className="whitespace-normal text-xs text-slate-600">{item.descriptions.join(" · ")}</div>}
-                {!!item.references.length&&<div className="whitespace-normal text-xs text-slate-500">{item.references.join(", ")}</div>}
+                {!!item.references.length&&<div className="whitespace-normal text-xs text-slate-500">{item.kind==="invoice"?communalInvoiceReference(item.references):item.references.join(", ")}</div>}
               </td>
               {villas.map(v=><td key={v.id} className="text-right align-top tabular-nums">{Object.hasOwn(item.allocations,v.id)?money(item.allocations[v.id]):"—"}</td>)}
               <td className="bg-teal-50 text-right align-top font-bold tabular-nums text-teal-900">{money(item.total)}</td>
@@ -7236,3 +7257,4 @@ function PendingInvoiceWorkspace({data, apiRequest, loadAll, token, onRefresh, o
   <button className="refresh-button" disabled={busy||recognizing} type="button" onClick={onClose}>{t('Leave pending','Παραμονή σε εκκρεμότητα')}</button>
 </div></form></div>:<p className="empty-state">{t('No invoice selected. Upload a document to begin.','Δεν έχει επιλεγεί τιμολόγιο. Μεταφορτώστε ένα αρχείο.')}</p>}</div>;
 }
+  
