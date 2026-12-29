@@ -981,6 +981,16 @@ def export_customer_statement(customer, month=None, output_format="zip", languag
     invoice_charges = sum((D(i.amount) for i in invoices), D(0))
     charges = service_charges + invoice_charges
     closing = opening_balance + charges - paid
+    if output_format == "balance":
+        # Reuse the statement's exact balance calculation without making PDFs/ZIPs.
+        # Payments are conservatively applied to the previous balance first.
+        previous_remaining = max(D(0), min(opening_balance - paid, closing))
+        return {
+            "previous_amount": str(_money(opening_balance)),
+            "amount_due": str(_money(max(D(0), closing))),
+            "previous_remaining": str(_money(previous_remaining)),
+            "payments_this_month": str(_money(paid)),
+        }
     if only_if_due and _money(closing) <= 0:
         return None
     raw_rows = [('Customer account', opening_balance, charges, paid, closing)]

@@ -156,6 +156,33 @@ class CustomerViewSet(BaseModelViewSet):
         except ValidationError as exc:
             raise APIValidationError(exc.messages)
 
+    @action(detail=False, methods=["get"], url_path="statement-balances")
+    def statement_balances(self, request):
+        from django.core.exceptions import ValidationError
+        from django.utils import timezone
+        from rest_framework.response import Response
+        from .customer_statement_export import export_customer_statement, _period_bounds
+
+        today = timezone.localdate()
+        month = request.query_params.get("month") or today.strftime("%Y-%m")
+        try:
+            start, _ = _period_bounds(month)
+            if start > today:
+                raise ValidationError("Future statement months are not available.")
+        except (ValidationError, ValueError, OverflowError) as exc:
+            raise APIValidationError(getattr(exc, "messages", ["Invalid statement month."]))
+        current = month == today.strftime("%Y-%m")
+        # Use the same confidential-customer scope as normal statement downloads.
+        customers = self.get_queryset().order_by("pk")
+        balances = []
+        for customer in customers.iterator():
+            row = export_customer_statement(customer, month=month, output_format="balance")
+            balances.append({"customer_id": customer.pk, **row})
+        response = Response({"month": month, "as_of": today.isoformat(),
+                             "reminders_available": current, "balances": balances})
+        response["Cache-Control"] = "private, no-store"
+        return response
+
     @action(detail=True, methods=["get"], url_path="statement-pdf")
     def statement_pdf(self, request, pk=None):
         return self._download_statement_format(request, "pdf")
