@@ -73,7 +73,7 @@ import { Children as ReactChildren, useEffect, useRef, useMemo, useState, create
 import {
   ArrowLeft, UploadCloud, CheckCircle2, Building2, Users, UserRound, BriefcaseBusiness,
   ClipboardList, Sprout, FileText, ChartNoAxesCombined, Settings,
-  Search, Bell, Menu, X, RefreshCw, LogOut, CircleAlert, Wallet, Truck, CreditCard, Download, ClipboardCheck, Droplets, HardDrive, LockKeyhole
+  Search, Bell, Menu, X, RefreshCw, LogOut, CircleAlert, Wallet, Truck, CreditCard, Download, ClipboardCheck, Droplets, HardDrive, LockKeyhole, Mail
 } from "lucide-react";
 import {
   ResponsiveContainer, BarChart, Bar, Legend as RechartsLegend,
@@ -481,6 +481,7 @@ const greek = {
   "Storage data unavailable — total incomplete":"Μη διαθέσιμα στοιχεία αποθήκης — ελλιπές σύνολο",
   "Storage Manager":"Διαχείριση αποθήκης",
   "Storage & Archive":"Αποθήκευση & Αρχειοθέτηση",
+  "Statement Emails":"Αποστολή Email",
   "Gift type":"Είδος δώρου", "Christmas gift":"Δώρο Χριστουγέννων", "Leave gift":"Δώρο Άδειας", "Easter gift":"Δώρο Πάσχα",
   "Add IKA Gift":"Προσθήκη δώρου ΙΚΑ", "IKA Gift / month":"Δώρο ΙΚΑ / μήνα", "Salary cost + IKA + gifts":"Μισθολογικό κόστος + ΙΚΑ + δώρα",
   "Service":"Υπηρεσία", "Payment details":"Στοιχεία πληρωμής", "Invoice summary":"Σύνοψη τιμολογίου", "After this payment":"Μετά την πληρωμή", "Choose receipt":"Επιλογή αποδεικτικού", "Back to payments":"Επιστροφή στις πληρωμές", "Select a party and invoice to see the balance.":"Επιλέξτε συναλλασσόμενο και τιμολόγιο για το υπόλοιπο.", "Register a service payment":"Καταχώριση πληρωμής υπηρεσίας", "Saving...":"Αποθήκευση...", "Payment exceeds outstanding balance":"Το ποσό υπερβαίνει το υπόλοιπο", "PDF or image":"PDF ή εικόνα",
@@ -868,6 +869,7 @@ const navigation = [
   { id: "monthlyArchive", label: "Storage & Archive", icon: HardDrive },
   { id: "customers", label: "Customers", icon: Users, group: "CUSTOMERS" },
   { id: "customerProfile", label: "Customer Profile", icon: Users },
+  { id: "statementEmails", label: "Statement Emails", icon: Mail },
   { id: "villas", label: "Villas", icon: Building2 },
   { id: "groupedVillas", label: "Communal expenses", icon: Building2 },
   { id: "customerPayments", label: "Customer Payments", icon: Wallet },
@@ -5369,6 +5371,117 @@ function MonthlyArchivePage({apiRequest, token, language}) {
   </section>;
 }
 
+function StatementEmailComposer({customers, language}) {
+  const t=(en,el)=>language==="el"?el:en;
+  const [month,setMonth]=useState(getTodayLocalDate().slice(0,7));
+  const [editorLanguage,setEditorLanguage]=useState(language==="el"?"el":"en");
+  const [templates,setTemplates]=useState({
+    en:{subject:"%name %month %year",body:"Dear %name,\n\nGood afternoon,\n\nPlease find attached your account statements for %month. If you have any questions, please feel free to get in touch.\n\n%extra"},
+    el:{subject:"%name %month %year",body:"Αγαπητέ/ή %name,\n\nΣας αποστέλλουμε συνημμένα τις καταστάσεις του μήνα %month.\n\nΠαραμένουμε στη διάθεσή σας για οποιαδήποτε διευκρίνιση.\n\n%extra"}
+  });
+  const [selected,setSelected]=useState({});
+  const [extras,setExtras]=useState({});
+  const [previewId,setPreviewId]=useState("");
+  const [query,setQuery]=useState("");
+  const [filter,setFilter]=useState("all");
+  const [attachments,setAttachments]=useState({statement:true,invoices:true,communal:true,construction:true});
+  const [copyStatus,setCopyStatus]=useState("");
+  const bodyRef=useRef(null);
+  const previewRef=useRef(null);
+  const rows=useMemo(()=>customers.filter(c=>c.id!=null).map(c=>({
+    id:String(c.id), name:String(c.name||c.company_name||"").trim()||"—",
+    email:String(c.email||"").trim(),
+    language:/\p{Script=Greek}/u.test(String(c.name||c.company_name||""))?"el":"en",
+  })).sort((a,b)=>a.name.localeCompare(b.name,language,{numeric:true,sensitivity:"base"})),[customers,language]);
+  const hasEmail=r=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email);
+  const eligible=rows.filter(hasEmail);
+  const chosen=eligible.filter(r=>selected[r.id]);
+  const preview=rows.find(r=>r.id===previewId)||chosen[0]||eligible[0]||rows[0];
+  const previewLanguage=preview?.language||editorLanguage;
+  const previewTemplate=templates[previewLanguage];
+  const monthName=lang=>month?new Intl.DateTimeFormat(lang==="el"?"el-GR":"en-GB",{month:"long",timeZone:"UTC"}).format(new Date(month+"-01T12:00:00Z")):"";
+  const expand=(content,lang,extra="")=>String(content).replace(/%name|%month|%year|%company|%extra/g,token=>({
+    "%name":preview?.name||t("Customer","Πελάτης"),"%month":monthName(lang),"%year":month.slice(0,4),"%company":"Paros Katoikia","%extra":extra
+  })[token]);
+  const personal=preview?extras[preview.id]||"":"";
+  const renderedExtra=expand(personal,previewLanguage);
+  const renderedSubject=expand(previewTemplate.subject,previewLanguage,renderedExtra);
+  const renderedBody=(expand(previewTemplate.body,previewLanguage,renderedExtra)+(!previewTemplate.body.includes("%extra")&&renderedExtra?"\n\n"+renderedExtra:"")).trim();
+  const updateTemplate=(field,value)=>setTemplates(old=>({...old,[editorLanguage]:{...old[editorLanguage],[field]:value}}));
+  const addToken=token=>{
+    const input=bodyRef.current, value=templates[editorLanguage].body;
+    const start=input?.selectionStart??value.length,end=input?.selectionEnd??start;
+    updateTemplate("body",value.slice(0,start)+token+value.slice(end));
+    requestAnimationFrame(()=>{input?.focus();input?.setSelectionRange(start+token.length,start+token.length);});
+  };
+  const setPersonal=value=>{if(preview)setExtras(old=>({...old,[preview.id]:value}));};
+  const addPersonal=kind=>{
+    const message=kind==="reminder"
+      ?previewLanguage==="el"?"Θα θέλαμε να σας υπενθυμίσουμε ευγενικά το εκκρεμές υπόλοιπο του λογαριασμού σας και να σας παρακαλέσουμε για την τακτοποίησή του.":"We would also like to kindly remind you of the outstanding balance on your account and would appreciate its settlement."
+      :previewLanguage==="el"?"Σας ευχόμαστε καλή χρονιά με υγεία και ευτυχία.":"We wish you and your family a happy and healthy New Year.";
+    setPersonal([personal.trim(),message].filter(Boolean).join("\n\n"));
+  };
+  const copyPreview=async()=>{try{await navigator.clipboard.writeText(renderedSubject+"\n\n"+renderedBody);setCopyStatus(t("Copied","Αντιγράφηκε"));}catch{setCopyStatus(t("Copy unavailable","Η αντιγραφή δεν είναι διαθέσιμη"));}};
+  useEffect(()=>{setCopyStatus("");},[renderedSubject,renderedBody]);
+  const filtered=rows.filter(r=>searchMatch([r.name,r.email],query)&&(filter==="all"||filter==="selected"&&selected[r.id]&&hasEmail(r)||filter==="missing"&&!hasEmail(r)||filter==="personal"&&extras[r.id]?.trim()));
+  const pagination=usePricingPagination(filtered);
+  const visibleEligible=filtered.filter(hasEmail);
+  const allVisible=visibleEligible.length>0&&visibleEligible.every(r=>selected[r.id]);
+  const toggleFiltered=()=>setSelected(old=>{const next={...old};visibleEligible.forEach(r=>{next[r.id]=!allVisible;});return next;});
+  const attachmentOptions=[
+    ["statement",t("Monthly statement (PDF)","Μηνιαία καρτέλα (PDF)")],
+    ["invoices",t("Invoices and bills (ZIP)","Τιμολόγια και λογαριασμοί (ZIP)")],
+    ["communal",t("Communal statement, if applicable","Κοινόχρηστα, όπου υπάρχουν")],
+    ["construction",t("Construction statement, if applicable","Κατασκευαστικά έργα, όπου υπάρχουν")]
+  ];
+  const field="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-teal-500 focus:outline-none";
+  const secondary="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40";
+  const card="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm";
+  return <section className="space-y-5" aria-label={t("Statement email composer","Αποστολή μηνιαίων καταστάσεων")}>
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex items-center gap-3"><div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-700 text-white"><Mail size={24}/></div><div><h1 className="!mb-1">{t("Monthly statement emails","Αποστολή μηνιαίων καταστάσεων")}</h1><p className="text-sm text-slate-500">{t("Prepare personalized statements and messages.","Προετοιμασία εξατομικευμένων email και καταστάσεων.")}</p></div></div>
+      <label className="text-sm font-semibold text-slate-700">{t("Billing month","Μήνας χρέωσης")}<input type="month" value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value);}} className={field+" mt-1"} /></label>
+    </div>
+    <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><strong>{t("Preview mode","Λειτουργία προεπισκόπησης")}</strong> · {t("No emails or attachments are generated or sent yet. Drafts are temporary.","Δεν δημιουργούνται ούτε αποστέλλονται email ή συνημμένα. Τα πρόχειρα είναι προσωρινά.")}</div>
+    <div className="grid gap-3 sm:grid-cols-3">
+      {[[t("Available customers","Διαθέσιμοι πελάτες"),rows.length],[t("Selected recipients","Επιλεγμένοι παραλήπτες"),chosen.length],[t("Missing or invalid email","Χωρίς έγκυρο email"),rows.length-eligible.length]].map(([label,count],i)=><div key={label} className={card}><div className="text-sm text-slate-500">{label}</div><div className={"mt-2 text-3xl font-semibold tabular-nums "+(i===1?"text-teal-700":i===2?"text-amber-700":"text-slate-900")}>{count}</div></div>)}
+    </div>
+    <div className="grid items-start gap-5 xl:grid-cols-2">
+      <div className={card+" space-y-4"}>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="!mb-0 text-lg font-semibold">{t("Email template","Πρότυπο email")}</h2><div className="inline-flex rounded-lg bg-slate-100 p-1">{[["en","English"],["el","Ελληνικά"]].map(([value,label])=><button type="button" key={value} aria-pressed={editorLanguage===value} onClick={()=>setEditorLanguage(value)} className={"rounded-md px-3 py-2 text-sm font-semibold "+(editorLanguage===value?"bg-white text-teal-800 shadow-sm":"text-slate-500")}>{label}</button>)}</div></div>
+        <label className="block text-sm font-medium">{t("Subject","Θέμα")}<input className={field+" mt-1"} value={templates[editorLanguage].subject} onChange={e=>updateTemplate("subject",e.target.value)}/></label>
+        <div><label htmlFor="statement-email-body" className="text-sm font-medium">{t("Message","Μήνυμα")}</label><div className="my-2 flex flex-wrap gap-1">{["%name","%month","%year","%company","%extra"].map(token=><button key={token} type="button" title={token==="%extra"?t("Individual customer message","Προσωπικό μήνυμα πελάτη"):token} className="rounded-md bg-teal-50 px-2 py-1 text-xs font-mono font-semibold text-teal-800 hover:bg-teal-100" onClick={()=>addToken(token)}>+ {token}</button>)}</div><textarea id="statement-email-body" ref={bodyRef} rows={11} className={field+" resize-y leading-relaxed"} value={templates[editorLanguage].body} onChange={e=>updateTemplate("body",e.target.value)}/><p className="mt-1 text-xs text-slate-500">{t("Click a variable to insert it. %extra adds a message for one recipient only.","Πατήστε μια μεταβλητή για εισαγωγή. Το %extra προσθέτει μήνυμα μόνο για έναν παραλήπτη.")}</p></div>
+        <div className="border-t border-slate-100 pt-4"><h3 className="mb-2 text-sm font-semibold">{t("Attachments to include later","Συνημμένα προς αποστολή (μελλοντικά)")}</h3><div className="space-y-2">{attachmentOptions.map(([key,label])=><label key={key} className="flex items-center gap-2 rounded-lg border border-slate-100 px-3 py-2 text-sm"><input type="checkbox" checked={attachments[key]} onChange={e=>setAttachments(old=>({...old,[key]:e.target.checked}))} className="accent-teal-700"/><FileText size={16} className="text-teal-700"/>{label}</label>)}</div></div>
+      </div>
+      <div ref={previewRef} className={card+" space-y-4"}>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="!mb-0 text-lg font-semibold">{t("Live preview","Ζωντανή προεπισκόπηση")}</h2><span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800">{previewLanguage==="el"?"Ελληνικά":"English"}</span></div>
+        <label className="block text-sm font-medium">{t("Preview customer","Προεπισκόπηση πελάτη")}<select className={field+" mt-1"} value={preview?.id||""} onChange={e=>setPreviewId(e.target.value)}>{!rows.length&&<option value="">{t("No customers available","Δεν υπάρχουν διαθέσιμοι πελάτες")}</option>}{rows.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div className="text-xs text-slate-500">{t("From","Από")}: Paros Katoikia</div>
+          <div className="mt-1 break-all text-xs text-slate-500">{t("To","Προς")}: {preview?.email||"—"}</div>
+          <div className="my-3 border-b border-slate-200 pb-3 font-semibold text-slate-900 break-words">{renderedSubject||"—"}</div>
+          <div className="min-h-32 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">{renderedBody}</div>
+          <div className="mt-4 flex flex-wrap gap-1">{attachmentOptions.filter(([key])=>attachments[key]).map(([key,label])=><span key={key} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600"><FileText size={13}/>{label}</span>)}</div>
+        </div>
+        <div className="rounded-xl border border-teal-200 bg-teal-50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold text-teal-900">{t("Individual message","Προσωπικό μήνυμα")}</h3><span className="text-xs text-teal-800">{preview?.name||"—"}</span></div>
+          <p className="my-2 text-xs text-slate-600">{t("Only this customer receives the text below. Add a reminder after verifying their balance, or a personal wish.","Μόνο ο συγκεκριμένος πελάτης λαμβάνει το παρακάτω κείμενο. Προσθέστε υπενθύμιση αφού ελέγξετε την οφειλή ή προσωπικές ευχές.")}</p>
+          <textarea aria-label={t("Individual message","Προσωπικό μήνυμα")} rows={4} disabled={!preview} value={personal} onChange={e=>setPersonal(e.target.value)} className={field} placeholder={t("Write a personal message…","Γράψτε ένα προσωπικό μήνυμα…")}/>
+          <div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={!preview} onClick={()=>addPersonal("reminder")} className={secondary}>{t("Payment reminder","Υπενθύμιση πληρωμής")}</button><button type="button" disabled={!preview} onClick={()=>addPersonal("newyear")} className={secondary}>{t("New Year wishes","Ευχές νέου έτους")}</button><button type="button" disabled={!personal} onClick={()=>setPersonal("")} className={secondary}>{t("Clear","Καθαρισμός")}</button></div>
+        </div>
+        <div className="flex justify-end"><button type="button" onClick={copyPreview} className={secondary}>{copyStatus||t("Copy preview","Αντιγραφή προεπισκόπησης")}</button></div>
+      </div>
+    </div>
+    <div className={card}>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="!mb-1 text-lg font-semibold">{t("Recipients","Παραλήπτες")}</h2><p className="text-xs text-slate-500">{t("Customers available in your current session. Select recipients and choose a customer to preview.","Διαθέσιμοι πελάτες της τρέχουσας συνεδρίας. Επιλέξτε παραλήπτες και πελάτη για προεπισκόπηση.")}</p></div><button type="button" onClick={()=>setSelected(Object.fromEntries(eligible.map(r=>[r.id,true])))} disabled={!eligible.length} className={secondary}>{t("Select all with email","Επιλογή όλων με email")}</button></div>
+      <div className="mb-3 flex flex-wrap gap-2"><input aria-label={t("Search customers","Αναζήτηση πελατών")} className={field+" flex-1"} placeholder={t("Search name or email…","Αναζήτηση ονόματος ή email…")} value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}}/><select aria-label={t("Recipient filter","Φίλτρο παραληπτών")} className={field+" !w-auto"} value={filter} onChange={e=>{setFilter(e.target.value);pagination.resetPage();}}>{[["all",t("All customers","Όλοι οι πελάτες")],["selected",t("Selected","Επιλεγμένοι")],["missing",t("Missing email","Χωρίς email")],["personal",t("Personal message","Προσωπικό μήνυμα")]].map(([v,label])=><option key={v} value={v}>{label}</option>)}</select><button type="button" onClick={()=>setSelected({})} className={secondary}>{t("Clear selection","Αποεπιλογή")}</button></div>
+      <div className="table-scroll rounded-xl border border-slate-200"><table className="w-full text-sm"><thead><tr><th><input type="checkbox" aria-label={t("Select filtered recipients","Επιλογή φιλτραρισμένων παραληπτών")} checked={allVisible} onChange={toggleFiltered} disabled={!visibleEligible.length} className="accent-teal-700"/></th><th>{t("Customer","Πελάτης")}</th><th>Email</th><th>{t("Language","Γλώσσα")}</th><th>{t("Personal message","Προσωπικό μήνυμα")}</th><th></th></tr></thead><tbody>{pagination.visibleRows.map(r=><tr key={r.id} className={preview?.id===r.id?"bg-teal-50":""}><td><input type="checkbox" aria-label={r.name} checked={!!selected[r.id]&&hasEmail(r)} disabled={!hasEmail(r)} className="accent-teal-700" onChange={e=>setSelected(old=>({...old,[r.id]:e.target.checked}))}/></td><td className="font-semibold">{r.name}</td><td className="break-all">{r.email||<span className="text-amber-700">{t("Missing email","Χωρίς email")}</span>}{r.email&&!hasEmail(r)&&<span className="ml-1 text-amber-700">{t("Invalid","Μη έγκυρο")}</span>}</td><td>{r.language==="el"?"GR":"EN"}</td><td>{extras[r.id]?.trim()?<span className="rounded-full bg-teal-100 px-2 py-1 text-xs text-teal-800">{t("Added","Προστέθηκε")}</span>:"—"}</td><td><button type="button" className={secondary} onClick={()=>{setPreviewId(r.id);previewRef.current?.scrollIntoView({behavior:"smooth",block:"start"});}}>{t("Preview / edit","Προεπισκόπηση / επεξεργασία")}</button></td></tr>)}{!filtered.length&&<tr><td colSpan={6} className="py-6 text-center text-slate-500">{t("No matching customers","Δεν βρέθηκαν πελάτες")}</td></tr>}</tbody></table></div>
+      <PricingTablePagination pagination={pagination}/>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-500">{chosen.length} {t("selected recipients","επιλεγμένοι παραλήπτες")}</p><div className="flex flex-wrap gap-2"><button type="button" disabled className={secondary}>{t("Send test email","Αποστολή δοκιμαστικού")}</button><button type="button" disabled className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white opacity-50">{t("Send statements","Αποστολή καταστάσεων")} ({chosen.length})</button></div></div>
+    </div>
+  </section>;
+}
+
 export default function App() {
   const [language, setLanguage] = useState(() => localStorage.getItem("pk_language") === "el" ? "el" : "en");
   const [mobileTableMode, setMobileTableMode] = useState(() => localStorage.getItem("pk_mobile_tables") === "compact" ? "compact" : "cards");
@@ -6202,6 +6315,8 @@ export default function App() {
             <ImportantJobsPage token={token} customers={data.customers} villas={data.villas} />
           ) : activePage === "poolMaintenance" && !technician ? (
             <PoolMaintenancePage key={token} apiRequest={apiRequest} />
+          ) : activePage === "statementEmails" && !technician ? (
+            <StatementEmailComposer customers={data.customers} language={language}/>
           ) : activePage === "customerProfile" ? (
             <CustomerProfile key={token} apiRequest={apiRequest} language={uiLanguage} canEdit={!technician}/>
           ) : activePage === "houseChecks" || activePage === "waterMeasurements" ? (
