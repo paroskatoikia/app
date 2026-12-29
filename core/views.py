@@ -172,14 +172,18 @@ class CustomerViewSet(BaseModelViewSet):
         except (ValidationError, ValueError, OverflowError) as exc:
             raise APIValidationError(getattr(exc, "messages", ["Invalid statement month."]))
         current = month == today.strftime("%Y-%m")
-        # Use the same confidential-customer scope as normal statement downloads.
-        customers = self.get_queryset().order_by("pk")
-        balances = []
+        # The email workspace includes all customers for authorized staff.
+        # Ordinary customer listings and other endpoints keep their existing scope.
+        customers = (Customer.objects.all() if request.user.is_staff else self.get_queryset()).order_by("pk")
+        balances, recipients = [], []
         for customer in customers.iterator():
             row = export_customer_statement(customer, month=month, output_format="balance")
             balances.append({"customer_id": customer.pk, **row})
+            recipients.append({"id": customer.pk, "name": customer.name,
+                               "email": customer.email, "is_confidential": customer.is_confidential})
         response = Response({"month": month, "as_of": today.isoformat(),
-                             "reminders_available": current, "balances": balances})
+                             "reminders_available": current, "balances": balances,
+                             "customers": recipients})
         response["Cache-Control"] = "private, no-store"
         return response
 

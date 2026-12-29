@@ -5404,6 +5404,8 @@ function StatementEmailComposer({customers, language, apiRequest}) {
   const [holidayFiles,setHolidayFiles]=useState([]);
   const [balanceState,setBalanceState]=useState({month:"",status:"loading",data:null});
   const [refreshBalances,setRefreshBalances]=useState(0);
+  const [epsilonFiles,setEpsilonFiles]=useState({});
+  const [pdfError,setPdfError]=useState("");
   const apiRef=useRef(apiRequest);
   apiRef.current=apiRequest;
   useEffect(()=>{
@@ -5425,14 +5427,15 @@ function StatementEmailComposer({customers, language, apiRequest}) {
   const [attachments,setAttachments]=useState({statement:true,invoices:true,communal:true,construction:true});
   const [copyStatus,setCopyStatus]=useState("");
   const previewRef=useRef(null);
-  const rows=useMemo(()=>customers.filter(c=>c.id!=null).map(c=>({
+  const balanceData=balanceState.month===month&&balanceState.status==="ready"?balanceState.data:null;
+  const recipientSource=balanceData?.customers||customers;
+  const rows=useMemo(()=>recipientSource.filter(c=>c.id!=null).map(c=>({
     id:String(c.id), name:String(c.name||c.company_name||"").trim()||"—",
-    email:String(c.email||"").trim(),
+    email:String(c.email||"").trim(), confidential:!!c.is_confidential,
     language:/\p{Script=Greek}/u.test(String(c.name||c.company_name||""))?"el":"en",
-  })).sort((a,b)=>a.name.localeCompare(b.name,language,{numeric:true,sensitivity:"base"})),[customers,language]);
+  })).sort((a,b)=>a.name.localeCompare(b.name,language,{numeric:true,sensitivity:"base"})),[recipientSource,language]);
   const hasEmail=r=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email);
   const eligible=rows.filter(hasEmail);
-  const balanceData=balanceState.month===month&&balanceState.status==="ready"?balanceState.data:null;
   const balanceMap=useMemo(()=>Object.fromEntries((balanceData?.balances||[]).map(r=>[String(r.customer_id),r])),[balanceData]);
   const needsReminder=r=>balanceData?.reminders_available===true&&Number(balanceMap[r.id]?.previous_remaining)>0&&Number(balanceMap[r.id]?.amount_due)>0;
   const reminderRows=eligible.filter(needsReminder);
@@ -5440,6 +5443,21 @@ function StatementEmailComposer({customers, language, apiRequest}) {
   const preview=rows.find(r=>r.id===previewId)||chosen[0]||eligible[0]||rows[0];
   const previewLanguage=preview?.language||editorLanguage;
   const personalKey=r=>month+":"+r.id;
+  const pdfsFor=r=>r&&!r.confidential?(epsilonFiles[personalKey(r)]||[]):[];
+  const addPdfs=(r,files)=>{
+    if(!r||r.confidential)return;
+    const valid=Array.from(files||[]).filter(f=>/\.pdf$/i.test(f.name)&&(!f.type||f.type==="application/pdf"));
+    setPdfError(valid.length!==files.length?t("Only PDF files are accepted.","Επιτρέπονται μόνο αρχεία PDF."):"");
+    if(!valid.length)return;
+    setEpsilonFiles(old=>{
+      const key=personalKey(r), list=[...(old[key]||[])];
+      valid.forEach(file=>{if(!list.some(f=>f.name===file.name&&f.size===file.size&&f.lastModified===file.lastModified))list.push(file);});
+      return {...old,[key]:list};
+    });
+  };
+  const removePdf=(r,index)=>setEpsilonFiles(old=>({...old,[personalKey(r)]:pdfsFor(r).filter((_,i)=>i!==index)}));
+  const missingPdfs=chosen.filter(r=>!r.confidential&&!pdfsFor(r).length);
+
   const personal=preview?extras[personalKey(preview)]||"":"";
   const customerName=preview?(customerNames[preview.id]??preview.name.split(/\s+/)[0]):t("Customer","Πελάτης");
   const customerTitle=preview?customerTitles[preview.id]||"":"";
@@ -5468,7 +5486,7 @@ function StatementEmailComposer({customers, language, apiRequest}) {
   };
   const copyPreview=async()=>{try{await navigator.clipboard.writeText(renderedSubject+"\n\n"+renderedBody);setCopyStatus(t("Copied","Αντιγράφηκε"));}catch{setCopyStatus(t("Copy unavailable","Η αντιγραφή δεν είναι διαθέσιμη"));}};
   useEffect(()=>{setCopyStatus("");},[renderedSubject,renderedBody]);
-  const filtered=rows.filter(r=>searchMatch([r.name,r.email],query)&&(filter==="all"||filter==="selected"&&selected[r.id]&&hasEmail(r)||filter==="missing"&&!hasEmail(r)||filter==="personal"&&extras[personalKey(r)]?.trim()||filter==="reminder"&&needsReminder(r)));
+  const filtered=rows.filter(r=>searchMatch([r.name,r.email],query)&&(filter==="all"||filter==="selected"&&selected[r.id]&&hasEmail(r)||filter==="missing"&&!hasEmail(r)||filter==="personal"&&extras[personalKey(r)]?.trim()||filter==="reminder"&&needsReminder(r)||filter==="confidential"&&r.confidential||filter==="epsilon"&&!r.confidential&&!pdfsFor(r).length));
   const pagination=usePricingPagination(filtered);
   const visibleEligible=filtered.filter(r=>hasEmail(r)&&(occasion!=="reminder"||needsReminder(r)));
   const allVisible=visibleEligible.length>0&&visibleEligible.every(r=>selected[r.id]);
@@ -5488,7 +5506,7 @@ function StatementEmailComposer({customers, language, apiRequest}) {
       <div className="flex items-center gap-3"><div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-700 text-white"><Mail size={24}/></div><div><h1 className="!mb-1">{t("Monthly statement emails","Αποστολή μηνιαίων καταστάσεων")}</h1><p className="text-sm text-slate-500">{t("Prepare personalized statements and messages.","Προετοιμασία εξατομικευμένων email και καταστάσεων.")}</p></div></div>
       <label className="text-sm font-semibold text-slate-700">{t("Billing month","Μήνας χρέωσης")}<input type="month" value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setSelected({});}}} className={field+" mt-1"} /></label>
     </div>
-    <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><strong>{t("Preview mode","Λειτουργία προεπισκόπησης")}</strong> · {t("Balances come from Django. Email sending is not connected; drafts and holiday files are temporary.","Τα υπόλοιπα προέρχονται από το Django. Η αποστολή email δεν έχει συνδεθεί· τα πρόχειρα και οι κάρτες είναι προσωρινά.")}</div>
+    <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><strong>{t("Preview mode","Λειτουργία προεπισκόπησης")}</strong> · {t("Balances come from Django. Email sending is not connected; drafts and attached files are temporary.","Τα υπόλοιπα προέρχονται από το Django. Η αποστολή email δεν έχει συνδεθεί· τα πρόχειρα και τα συνημμένα είναι προσωρινά.")}</div>
     <div className="grid gap-3 sm:grid-cols-3">
       {[[t("Available customers","Διαθέσιμοι πελάτες"),rows.length],[t("Selected recipients","Επιλεγμένοι παραλήπτες"),chosen.length],[t("Missing or invalid email","Χωρίς έγκυρο email"),rows.length-eligible.length]].map(([label,count],i)=><div key={label} className={card}><div className="text-sm text-slate-500">{label}</div><div className={"mt-2 text-3xl font-semibold tabular-nums "+(i===1?"text-teal-700":i===2?"text-amber-700":"text-slate-900")}>{count}</div></div>)}
     </div>
@@ -5516,8 +5534,12 @@ function StatementEmailComposer({customers, language, apiRequest}) {
           <div className="mt-1 break-all text-xs text-slate-500">{t("To","Προς")}: {preview?.email||"—"}</div>
           <div className="my-3 border-b border-slate-200 pb-3 font-semibold text-slate-900 break-words">{renderedSubject||"—"}</div>
           <div className="min-h-32 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">{renderedBody}</div>
-          <div className="mt-4 flex flex-wrap gap-1">{(showStatementAttachments?attachmentOptions.filter(([key])=>attachments[key]):occasion==="holiday"?holidayFiles.map((f,i)=>[i,f.name]):[]).map(([key,label])=><span key={key} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600"><FileText size={13}/>{label}</span>)}</div>
+          <div className="mt-4 flex flex-wrap gap-1">{(showStatementAttachments?[...attachmentOptions.filter(([key])=>attachments[key]),...pdfsFor(preview).map((f,i)=>["epsilon-"+i,f.name])]:occasion==="holiday"?holidayFiles.map((f,i)=>[i,f.name]):[]).map(([key,label])=><span key={key} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600"><FileText size={13}/>{label}</span>)}</div>
         </div>
+        {showStatementAttachments&&preview&&<div className="rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">{t("Epsilon Smart invoice PDF","Τιμολόγιο Epsilon Smart (PDF)")}</h3>{preview.confidential?<span className="rounded-full bg-slate-100 px-2 py-1 text-xs">{t("Not required","Δεν απαιτείται")}</span>:<span className={"rounded-full px-2 py-1 text-xs font-semibold "+(pdfsFor(preview).length?"bg-teal-100 text-teal-800":"bg-amber-100 text-amber-800")}>{pdfsFor(preview).length?t("Attached","Επισυνάφθηκε"):t("Missing PDF","Λείπει PDF")}</span>}</div>
+          {!preview.confidential&&<><p className="text-xs text-slate-500">{t("Select the issued invoice(s) for this customer and billing month. Check the recipient before attaching.","Επιλέξτε τα εκδοθέντα τιμολόγια του συγκεκριμένου πελάτη και μήνα. Ελέγξτε τον παραλήπτη πριν την επισύναψη.")}</p><input type="file" accept=".pdf,application/pdf" multiple className={field} aria-label={t("Attach Epsilon invoice PDF","Επισύναψη τιμολογίου Epsilon PDF")} onChange={e=>{addPdfs(preview,e.target.files);e.target.value="";}}/>{pdfsFor(preview).map((file,i)=><div key={i} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 p-2 text-sm"><span className="break-all">{file.name}</span><button type="button" className={secondary} onClick={()=>removePdf(preview,i)}>{t("Remove","Αφαίρεση")}</button></div>)}{pdfError&&<p role="alert" className="text-xs text-rose-700">{pdfError}</p>}</>}
+        </div>}
         <div className="rounded-xl border border-teal-200 bg-teal-50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold text-teal-900">{t("Individual message","Προσωπικό μήνυμα")}</h3><span className="text-xs text-teal-800">{preview?.name||"—"}</span></div>
           <p className="my-2 text-xs text-slate-600">{t("Only this customer receives the text below. Add a reminder after verifying their balance, or a personal wish.","Μόνο ο συγκεκριμένος πελάτης λαμβάνει το παρακάτω κείμενο. Προσθέστε υπενθύμιση αφού ελέγξετε την οφειλή ή προσωπικές ευχές.")}</p>
@@ -5530,10 +5552,10 @@ function StatementEmailComposer({customers, language, apiRequest}) {
     </div>
     <div className={card}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="!mb-1 text-lg font-semibold">{t("Recipients","Παραλήπτες")}</h2><p className="text-xs text-slate-500">{t("Customers available in your current session. Select recipients and choose a customer to preview.","Διαθέσιμοι πελάτες της τρέχουσας συνεδρίας. Επιλέξτε παραλήπτες και πελάτη για προεπισκόπηση.")}</p></div><button type="button" onClick={()=>setSelected(Object.fromEntries(eligible.filter(r=>occasion!=="reminder"||needsReminder(r)).map(r=>[r.id,true])))} disabled={!eligible.length} className={secondary}>{t("Select all with email","Επιλογή όλων με email")}</button></div>
-      <div className="mb-3 flex flex-wrap gap-2"><input aria-label={t("Search customers","Αναζήτηση πελατών")} className={field+" flex-1"} placeholder={t("Search name or email…","Αναζήτηση ονόματος ή email…")} value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}}/><select aria-label={t("Recipient filter","Φίλτρο παραληπτών")} className={field+" !w-auto"} value={filter} onChange={e=>{setFilter(e.target.value);pagination.resetPage();}}>{[["all",t("All customers","Όλοι οι πελάτες")],["selected",t("Selected","Επιλεγμένοι")],["missing",t("Missing email","Χωρίς email")],["personal",t("Personal message","Προσωπικό μήνυμα")],["reminder",t("Unpaid previous balance","Ανεξόφλητο προηγούμενο")]].map(([v,label])=><option key={v} value={v}>{label}</option>)}</select><button type="button" onClick={()=>setSelected({})} className={secondary}>{t("Clear selection","Αποεπιλογή")}</button></div>
-      <div className="table-scroll rounded-xl border border-slate-200"><table className="w-full text-sm"><thead><tr><th><input type="checkbox" aria-label={t("Select filtered recipients","Επιλογή φιλτραρισμένων παραληπτών")} checked={allVisible} onChange={toggleFiltered} disabled={!visibleEligible.length} className="accent-teal-700"/></th><th>{t("Customer","Πελάτης")}</th><th>Email</th><th>{t("Language","Γλώσσα")}</th><th className="text-right">{t("Previous amount","Προηγούμενο υπόλοιπο")}</th><th className="text-right">{t("Amount due","Σύνολο οφειλής")}</th><th>{t("Personal message","Προσωπικό μήνυμα")}</th><th></th></tr></thead><tbody>{pagination.visibleRows.map(r=><tr key={r.id} className={preview?.id===r.id?"bg-teal-50":""}><td><input type="checkbox" aria-label={r.name} checked={!!selected[r.id]&&hasEmail(r)&&(occasion!=="reminder"||needsReminder(r))} disabled={!hasEmail(r)||occasion==="reminder"&&!needsReminder(r)} className="accent-teal-700" onChange={e=>setSelected(old=>({...old,[r.id]:e.target.checked}))}/></td><td className="font-semibold">{r.name}</td><td className="break-all">{r.email||<span className="text-amber-700">{t("Missing email","Χωρίς email")}</span>}{r.email&&!hasEmail(r)&&<span className="ml-1 text-amber-700">{t("Invalid","Μη έγκυρο")}</span>}</td><td>{r.language==="el"?"GR":"EN"}</td><td className="text-right tabular-nums">{balanceMap[r.id]?money(balanceMap[r.id].previous_amount):"—"}</td><td className="text-right tabular-nums font-semibold">{balanceMap[r.id]?money(balanceMap[r.id].amount_due):"—"}</td><td>{extras[personalKey(r)]?.trim()?<span className="rounded-full bg-teal-100 px-2 py-1 text-xs text-teal-800">{t("Added","Προστέθηκε")}</span>:"—"}</td><td><button type="button" className={secondary} onClick={()=>{setPreviewId(r.id);previewRef.current?.scrollIntoView({behavior:"smooth",block:"start"});}}>{t("Preview / edit","Προεπισκόπηση / επεξεργασία")}</button></td></tr>)}{!filtered.length&&<tr><td colSpan={8} className="py-6 text-center text-slate-500">{t("No matching customers","Δεν βρέθηκαν πελάτες")}</td></tr>}</tbody></table></div>
+      <div className="mb-3 flex flex-wrap gap-2"><input aria-label={t("Search customers","Αναζήτηση πελατών")} className={field+" flex-1"} placeholder={t("Search name or email…","Αναζήτηση ονόματος ή email…")} value={query} onChange={e=>{setQuery(e.target.value);pagination.resetPage();}}/><select aria-label={t("Recipient filter","Φίλτρο παραληπτών")} className={field+" !w-auto"} value={filter} onChange={e=>{setFilter(e.target.value);pagination.resetPage();}}>{[["all",t("All customers","Όλοι οι πελάτες")],["selected",t("Selected","Επιλεγμένοι")],["missing",t("Missing email","Χωρίς email")],["personal",t("Personal message","Προσωπικό μήνυμα")],["reminder",t("Unpaid previous balance","Ανεξόφλητο προηγούμενο")],["confidential",t("Confidential","Εμπιστευτικοί")],["epsilon",t("Missing Epsilon PDF","Λείπει τιμολόγιο Epsilon")]].map(([v,label])=><option key={v} value={v}>{label}</option>)}</select><button type="button" onClick={()=>setSelected({})} className={secondary}>{t("Clear selection","Αποεπιλογή")}</button></div>
+      <div className="table-scroll rounded-xl border border-slate-200"><table className="w-full text-sm"><thead><tr><th><input type="checkbox" aria-label={t("Select filtered recipients","Επιλογή φιλτραρισμένων παραληπτών")} checked={allVisible} onChange={toggleFiltered} disabled={!visibleEligible.length} className="accent-teal-700"/></th><th>{t("Customer","Πελάτης")}</th><th>Email</th><th>{t("Language","Γλώσσα")}</th><th className="text-right">{t("Previous amount","Προηγούμενο υπόλοιπο")}</th><th className="text-right">{t("Amount due","Σύνολο οφειλής")}</th><th>{t("Personal message","Προσωπικό μήνυμα")}</th><th>{t("Epsilon invoice PDF","Τιμολόγιο Epsilon PDF")}</th><th></th></tr></thead><tbody>{pagination.visibleRows.map(r=><tr key={r.id} className={preview?.id===r.id?"bg-teal-50":""}><td><input type="checkbox" aria-label={r.name} checked={!!selected[r.id]&&hasEmail(r)&&(occasion!=="reminder"||needsReminder(r))} disabled={!hasEmail(r)||occasion==="reminder"&&!needsReminder(r)} className="accent-teal-700" onChange={e=>setSelected(old=>({...old,[r.id]:e.target.checked}))}/></td><td className="font-semibold">{r.name}{r.confidential&&<span className="ml-2 rounded-full bg-slate-100 px-2 py-1 text-xs font-normal text-slate-600">{t("Confidential","Εμπιστευτικός")}</span>}</td><td className="break-all">{r.email||<span className="text-amber-700">{t("Missing email","Χωρίς email")}</span>}{r.email&&!hasEmail(r)&&<span className="ml-1 text-amber-700">{t("Invalid","Μη έγκυρο")}</span>}</td><td>{r.language==="el"?"GR":"EN"}</td><td className="text-right tabular-nums">{balanceMap[r.id]?money(balanceMap[r.id].previous_amount):"—"}</td><td className="text-right tabular-nums font-semibold">{balanceMap[r.id]?money(balanceMap[r.id].amount_due):"—"}</td><td>{extras[personalKey(r)]?.trim()?<span className="rounded-full bg-teal-100 px-2 py-1 text-xs text-teal-800">{t("Added","Προστέθηκε")}</span>:"—"}</td><td>{r.confidential?<span className="text-xs text-slate-500">{t("Not required","Δεν απαιτείται")}</span>:<div className="space-y-1"><span className={"text-xs font-semibold "+(pdfsFor(r).length?"text-teal-700":"text-amber-700")}>{pdfsFor(r).length?pdfsFor(r).length+" PDF":t("Missing","Λείπει")}</span>{showStatementAttachments&&<label className="block cursor-pointer text-xs font-semibold text-teal-700 underline">{t("Add PDF","Προσθήκη PDF")}<input type="file" multiple accept=".pdf,application/pdf" className="sr-only" aria-label={t("Attach invoice for ","Επισύναψη τιμολογίου για ")+r.name} onChange={e=>{addPdfs(r,e.target.files);setPreviewId(r.id);e.target.value="";}}/></label>}</div>}</td><td><button type="button" className={secondary} onClick={()=>{setPreviewId(r.id);previewRef.current?.scrollIntoView({behavior:"smooth",block:"start"});}}>{t("Preview / edit","Προεπισκόπηση / επεξεργασία")}</button></td></tr>)}{!filtered.length&&<tr><td colSpan={9} className="py-6 text-center text-slate-500">{t("No matching customers","Δεν βρέθηκαν πελάτες")}</td></tr>}</tbody></table></div>
       <PricingTablePagination pagination={pagination}/>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-500">{chosen.length} {t("selected recipients","επιλεγμένοι παραλήπτες")}</p><div className="flex flex-wrap gap-2"><button type="button" disabled className={secondary}>{t("Send test email","Αποστολή δοκιμαστικού")}</button><button type="button" disabled className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white opacity-50">{occasion==="reminder"?t("Send reminders","Αποστολή υπενθυμίσεων"):occasion==="holiday"?t("Send holiday emails","Αποστολή ευχών"):t("Send statements","Αποστολή καταστάσεων")} ({chosen.length})</button></div></div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-500">{chosen.length} {t("selected recipients","επιλεγμένοι παραλήπτες")}{showStatementAttachments&&missingPdfs.length>0&&<span className="ml-2 font-semibold text-amber-700">· {missingPdfs.length} {t("missing Epsilon PDF","χωρίς τιμολόγιο Epsilon")}</span>}</p><div className="flex flex-wrap gap-2"><button type="button" disabled className={secondary}>{t("Send test email","Αποστολή δοκιμαστικού")}</button><button type="button" disabled className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white opacity-50">{occasion==="reminder"?t("Send reminders","Αποστολή υπενθυμίσεων"):occasion==="holiday"?t("Send holiday emails","Αποστολή ευχών"):t("Send statements","Αποστολή καταστάσεων")} ({chosen.length})</button></div></div>
     </div>
   </section>;
 }
@@ -6372,7 +6394,7 @@ export default function App() {
           ) : activePage === "poolMaintenance" && !technician ? (
             <PoolMaintenancePage key={token} apiRequest={apiRequest} />
           ) : activePage === "statementEmails" && !technician ? (
-            <StatementEmailComposer key={identity.username} customers={data.customers} language={language} apiRequest={apiRequest}/>
+            <StatementEmailComposer key={token} customers={data.customers} language={language} apiRequest={apiRequest}/>
           ) : activePage === "customerProfile" ? (
             <CustomerProfile key={token} apiRequest={apiRequest} language={uiLanguage} canEdit={!technician}/>
           ) : activePage === "houseChecks" || activePage === "waterMeasurements" ? (
