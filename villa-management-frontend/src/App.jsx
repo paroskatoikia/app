@@ -4971,7 +4971,7 @@ function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen,onSa
             <tbody>{pagination.visibleRows.map(item=><tr key={item.id}>
               <td className="align-top">{dateLabel(item.date)}</td>
               <td className="align-top">
-                <span className={"inline-block rounded-full px-2 py-1 text-xs font-semibold "+(item.kind==="work"?"bg-teal-100 text-teal-800":"bg-blue-100 text-blue-800")}>{item.kind==="work"?t("Work","Εργασία"):item.kind==="water"?t("Water","Νερό"):item.kind==="electricity"?t("Electricity","Ρεύμα"):t("Invoice","Τιμολόγιο")}</span>
+                <span className={"inline-block rounded-full px-2 py-1 text-xs font-semibold "+(item.kind==="work"?"bg-teal-100 text-teal-800":"bg-blue-100 text-blue-800")}>{item.kind==="work"?t("Work","Εργασία"):item.kind==="water"?t("Water","Νερό"):item.kind==="electricity"?t("Bill","Λογαριασμός"):t("Invoice","Τιμολόγιο")}</span>
                 {item.kind!=="invoice"&&<strong className="mt-1 block whitespace-normal text-slate-800">{item.labels.join(", ")}</strong>}
                 {!!item.descriptions.length&&<div className="whitespace-normal text-xs text-slate-600">{item.descriptions.join(" · ")}</div>}
                 {!!item.references.length&&<div className="whitespace-normal text-xs text-slate-500">{item.kind==="invoice"?communalInvoiceReference(item.references):item.references.join(", ")}</div>}
