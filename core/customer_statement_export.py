@@ -60,6 +60,7 @@ STATEMENT_EL = {
     "Page": "Σελίδα",
     "Account statement": "Κατάσταση λογαριασμού",
     "Services & charges": "Υπηρεσίες και χρεώσεις",
+    "COMMUNAL EXPENSES": "ΚΟΙΝΟΧΡΗΣΤΑ",
     "VILLA BREAKDOWN": "Ανάλυση ανά βίλα",
     "Period / Date": "Ημερομηνία",
     "Date": "Ημερομηνία",
@@ -709,7 +710,9 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     work_total += _extra_row_total(check_activities or [])
     taxable_charges = work_total + program_total
     net_charges, vat_charges, gross_taxable_charges = _vat_parts(taxable_charges, customer)
-    gross_charges = gross_taxable_charges + additional_total + invoice_total
+    communal = (split or {}).get("communal", {})
+    communal_total = sum(communal.values(), D(0))
+    gross_charges = gross_taxable_charges + additional_total + invoice_total + communal_total
     # Opening balance uses the same customer pricing convention as this month.
     closing = opening_balance + gross_charges - paid
 
@@ -780,24 +783,6 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
             ]))
         return tab
 
-    # Only show the villa chart for customers who actually own multiple villas.
-    if len(villas) > 1:
-        villa_totals = defaultdict(lambda: Decimal('0'))
-        for w in works:
-            villa_totals[w.house.name] += D(w.customer_charge) + D(w.additional_charges)
-        for r in (check_activities or []):
-            if (r[3] == '' and r[4] == 'Materials') or (r[2].startswith('Extra Check - ') and r[3] == 'Flat fee'):
-                villa_totals[r[1]] += D(r[-1].replace(' EUR', '').replace(',', ''))
-        for i in invoices:
-            villa_totals[i.house.name] += D(i.amount)
-        for p, value in program_items:
-            villa_totals[p.house.name] += value
-        story.extend([
-            Paragraph(tr('VILLA BREAKDOWN'), h2),
-            HorizontalBars(sorted(villa_totals.items(), key=lambda x: -x[1]),
-                           width=doc.width, language=language),
-        ])
-
     story.append(Paragraph(tr('Services & charges'), h2))
     rows = []
     show_villa = len(villas) > 1
@@ -813,15 +798,16 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
     entry_total = program_total + work_total
     entry_net, entry_vat, entry_gross = _vat_parts(entry_total, customer)
     show_vat = not customer.is_confidential
-    footer_count = 6 if show_vat else 5
+    footer_count = (6 if show_vat else 5) + int(bool(communal_total))
     if show_villa:
         rows.extend([
             ('SUBTOTAL', '', '', '', '', EURO(entry_net + additional_total)),
             *([(f'VAT {VAT_RATE:.0%}', '', '', '', '', EURO(entry_vat))] if show_vat else []),
             ('SUPPLIER INVOICES', '', '', '', '', EURO(invoice_total)),
+            *([('COMMUNAL EXPENSES', '', '', '', '', EURO(communal_total))] if communal_total else []),
             ('PREVIOUS AMOUNT', '', '', '', '', EURO(opening_balance)),
             ('PAYMENTS THIS MONTH (-)', '', '', '', '', EURO(-paid)),
-            ('AMOUNT DUE' if closing >= 0 else 'CREDIT BALANCE', '', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
+            ('AMOUNT DUE' if closing >= 0 else 'CREDIT BALANCE', '', '', '', '', EURO(closing)),
         ])
         story.append(tabular(['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units',
                               'Notes', 'Charge'],
@@ -832,9 +818,10 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
             ('SUBTOTAL', '', '', '', EURO(entry_net + additional_total)),
             *([(f'VAT {VAT_RATE:.0%}', '', '', '', EURO(entry_vat))] if show_vat else []),
             ('SUPPLIER INVOICES', '', '', '', EURO(invoice_total)),
+            *([('COMMUNAL EXPENSES', '', '', '', EURO(communal_total))] if communal_total else []),
             ('PREVIOUS AMOUNT', '', '', '', EURO(opening_balance)),
             ('PAYMENTS THIS MONTH (-)', '', '', '', EURO(-paid)),
-            ('AMOUNT DUE' if closing >= 0 else 'CREDIT BALANCE', '', '', '', EURO(opening_balance + entry_gross + additional_total + invoice_total - paid)),
+            ('AMOUNT DUE' if closing >= 0 else 'CREDIT BALANCE', '', '', '', EURO(closing)),
         ])
         story.append(tabular(['Period / Date', 'Service / Monthly Fee', 'Units',
                               'Notes', 'Charge'],
@@ -846,6 +833,29 @@ def _build_monthly_pdf(customer, villas, works, invoices, programs, payments, to
         story.append(tabular(['Invoice number', 'Date', 'Amount'],
                              [(i.invoice_number, i.invoice_date.isoformat(), EURO(i.amount)) for i in invoices],
                              [190, 130, 161]))
+    # Only show the villa chart for customers who actually own multiple villas.
+    if len(villas) > 1:
+        villa_totals = defaultdict(lambda: Decimal('0'))
+        for w in works:
+            villa_totals[w.house.name] += D(w.customer_charge) + D(w.additional_charges)
+        for r in (check_activities or []):
+            if (r[3] == '' and r[4] == 'Materials') or (r[2].startswith('Extra Check - ') and r[3] == 'Flat fee'):
+                villa_totals[r[1]] += D(r[-1].replace(' EUR', '').replace(',', ''))
+        for i in invoices:
+            villa_totals[i.house.name] += D(i.amount)
+        for p, value in program_items:
+            villa_totals[p.house.name] += value
+        from reportlab.platypus import KeepTogether
+        for villa in villas:
+            if communal.get(villa.pk):
+                villa_totals[villa.name] += communal[villa.pk]
+        ordered = sorted(villa_totals.items(), key=lambda x: -x[1])
+        for offset in range(0, max(1, len(ordered)), 10):
+            story.append(KeepTogether([
+                Paragraph(tr('VILLA BREAKDOWN'), h2),
+                HorizontalBars(ordered[offset:offset+10], width=doc.width, language=language),
+            ]))
+
     doc.build(story)
     return buffer.getvalue()
 
@@ -917,7 +927,56 @@ def prepare_archive_pool_visits(month):
         )
 
 
-def export_customer_statement(customer, month=None, output_format="zip", language=None, pool_prepared=False, only_if_due=False):
+def program_shares(members, gross):
+    """Same cent rounding and house-ID tie break for plot and customer PDFs."""
+    weights = [m.xiliosta for m in members]
+    if not weights or min(weights) <= 0 or sum(weights) != 1000:
+        return {}
+    cents = int(gross * 100)
+    exact = [Decimal(cents) * w / 1000 for w in weights]
+    parts = [int(value) for value in exact]
+    for i in sorted(range(len(parts)), key=lambda i: exact[i] - parts[i], reverse=True)[:cents-sum(parts)]:
+        parts[i] += 1
+    return {m.house_id: Decimal(amount)/100 for m, amount in zip(members, parts)}
+
+
+def communal_ledger(cutoff):
+    """Read-only monthly gross allocations. Build once per batch, never post duplicate charges."""
+    from .models import GroupedVilla, GroupedVillaUtilityBill
+    from django.db.models import Sum
+    from django.db.models.functions import TruncMonth
+    ledger = defaultdict(lambda: defaultdict(Decimal))
+    shared = dict(grouped_villa__isnull=False, grouped_as_normal=False,
+                  shared_batch_id__isnull=False, ownership="customer",
+                  house__is_company_property=False, house__customer__isnull=False)
+    works = WorkEntry.objects.filter(**shared, work_date__lte=cutoff).order_by().values(
+        "house_id", "grouped_villa_id", period=TruncMonth("work_date")
+    ).annotate(fee=Sum("customer_charge"), extras=Sum("additional_charges"))
+    for row in works:
+        ledger[row["house_id"]][row["period"]] += _vat_parts(row["fee"])[2] + D(row["extras"])
+    for house, day, amount in Invoice.objects.filter(**shared, invoice_date__lte=cutoff).values_list(
+            "house_id", "invoice_date", "amount"):
+        ledger[house][day.replace(day=1)] += amount
+    for bill in GroupedVillaUtilityBill.objects.filter(invoice_date__lte=cutoff):
+        for share, amount in bill.allocated_amounts():
+            ledger[share["house_id"]][bill.invoice_date.replace(day=1)] += amount
+    for group in GroupedVilla.objects.prefetch_related("members","programs"):
+        members = sorted(group.members.all(), key=lambda m: m.house_id)
+        fees = defaultdict(Decimal)
+        for program in group.programs.all():
+            if program.start_date > cutoff:
+                continue
+            period = program.start_date.replace(day=1)
+            while period <= min(program.end_date or cutoff, cutoff):
+                fees[period] += program.price
+                period = (period + timedelta(days=32)).replace(day=1)
+        for period, fee in fees.items():
+            for house, amount in program_shares(members, _vat_parts(fee)[2]).items():
+                ledger[house][period] += amount
+    return ledger
+
+
+def export_customer_statement(customer, month=None, output_format="zip", language=None, pool_prepared=False, only_if_due=False, ledger=None):
     """Generate a monthly statement. Archive callers may skip accounts with no amount due."""
     today = timezone.localdate()
     month = month or today.strftime('%Y-%m')
@@ -968,8 +1027,13 @@ def export_customer_statement(customer, month=None, output_format="zip", languag
         + extra_check_total(villa_ids, end=start - timedelta(days=1))
     )
     historical_invoice_total = sum((D(v) for v in old_invoices), Decimal('0'))
+    if ledger is None:
+        ledger = communal_ledger(cutoff)
+    communal = {hid: ledger.get(hid, {}).get(start, D(0)) for hid in villa_ids}
+    previous_communal = sum((amount for hid in villa_ids
+                             for period, amount in ledger.get(hid, {}).items() if period < start), D(0))
     opening_balance = (
-        _vat_parts(historical_taxable_charges, customer)[2]
+        previous_communal + _vat_parts(historical_taxable_charges, customer)[2]
         + sum((D(v) for v in old_additional), Decimal('0'))
         + material_total(villa_ids, cutoff=start - timedelta(days=1))
         + historical_invoice_total
@@ -979,7 +1043,7 @@ def export_customer_statement(customer, month=None, output_format="zip", languag
     service_charges = _vat_parts(sum((D(w.customer_charge) for w in works), D(0)) + sum((D(p.price) for p in active_programs), D(0)) + extra_check_total(villa_ids, start, cutoff), customer)[2] + sum((D(w.additional_charges) for w in works), D(0))
     service_charges += material_total(villa_ids, start, cutoff)
     invoice_charges = sum((D(i.amount) for i in invoices), D(0))
-    charges = service_charges + invoice_charges
+    charges = service_charges + invoice_charges + sum(communal.values(), D(0))
     closing = opening_balance + charges - paid
     if output_format == "balance":
         # Reuse the statement's exact balance calculation without making PDFs/ZIPs.
@@ -994,7 +1058,7 @@ def export_customer_statement(customer, month=None, output_format="zip", languag
     if only_if_due and _money(closing) <= 0:
         return None
     raw_rows = [('Customer account', opening_balance, charges, paid, closing)]
-    split = {'rows': [(r[0], *(EURO(v) for v in r[1:])) for r in raw_rows], 'raw_rows': raw_rows, 'outstanding': max(D(0), closing)}
+    split = {'communal': communal, 'rows': [(r[0], *(EURO(v) for v in r[1:])) for r in raw_rows], 'raw_rows': raw_rows, 'outstanding': max(D(0), closing)}
     material_rows = [(day.isoformat(), name, category, '', '', EURO(amount))
                      for (day, house_id, name, category), amount in material_groups(villa_ids, start, cutoff)]
     from .models import StorageProduct
@@ -1093,13 +1157,14 @@ def _statement_sheets(customer, start, opening, works, invoices, programs, payme
     fees = sum((D(p.price) for p in programs), D(0))
     paid = sum((D(p.amount) for p in payments), D(0))
     net, vat, gross = _vat_parts(work + fees + _extra_row_total(checks), customer)
+    communal_total = sum((split or {}).get("communal", {}).values(), D(0))
     def amount(v): return float(_money(v))
     rows = [[start.strftime('%m/%Y'), p.house.name, 'MONTHLY FEE: ' + p.get_program_type_display(), 'Monthly', 'Recurring monthly fee', amount(p.price)] for p in sorted(programs, key=lambda p: (p.house.name, str(p.program_type)))]
     for r in _statement_activity_rows(works, checks):
         rows.append([*r[:-1], float(r[-1].replace(' EUR', '').replace(',', '')) if r[-1] else None])
     rows.extend([[label, '', '', '', '', amount(value)] for label, value in [
-        ('SUBTOTAL', net + extra), *([(f'VAT {VAT_RATE:.0%}', vat)] if not customer.is_confidential else []), ('SUPPLIER INVOICES', sum((D(i.amount) for i in invoices), D(0))), ('PREVIOUS AMOUNT', opening),
-        ('PAYMENTS THIS MONTH (-)', -paid), ('TOTAL', opening + gross + extra + sum((D(i.amount) for i in invoices), D(0)) - paid)]])
+        ('SUBTOTAL', net + extra), *([(f'VAT {VAT_RATE:.0%}', vat)] if not customer.is_confidential else []), ('SUPPLIER INVOICES', sum((D(i.amount) for i in invoices), D(0))), *([('COMMUNAL EXPENSES', communal_total)] if communal_total else []), ('PREVIOUS AMOUNT', opening),
+        ('PAYMENTS THIS MONTH (-)', -paid), ('TOTAL', opening + communal_total + gross + extra + sum((D(i.amount) for i in invoices), D(0)) - paid)]])
     headers = ['Period / Date', 'Villa', 'Service / Monthly Fee', 'Units', 'Notes', 'Charge (EUR)']
     if villas is not None and len(villas) <= 1:
         headers.pop(1)

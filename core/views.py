@@ -175,9 +175,11 @@ class CustomerViewSet(BaseModelViewSet):
         # The email workspace includes all customers for authorized staff.
         # Ordinary customer listings and other endpoints keep their existing scope.
         customers = (Customer.objects.all() if request.user.is_staff else self.get_queryset()).order_by("pk")
+        from .customer_statement_export import communal_ledger
+        ledger = communal_ledger(today)
         balances, recipients = [], []
         for customer in customers.iterator():
-            row = export_customer_statement(customer, month=month, output_format="balance")
+            row = export_customer_statement(customer, month=month, output_format="balance", ledger=ledger)
             balances.append({"customer_id": customer.pk, **row})
             recipients.append({"id": customer.pk, "name": customer.name,
                                "email": customer.email, "is_confidential": customer.is_confidential})
@@ -1541,7 +1543,43 @@ from .models import Company_Gas
 from .serializers import CompanyGasSerializer
 
 
+def company_gas_pdf(month):
+    from datetime import timedelta
+    from decimal import Decimal
+    from django.db.models import Sum
+    from django.db.models.functions import TruncMonth
+    from .customer_statement_export import _period_bounds
+    start, end = _period_bounds(month)
+    previous = (start - timedelta(days=1)).replace(day=1)
+    purchases = Company_Gas.objects.filter(date__gte=previous, date__lt=end).order_by().values(
+        "employee_id", "employee__first_name", "employee__last_name", period=TruncMonth("date")
+    ).annotate(total=Sum("price_total")).order_by("employee__last_name", "employee__first_name", "employee_id")
+    employees = {}
+    totals = [Decimal(0), Decimal(0)]
+    for purchase in purchases:
+        name = f'{purchase["employee__first_name"]} {purchase["employee__last_name"]}'.strip()
+        values = employees.setdefault(purchase["employee_id"], [name, Decimal(0), Decimal(0)])
+        index = int(purchase["period"] == start)
+        values[index+1] += purchase["total"]
+        totals[index] += purchase["total"]
+    def money(value):
+        return f"{value:,.2f} €".translate(str.maketrans(",.", ".,"))
+    rows = [[name, money(a), money(b), money(a+b)] for name,a,b in employees.values()]
+    rows.append(["Σύνολο", money(totals[0]), money(totals[1]), money(sum(totals))])
+    return _pricing_pdf("Εταιρικά καύσιμα", f"Paros Katoikia  |  {previous:%m/%Y} – {start:%m/%Y}",
+                        ["Εργαζόμενος", previous.strftime("%m/%Y"), start.strftime("%m/%Y"), "Σύνολο"],
+                        rows, [.40,.20,.20,.20], f"Company_Gas_{month}.pdf", greek=True, total_row=True)
+
+
 class CompanyGasViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+
+    @action(detail=False, methods=["get"], url_path="report")
+    def report(self, request):
+        from django.core.exceptions import ValidationError
+        try:
+            return company_gas_pdf(request.query_params.get("month"))
+        except (ValidationError, ValueError, OverflowError):
+            raise APIValidationError({"month": "Use YYYY-MM."})
 
     serializer_class = CompanyGasSerializer
 
@@ -2096,19 +2134,12 @@ class GroupedVillaViewSet(BaseModelViewSet):
         # Allocate the gross monthly plot fee for the report only. Never write
         # VillaProgram, WorkEntry, Invoice or customer balance records here.
         # Largest-remainder rounding preserves the exact plot total to the cent.
-        weights = [member.xiliosta for member in members]
-        allocation_valid = bool(weights and all(w > 0 for w in weights) and sum(weights) == 1000)
-        if allocation_valid and program_gross:
-            cents = int(program_gross * 100)
-            exact = [Decimal(cents) * w / Decimal("1000") for w in weights]
-            parts = [int(value) for value in exact]
-            order = sorted(range(len(parts)), key=lambda i: exact[i] - parts[i], reverse=True)
-            for i in order[:cents - sum(parts)]:
-                parts[i] += 1
-            for member, amount in zip(members, parts):
-                share = Decimal(amount) / Decimal("100")
-                villas[member.house_id]["programs"] = share
-                villas[member.house_id]["total"] += share
+        from .customer_statement_export import program_shares
+        shares = program_shares(members, program_gross)
+        allocation_valid = bool(shares)
+        for house_id, amount in shares.items():
+            villas[house_id]["programs"] = amount
+            villas[house_id]["total"] += amount
         unallocated = zero if allocation_valid else program_gross
         villa_total = sum((row["total"] for row in villas.values()), zero)
         return Response({
@@ -2406,6 +2437,31 @@ def _communal_house_sort_key(row):
 
 
 # Monthly offline archive: management-only, independent of financial entries.
+def communal_pool_dates(group, month):
+    import re
+    from datetime import timedelta
+    from .models import PoolSchedule, PoolMaintenance, CompanyHoliday
+    from .customer_statement_export import _period_bounds
+    from .company_holidays import greek_holidays
+    if re.sub(r"[^a-z0-9]", "", group.name.casefold()) != "seasandsoleil":
+        return []
+    start, end = _period_bounds(month)
+    houses = group.members.values_list("house_id", flat=True)
+    visits = set(PoolMaintenance.objects.filter(house_id__in=houses,
+                 maintenance_date__gte=start, maintenance_date__lt=end).values_list("maintenance_date", flat=True))
+    weekdays = set(PoolSchedule.objects.filter(house_id__in=houses).values_list("weekday", flat=True))
+    periods = list(group.programs.filter(program_type="pool").values_list("start_date", "end_date"))
+    holidays = greek_holidays(start.year)
+    overrides = dict(CompanyHoliday.objects.filter(date__gte=start, date__lt=end).values_list("date","is_day_off"))
+    day = start
+    while day < end:
+        if (day.weekday() in weekdays and not overrides.get(day, day in holidays)
+                and any(first <= day and (last is None or day <= last) for first,last in periods)):
+            visits.add(day)
+        day += timedelta(days=1)
+    return sorted(visits)
+
+
 def _archive_communal_pdf(group, month):
     from collections import defaultdict
     from datetime import date
@@ -2584,6 +2640,8 @@ def _archive_communal_pdf(group, month):
             label = "Λοιπά"
             description = " · ".join(labels + descriptions)
         item_rows.append([day(item["date"]), label, description or "—", ref, money(amount)])
+    for visit in communal_pool_dates(group, month):
+        item_rows.append([visit.strftime("%d/%m/%Y"), "Επίσκεψη", "Συντήρηση πισίνας", "", ""])
     if standalone_adjustment:
         item_rows.append(["", "Εργασία", "Προσαρμογή ΦΠΑ εργασιών", "—",
                           money(standalone_adjustment)])

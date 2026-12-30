@@ -395,6 +395,9 @@ def export_months(months, user_id, communal_pdf, bulk=False):
         receipt_path(month, user_id).unlink(missing_ok=True)
 
     def stream():
+        from .views import company_gas_pdf
+        from .customer_statement_export import communal_ledger
+        ledger = communal_ledger(timezone.localdate())
         sink = ZipBuffer()
         manifests = {}
         used_names = set()
@@ -417,10 +420,12 @@ def export_months(months, user_id, communal_pdf, bulk=False):
                 manifest = []
                 manifests[month] = manifest
                 index_name = f"Archive_Index_{month}.json" if bulk else "Archive_Index.json"
+                archive.writestr(unique(f"COMPANY/{label}/Company_Gas_{month}.pdf"), company_gas_pdf(month).content)
+                yield sink.drain()
                 prepare_archive_pool_visits(month)
                 for customer in m.Customer.objects.order_by("name", "pk").iterator():
                     pdf = export_customer_statement(customer, month=month, output_format="pdf",
-                                                    pool_prepared=True, only_if_due=True)
+                                                    pool_prepared=True, only_if_due=True, ledger=ledger)
                     # No amount due: skip rendering/exporting the management statement.
                     # Still archive every source attachment and separate project report.
                     if pdf is not None:
