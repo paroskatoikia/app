@@ -1,0 +1,38 @@
+{
+  "coordinates": "Pixels after resizing. Each box is [left, top, right, bottom] from the top left.",
+  "electricity": {
+    "provider": "ΔΕΗ",
+    "size": [1632, 2325],
+    "payable": [[843,879,1200,940], [630,1510,837,1566]],
+    "consumption_details": [1260,1230,1610,1560],
+    "supply_number": [588,1160,835,1212],
+    "due_date": [850,990,1150,1064]
+  },
+  "water": {
+    "provider": "ΔΕΥΑΠ",
+    "size": [1556,2200],
+    "payable": [[1142,1002,1324,1038], [1172,1222,1366,1250]],
+    "issue_date": [870,124,1042,170],
+    "invoice_number": [1192,122,1320,164],
+    "start": [940,168,1108,204],
+    "end": [1204,164,1380,204],
+    "previous": [98,192,236,232],
+    "current": [302,192,458,232],
+    "usage": [520,192,680,232],
+    "meter": [990,254,1164,284],
+    "registry": [984,230,1156,256],
+    "due_date": [480,999,704,1030]
+  },
+  "paros_en_lefko": {
+    "supplier": "ΠΑΡΟΣ ΕΝ ΛΕΥΚΩ",
+    "tax_number": "802329269",
+    "size": [1632,2324],
+    "tax_box": [751,230,1100,335],
+    "number_and_date": [750,463,1170,533],
+    "product_rows_y": [1061,1700],
+    "edges_as_fractions_of_table_width": [0,0.120,0.386,0.426,0.519,0.612,0.705,0.772,0.866,0.960,1],
+    "columns": {"code":0,"quantity":3,"unit_price":4,"line_net":8,"vat":9},
+    "totals": [1345,1740,1525,2115],
+    "totals_rows": {"net":2,"vat":5,"gross":6,"payable":8}
+  }
+}
