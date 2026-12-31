@@ -10,7 +10,6 @@ from .permissions import BusinessAccess, TechnicianReadAccess, TechnicianEntryAc
 from rest_framework.decorators import action
 from rest_framework.parsers import JSONParser, FormParser, MultiPartParser
 
-
 from .models import (
     Customer,
     House,
@@ -104,16 +103,20 @@ class CustomerViewSet(BaseModelViewSet):
         customer_ids = set()
         villa_ids = set()
         partial = request.data.get("language") == "en" and not is_technician(request.user)
+
         def matches(registered):
             value = normalize(registered or "")
             return all(term in value for term in target.split()) if partial else value == target
+
         if target or partial:
             customer_ids = {pk for pk, registered in Customer.objects.values_list("pk", "name").iterator()
                             if matches(registered)}
-            villa_ids = {pk for pk, registered in House.objects.filter(customer__isnull=False).values_list("pk", "name").iterator()
+            villa_ids = {pk for pk, registered in
+                         House.objects.filter(customer__isnull=False).values_list("pk", "name").iterator()
                          if matches(registered)}
         from django.db.models import Q
-        houses = House.objects.filter(Q(customer_id__in=customer_ids) | Q(pk__in=villa_ids)).select_related("customer").order_by("name", "pk")
+        houses = House.objects.filter(Q(customer_id__in=customer_ids) | Q(pk__in=villa_ids)).select_related(
+            "customer").order_by("name", "pk")
         customer_ids.update(houses.values_list("customer_id", flat=True))
         customers = Customer.objects.filter(pk__in=customer_ids).order_by("name", "pk")
         # Return only selection metadata, not balances, statements or contact details.
@@ -123,7 +126,6 @@ class CustomerViewSet(BaseModelViewSet):
         })
         response["Cache-Control"] = "private, no-store"
         return response
-
 
     @action(
         detail=True,
@@ -146,13 +148,13 @@ class CustomerViewSet(BaseModelViewSet):
         except ValidationError as exc:
             raise APIValidationError(exc.messages)
 
-
     def _download_statement_format(self, request, output_format):
         from django.core.exceptions import ValidationError
         from rest_framework.exceptions import ValidationError as APIValidationError
         from .customer_statement_export import export_customer_statement
         try:
-            return export_customer_statement(self.get_object(), month=request.query_params.get("month"), output_format=output_format)
+            return export_customer_statement(self.get_object(), month=request.query_params.get("month"),
+                                             output_format=output_format)
         except ValidationError as exc:
             raise APIValidationError(exc.messages)
 
@@ -198,13 +200,100 @@ class CustomerViewSet(BaseModelViewSet):
         return self._download_statement_format(request, "excel")
 
 
-class HouseViewSet(BaseModelViewSet):
+class UtilityScanMixin:
+    @action(detail=True, methods=["post"], url_path="utility-scan", parser_classes=[MultiPartParser])
+    def utility_scan(self, request, pk=None):
+        from .invoice_ocr import MAX_BYTES, scan_utility_page
+        self.get_object()
+        page = request.FILES.get("page")
+        if not page or page.size > MAX_BYTES:
+            raise APIValidationError("Provide one scanned page up to 20 MB.")
+        try:
+            result = scan_utility_page(page.read())
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise APIValidationError("Cannot read this page. Review the scan manually.") from exc
+        return Response(result, headers={"Cache-Control": "private, no-store"})
+
+
+class HouseViewSet(UtilityScanMixin, BaseModelViewSet):
     confidential_paths = ('customer__is_confidential',)
     queryset = House.objects.select_related("customer").all()
     serializer_class = HouseSerializer
     search_fields = ["name", "area", "customer__name"]
     filterset_fields = ["customer", "is_company_property"]
     ordering_fields = ["name", "created_at"]
+
+    @action(detail=True, methods=["get", "post"], url_path="utility-bills",
+            parser_classes=[MultiPartParser, FormParser])
+    def villa_bills(self, request, pk=None):
+        from .models import HouseWaterBill, HouseElectricityBill
+        from django.utils import timezone
+        from .invoice_ocr import MAX_BYTES
+        house = self.get_object()
+        if house.is_company_property or not house.customer_id:
+            raise APIValidationError("Select a customer villa.")
+        models_by_kind = {"water": HouseWaterBill, "electricity": HouseElectricityBill}
+        if request.method == "GET":
+            rows = []
+            for kind, model in models_by_kind.items():
+                for bill in model.objects.filter(house=house).order_by("-invoice_date", "-pk")[:10]:
+                    rows.append(dict(id=bill.pk, bill_type=kind, invoice_number=bill.invoice_number,
+                                     invoice_date=bill.invoice_date or bill.billing_to,
+                                     billing_from=bill.billing_from, billing_to=bill.billing_to,
+                                     consumption=bill.billed_litres if kind == "water" else bill.consumption_kwh,
+                                     total_amount=bill.total_amount, has_attachment=bool(bill.invoice_pdf)))
+            return Response(sorted(rows, key=lambda row: row["invoice_date"], reverse=True)[:10])
+        kind = request.data.get("bill_type")
+        if kind not in models_by_kind:
+            raise APIValidationError("Choose water or electricity.")
+        pdf = request.FILES.get("invoice_pdf")
+        if not pdf or pdf.size > MAX_BYTES or pdf.read(5) != b"%PDF-":
+            raise APIValidationError("Attach a PDF up to 20 MB.")
+        pdf.seek(0)
+        data = {key: request.data.get(key, "").strip() for key in
+                ("invoice_number", "invoice_date", "billing_from", "billing_to", "notes", "total_amount",
+                 "meter_number", "supply_number")}
+        if not data["invoice_number"] or not data["invoice_date"]:
+            raise APIValidationError("Enter the invoice number and issue date.")
+        quantity = request.data.get("consumption")
+        if kind == "water":
+            data["billed_litres"] = quantity
+            for key in ("meter_start_litres", "meter_end_litres"):
+                data[key] = request.data.get(key) or None
+        else:
+            data["consumption_kwh"] = quantity
+            data["provider_name"] = request.data.get("provider_name", "")
+        model = models_by_kind[kind]
+        bill = model(house=house, invoice_pdf=pdf, **data)
+        try:
+            bill.full_clean()
+        except ModelValidationError as exc:
+            raise APIValidationError(exc.message_dict) from exc
+        if bill.invoice_date > timezone.localdate():
+            raise APIValidationError("Invoice date cannot be in the future.")
+        with transaction.atomic():
+            House.objects.select_for_update().get(pk=house.pk)
+            if model.objects.filter(house=house, invoice_number__iexact=bill.invoice_number,
+                                    invoice_date__year=bill.invoice_date.year).exists():
+                raise APIValidationError("This bill has already been saved for this villa.")
+            bill.save()
+        return Response({"id": bill.pk}, status=201)
+
+    @action(detail=True, methods=["get"],
+            url_path=r"utility-bills/(?P<kind>water|electricity)/(?P<bill_id>[0-9]+)/attachment")
+    def villa_bill_pdf(self, request, pk=None, kind=None, bill_id=None):
+        from django.http import FileResponse, Http404
+        from django.shortcuts import get_object_or_404
+        from .models import HouseWaterBill, HouseElectricityBill
+        model = HouseWaterBill if kind == "water" else HouseElectricityBill
+        bill = get_object_or_404(model, pk=bill_id, house=self.get_object())
+        if not bill.invoice_pdf:
+            raise Http404
+        try:
+            return FileResponse(bill.invoice_pdf.open("rb"), as_attachment=True,
+                                filename=f"{kind}-{bill.pk}.pdf", content_type="application/pdf")
+        except FileNotFoundError as exc:
+            raise Http404 from exc
 
 
 class VillaProgramViewSet(BaseModelViewSet):
@@ -225,7 +314,8 @@ def _pricing_search(value, query):
     return all(term in normalize(value) for term in normalize(query).split())
 
 
-def _pricing_pdf(title, subtitle, headers, rows, widths, filename, greek=False, total_row=False, wide=False):
+def _pricing_pdf(title, subtitle, headers, rows, widths, filename, greek=False, total_row=False, wide=False,
+                 details=()):
     """Printable, paginated pricing table using the existing statement PDF font."""
     from io import BytesIO
     from xml.sax.saxutils import escape
@@ -255,36 +345,46 @@ def _pricing_pdf(title, subtitle, headers, rows, widths, filename, greek=False, 
     def cell(value, st=style):
         return Paragraph(escape(str(value)).replace("\n", "<br/>"), st)
 
-    table_rows = [[cell(value, header) for value in headers]]
-    for i, row in enumerate(rows):
-        table_rows.append([cell(value, emphasis if (total_row and i == len(rows)-1) or j == len(row)-1 and wide else style)
-                           for j, value in enumerate(row)])
-    table = LongTable(table_rows, colWidths=[(doc.width - 12) * portion for portion in widths],
-                      repeatRows=1, splitInRow=1, hAlign="LEFT")
-    commands = [
-        ("BACKGROUND", (0, 0), (-1, 0), teal),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F5F9")]),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ("LEFTPADDING", (0, 0), (-1, -1), 7),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-        ("LINEBELOW", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
-    ]
-    if total_row:
-        commands += [("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#CCFBF1")),
-                     ("LINEABOVE", (0, -1), (-1, -1), 1, teal)]
-    table.setStyle(TableStyle(commands))
+    def make_table(headers, rows, widths):
+        table_rows = [[cell(value, header) for value in headers]]
+        for i, row in enumerate(rows):
+            table_rows.append(
+                [cell(value, emphasis if (total_row and i == len(rows) - 1) or j == len(row) - 1 and wide else style)
+                 for j, value in enumerate(row)])
+        table = LongTable(table_rows, colWidths=[(doc.width - 12) * portion for portion in widths],
+                          repeatRows=1, splitInRow=1, hAlign="LEFT")
+        commands = [
+            ("BACKGROUND", (0, 0), (-1, 0), teal),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F5F9")]),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ("LEFTPADDING", (0, 0), (-1, -1), 7),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+        ]
+        if total_row:
+            commands += [("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#CCFBF1")),
+                         ("LINEABOVE", (0, -1), (-1, -1), 1, teal)]
+        table.setStyle(TableStyle(commands))
+
+        return table
 
     def footer(canvas, document):
         canvas.setStrokeColor(colors.HexColor("#CBD5E1"))
-        canvas.line(28, 29, page_size[0]-28, 29)
+        canvas.line(28, 29, page_size[0] - 28, 29)
         canvas.setFont(regular, 8)
         canvas.setFillColor(ink)
         canvas.drawString(28, 17, "Εμπιστευτική αναφορά" if greek else "Confidential report")
-        canvas.drawRightString(page_size[0]-28, 17, ("Σελίδα " if greek else "Page ") + str(document.page))
+        canvas.drawRightString(page_size[0] - 28, 17, ("Σελίδα " if greek else "Page ") + str(document.page))
 
-    doc.build([cell(title, heading), Spacer(1, 9), cell(subtitle, sub), Spacer(1, 15), table],
+    story = [cell(title, heading), Spacer(1, 9), cell(subtitle, sub), Spacer(1, 15),
+             make_table(headers, rows, widths)]
+    section = ParagraphStyle("fuel-month", parent=emphasis, fontSize=12, leading=18,
+                             spaceBefore=20, spaceAfter=6, keepWithNext=True)
+    for caption, columns, records in details:
+        story.extend([cell(caption, section), make_table(columns, records, [.50, .25, .25])])
+    doc.build(story,
               onFirstPage=footer, onLaterPages=footer)
     return HttpResponse(buffer.getvalue(), content_type="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="{filename}"',
@@ -334,14 +434,19 @@ def _department_pricing_pdf(records, params):
     matching = [c for c in customers.values() if _pricing_search(
         " ".join([c["name"], *sorted(c["villas"])]), query)]
     matching.sort(key=lambda c: c["name"].casefold())
+
     def money(value):
         return f"€{Decimal(value):,.2f}"
+
     def display(value):
         return value.strftime("%d/%m/%Y") if value else "—"
+
     totals = [Decimal(0) for _ in columns]
     rows = []
     for customer in matching:
-        row = [customer["name"] + "\n" + (t("Plot", "Οικόπεδο") if customer["is_plot"] else str(len(customer["villas"])) + " " + t("villas", "βίλες"))]
+        row = [customer["name"] + "\n" + (
+            t("Plot", "Οικόπεδο") if customer["is_plot"] else str(len(customer["villas"])) + " " + t("villas",
+                                                                                                     "βίλες"))]
         customer_total = Decimal(0)
         for i, key in enumerate(columns):
             entries = customer["programs"].get(key, [])
@@ -364,21 +469,22 @@ def _department_pricing_pdf(records, params):
     rows.append([t("All matching totals", "Σύνολα αναζήτησης")] +
                 [money(value) for value in totals] + [money(sum(totals))])
     subtitle = (
-        t("Pricing month", "Μήνας χρέωσης") + ": " + month + "   |   " +
-        str(len(matching)) + " " + t("customers / plots", "πελάτες / οικόπεδα") + "   |   " +
-        t("Monthly total", "Μηνιαίο σύνολο") + ": " + money(sum(totals)) + "\n" +
-        t("Full monthly fees for contracts overlapping the selected month. Includes confidential customers.",
-          "Πλήρεις μηνιαίες χρεώσεις συμβολαίων που καλύπτουν τον επιλεγμένο μήνα. Περιλαμβάνονται οι εμπιστευτικοί πελάτες.")
+            t("Pricing month", "Μήνας χρέωσης") + ": " + month + "   |   " +
+            str(len(matching)) + " " + t("customers / plots", "πελάτες / οικόπεδα") + "   |   " +
+            t("Monthly total", "Μηνιαίο σύνολο") + ": " + money(sum(totals)) + "\n" +
+            t("Full monthly fees for contracts overlapping the selected month. Includes confidential customers.",
+              "Πλήρεις μηνιαίες χρεώσεις συμβολαίων που καλύπτουν τον επιλεγμένο μήνα. Περιλαμβάνονται οι εμπιστευτικοί πελάτες.")
     )
     if include_other:
-        subtitle += "\n" + t("Other periods are shown and excluded from totals.", "Οι άλλες περίοδοι εμφανίζονται χωρίς να υπολογίζονται στα σύνολα.")
+        subtitle += "\n" + t("Other periods are shown and excluded from totals.",
+                             "Οι άλλες περίοδοι εμφανίζονται χωρίς να υπολογίζονται στα σύνολα.")
     if query.strip():
         subtitle += "\n" + t("Search", "Αναζήτηση") + ": " + query
     return _pricing_pdf(
         t("Customer monthly program pricing", "Μηνιαίες χρεώσεις προγραμμάτων ανά πελάτη"),
         subtitle, [t("Customer / plot", "Πελάτης / οικόπεδο")] + [types[k] for k in columns] +
-        [t("Monthly total", "Μηνιαίο σύνολο")], rows,
-        [0.18] + [0.70 / len(columns)] * len(columns) + [0.12],
+                  [t("Monthly total", "Μηνιαίο σύνολο")], rows,
+                  [0.18] + [0.70 / len(columns)] * len(columns) + [0.12],
         f"department-program-pricing-{month}.pdf", greek, total_row=True, wide=True,
     )
 
@@ -413,9 +519,9 @@ def _merge_pool_subscriptions(records, today):
             # For an indefinite contract, use a finite 12-month forecast window.
             window_start = month_number(today)
             if row["open_ended_count"] and not any(
-                month_number(start) <= window_start + 11
-                and (not r["end_date"] or month_number(r["end_date"]) >= window_start)
-                for r, start in contracts
+                    month_number(start) <= window_start + 11
+                    and (not r["end_date"] or month_number(r["end_date"]) >= window_start)
+                    for r, start in contracts
             ):
                 window_start = min(month_number(start) for r, start in contracts if not r["end_date"])
             total = Decimal("0.00")
@@ -442,8 +548,10 @@ def _pool_subscriptions_pdf(records, params):
     t = lambda en, el: el if greek else en
     query = params.get("query", "")
     records = [r for r in records if _pricing_search(r["house__name"], query)]
+
     def display(value):
         return value.strftime("%d/%m/%Y") if value else "—"
+
     from decimal import Decimal
     def display_price(r):
         value = f"€{Decimal(r['price']):,.2f}"
@@ -452,13 +560,17 @@ def _pool_subscriptions_pdf(records, params):
             if r.get("average_is_forecast"):
                 value += " · " + t("12-month forecast", "12μηνη πρόβλεψη")
         return value
-    rows = [[r["house__name"] + (" (" + t("Plot", "Οικόπεδο") + ")" if r.get("is_plot") else ""), display_price(r), display(r["start_date"]),
+
+    rows = [[r["house__name"] + (" (" + t("Plot", "Οικόπεδο") + ")" if r.get("is_plot") else ""), display_price(r),
+             display(r["start_date"]),
              display(r["end_date"]) if r["end_date"] else t("No end date", "Χωρίς λήξη")] for r in records]
     subtitle = (
-        str(sum(r.get("contract_count", 1) for r in records)) + " " + t("contracts", "συμβόλαια") + "   |   " +
-        str(len({r["house_id"] for r in records})) + " " + t("villas / plots", "βίλες / οικόπεδα") + "   |   " +
-        str(sum(r.get("open_ended_count", int(not r["end_date"])) for r in records)) + " " + t("open-ended contracts", "συμβόλαια χωρίς λήξη") +
-        "\n" + t("Includes all customers, including confidential.", "Περιλαμβάνονται όλοι οι πελάτες, και οι εμπιστευτικοί.")
+            str(sum(r.get("contract_count", 1) for r in records)) + " " + t("contracts", "συμβόλαια") + "   |   " +
+            str(len({r["house_id"] for r in records})) + " " + t("villas / plots", "βίλες / οικόπεδα") + "   |   " +
+            str(sum(r.get("open_ended_count", int(not r["end_date"])) for r in records)) + " " + t(
+        "open-ended contracts", "συμβόλαια χωρίς λήξη") +
+            "\n" + t("Includes all customers, including confidential.",
+                     "Περιλαμβάνονται όλοι οι πελάτες, και οι εμπιστευτικοί.")
     )
     if query.strip():
         subtitle += "\n" + t("Search", "Αναζήτηση") + ": " + query
@@ -476,13 +588,13 @@ class DepartmentViewSet(BaseModelViewSet):
     search_fields = ["name", "description"]
     ordering_fields = ["name"]
 
-
     @action(detail=False, methods=["get"], url_path="monthly-program-pricing")
     def monthly_program_pricing(self, request):
         """Customer contract pricing for the Departments table, including confidential villas."""
         programs = VillaProgram.objects.filter(
             house__is_company_property=False, house__customer__isnull=False,
-        ).select_related("house__customer").order_by("house__customer__name", "house__name", "program_type", "start_date", "pk")
+        ).select_related("house__customer").order_by("house__customer__name", "house__name", "program_type",
+                                                     "start_date", "pk")
         records = [
             {
                 "id": program.pk,
@@ -497,16 +609,16 @@ class DepartmentViewSet(BaseModelViewSet):
             for program in programs
         ]
         records.extend({
-            "id": f"plot-{program.pk}",
-            "customer_id": f"plot-{program.group_id}",
-            "customer_name": program.group.name,
-            "house_name": program.group.name,
-            "program_type": program.program_type,
-            "price": str(program.price),
-            "start_date": program.start_date,
-            "end_date": program.end_date,
-            "is_plot": True,
-        } for program in GroupedVillaProgram.objects.select_related("group").all())
+                           "id": f"plot-{program.pk}",
+                           "customer_id": f"plot-{program.group_id}",
+                           "customer_name": program.group.name,
+                           "house_name": program.group.name,
+                           "program_type": program.program_type,
+                           "price": str(program.price),
+                           "start_date": program.start_date,
+                           "end_date": program.end_date,
+                           "is_plot": True,
+                       } for program in GroupedVillaProgram.objects.select_related("group").all())
         if request.query_params.get("output") == "pdf":
             return _department_pricing_pdf(records, request.query_params)
         return Response(records, headers={"Cache-Control": "private, no-store"})
@@ -548,7 +660,6 @@ class EmployeeViewSet(BaseModelViewSet):
     search_fields = ["first_name", "last_name", "email", "phone"]
     ordering_fields = ["first_name", "last_name", "hire_date"]
 
-
     @action(detail=False, methods=['get', 'post'], url_path='attendance', permission_classes=[BusinessAccess])
     def attendance(self, request):
         from datetime import date
@@ -587,15 +698,20 @@ class EmployeeViewSet(BaseModelViewSet):
                         raise APIValidationError({'employee': f'Employee {employee_id} is unavailable.'})
                     data = {k: row[k] for k in ('status', 'hours', 'notes') if k in row}
                     data.update(employee=employee_id, date=day.isoformat())
-                    serializer = EmployeeAttendanceSerializer(existing, data=data, context=self.get_serializer_context())
+                    serializer = EmployeeAttendanceSerializer(existing, data=data,
+                                                              context=self.get_serializer_context())
                     serializer.is_valid(raise_exception=True)
                     serializer.save()
         records = {r.employee_id: r for r in EmployeeAttendance.objects.filter(date=day).select_related('employee')}
         from django.db.models import Q
-        employees = Employee.objects.filter(Q(is_active=True) | Q(pk__in=records)).order_by('last_name', 'first_name', 'pk')
-        totals = dict(WorkEntry.objects.filter(work_date=day).values('employee_id').annotate(total=Sum('hours')).values_list('employee_id', 'total'))
+        employees = Employee.objects.filter(Q(is_active=True) | Q(pk__in=records)).order_by('last_name', 'first_name',
+                                                                                            'pk')
+        totals = dict(
+            WorkEntry.objects.filter(work_date=day).values('employee_id').annotate(total=Sum('hours')).values_list(
+                'employee_id', 'total'))
         return Response({'date': day.isoformat(), 'entries': [
-            {'employee': e.pk, 'employee_name': str(e), 'salary_type': records[e.pk].salary_type if e.pk in records else e.salary_type,
+            {'employee': e.pk, 'employee_name': str(e),
+             'salary_type': records[e.pk].salary_type if e.pk in records else e.salary_type,
              'suggested_hours': str(totals.get(e.pk, 0)),
              'attendance': EmployeeAttendanceSerializer(records[e.pk]).data if e.pk in records else None}
             for e in employees if e.pk in records or not e.hire_date or e.hire_date <= day
@@ -616,12 +732,15 @@ class EmployeeViewSet(BaseModelViewSet):
         return Response({'month': start.strftime('%Y-%m'), 'days': end.day,
                          'entries': EmployeeAttendanceSerializer(records, many=True).data})
 
+
 from rest_framework.response import Response
 from rest_framework import status
 
 
 class WorkEntryViewSet(BaseModelViewSet):
-    confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential', 'extra_check__house__customer__is_confidential')
+    confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential',
+                          'extra_check__house__customer__is_confidential')
+
     @action(detail=False, methods=["get"], url_path="daily-report", permission_classes=[BusinessAccess])
     def daily_report(self, request):
         from datetime import date
@@ -683,7 +802,8 @@ class WorkEntryViewSet(BaseModelViewSet):
             grouped_villa = serializers.IntegerField(min_value=1)
             grouped_as_normal = serializers.BooleanField(default=False)
             entries = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=50)
-            special_fee = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0'), required=False)
+            special_fee = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0'),
+                                                   required=False)
 
         def split(amount, weights):
             units = int(amount * 100)
@@ -712,7 +832,8 @@ class WorkEntryViewSet(BaseModelViewSet):
                 raise APIValidationError('Maximum 500 allocated entries per job.')
             source = []
             for row in data['entries']:
-                if row.get('special_project') or row.get('extra_check') or row.get('ownership', 'customer') != 'customer':
+                if row.get('special_project') or row.get('extra_check') or row.get('ownership',
+                                                                                   'customer') != 'customer':
                     raise APIValidationError('Grouped villas support ordinary customer work only.')
                 if fee is None and (row.get('is_special') or row.get('special_fee') is not None):
                     raise APIValidationError('Submit one agreed special_fee for the whole job.')
@@ -728,11 +849,13 @@ class WorkEntryViewSet(BaseModelViewSet):
                 raise APIValidationError('Each employee may appear only once per job.')
             if fee is None:
                 rates = dict(VillaServicePrice.objects.filter(house_id__in=[m.house_id for m in members],
-                    service=first['service']).values_list('house_id', 'hourly_price'))
+                                                              service=first['service']).values_list('house_id',
+                                                                                                    'hourly_price'))
                 if len(rates) != len(members) or len(set(rates.values())) != 1:
                     raise APIValidationError('All villas need the same service rate, or enter an agreed price.')
             employee_weights = [r.get('hours', Decimal('0')) for r in rows]
-            employee_fees = split(fee, employee_weights if sum(employee_weights) else [Decimal(1)] * len(rows)) if fee is not None else [None] * len(rows)
+            employee_fees = split(fee, employee_weights if sum(employee_weights) else [Decimal(1)] * len(
+                rows)) if fee is not None else [None] * len(rows)
             allocated = []
             for row, employee_fee in zip(rows, employee_fees):
                 hours = split(row.get('hours', Decimal('0')), weights)
@@ -743,7 +866,8 @@ class WorkEntryViewSet(BaseModelViewSet):
                     allocated.append(item)
             try:
                 batch_id = uuid4()
-                saved = [WorkEntry.objects.create(grouped_villa=group, shared_batch_id=batch_id, grouped_as_normal=data['grouped_as_normal'], **row)
+                saved = [WorkEntry.objects.create(grouped_villa=group, shared_batch_id=batch_id,
+                                                  grouped_as_normal=data['grouped_as_normal'], **row)
                          for row in allocated]
             except ModelValidationError as exc:
                 raise APIValidationError(getattr(exc, 'message_dict', exc.messages)) from exc
@@ -761,11 +885,13 @@ class WorkEntryViewSet(BaseModelViewSet):
             class GroupInput(serializers.Serializer):
                 entries = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=50)
                 special_fee = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"))
+
             payload = GroupInput(data=incoming)
             payload.is_valid(raise_exception=True)
             incoming = payload.validated_data["entries"]
             group_fee = payload.validated_data["special_fee"]
-        if not isinstance(incoming, list) or not 1 <= len(incoming) <= 50 or any(not isinstance(row, dict) for row in incoming):
+        if not isinstance(incoming, list) or not 1 <= len(incoming) <= 50 or any(
+                not isinstance(row, dict) for row in incoming):
             raise APIValidationError("Submit between 1 and 50 work entries.")
         if group_fee is not None:
             incoming = [dict(row, is_special=True, special_fee="0.00") for row in incoming]
@@ -774,7 +900,8 @@ class WorkEntryViewSet(BaseModelViewSet):
         rows = serializer.validated_data
         if group_fee is not None:
             first = rows[0]
-            if any(any(row.get(key) != first.get(key) for key in ("house", "service", "work_date", "ownership")) for row in rows):
+            if any(any(row.get(key) != first.get(key) for key in ("house", "service", "work_date", "ownership")) for row
+                   in rows):
                 raise APIValidationError("A flat-fee group must share the same villa, service and work date.")
             employees = [row["employee"].pk for row in rows]
             if len(set(employees)) != len(employees):
@@ -834,7 +961,6 @@ class WorkEntryViewSet(BaseModelViewSet):
     @action(detail=False, methods=["post"])
     def batch(self, request):
         return self._create_batch(request)
-
 
     queryset = WorkEntry.objects.select_related(
         "employee",
@@ -899,7 +1025,6 @@ class WorkEntryViewSet(BaseModelViewSet):
         )
 
 
-
 from rest_framework import viewsets
 from .permissions import BusinessAccess, TechnicianReadAccess, TechnicianEntryAccess, is_technician
 
@@ -919,9 +1044,12 @@ class SupplierViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 
 
 class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
-    confidential_paths = ('invoice__house__customer__is_confidential', 'invoice__special_project__house__customer__is_confidential')
+    confidential_paths = ('invoice__house__customer__is_confidential',
+                          'invoice__special_project__house__customer__is_confidential')
+
     def get_queryset(self):
-        if self.request.query_params.get("scope") == "supplier-ledger" and not is_technician(self.request.user) and self.action == "list":
+        if self.request.query_params.get("scope") == "supplier-ledger" and not is_technician(
+                self.request.user) and self.action == "list":
             return self.queryset.all()
         return super().get_queryset()
 
@@ -932,8 +1060,10 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
         try:
             with transaction.atomic():
                 invoice = serializer.validated_data.get("invoice")
-                if invoice is not None and (self.request.query_params.get("scope") != "supplier-ledger" or is_technician(self.request.user)) and not Invoice.objects.filter(pk=invoice.pk).exclude(
-                    house__customer__is_confidential=True
+                if invoice is not None and (
+                        self.request.query_params.get("scope") != "supplier-ledger" or is_technician(
+                        self.request.user)) and not Invoice.objects.filter(pk=invoice.pk).exclude(
+                        house__customer__is_confidential=True
                 ).exclude(special_project__house__customer__is_confidential=True).exists():
                     raise APIValidationError({"invoice": "Select an accessible invoice."})
                 serializer.save()
@@ -951,7 +1081,6 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
     filterset_fields = {"supplier": ["exact"], "invoice": ["exact", "isnull"], "payment_date": ["exact"]}
     search_fields = ["supplier__name", "invoice__invoice_number", "reference", "notes"]
     ordering_fields = ["payment_date", "amount"]
-
 
     @action(detail=False, methods=["post"], url_path="bulk-pay")
     def bulk_pay(self, request):
@@ -972,11 +1101,13 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
             )
             payment_date = serializers.DateField()
             notes = serializers.CharField(required=False, allow_blank=True, default="")
-            receipt = serializers.FileField(required=False, validators=SupplierPayment._meta.get_field("receipt").validators)
+            receipt = serializers.FileField(required=False,
+                                            validators=SupplierPayment._meta.get_field("receipt").validators)
 
         incoming = request.data
         if hasattr(incoming, "getlist"):
-            incoming = {**{key: incoming.get(key) for key in incoming.keys()}, "invoice_ids": incoming.getlist("invoice_ids")}
+            incoming = {**{key: incoming.get(key) for key in incoming.keys()},
+                        "invoice_ids": incoming.getlist("invoice_ids")}
         payload = BulkPaymentInput(data=incoming)
         payload.is_valid(raise_exception=True)
         data = payload.validated_data
@@ -1003,12 +1134,14 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
                     )["total"] or Decimal("0.00")
                     outstanding = invoice.amount - paid
                     if outstanding <= 0:
-                        raise APIValidationError({"invoice_ids": f"Invoice {invoice.invoice_number} has no outstanding balance."})
+                        raise APIValidationError(
+                            {"invoice_ids": f"Invoice {invoice.invoice_number} has no outstanding balance."})
                     payment = SupplierPayment.objects.create(
                         supplier=data["supplier"], invoice=invoice,
                         payment_date=data["payment_date"], amount=outstanding,
                         notes=f"Bulk payment {batch}\n{data['notes']}".strip(),
-                        receipt=(payments[0].receipt.name if payments and payments[0].receipt else data.get("receipt") if not payments else None),
+                        receipt=(payments[0].receipt.name if payments and payments[0].receipt else data.get(
+                            "receipt") if not payments else None),
                     )
                     payments.append(payment)
                     total += outstanding
@@ -1021,7 +1154,9 @@ class SupplierPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
 
 
 class CustomerPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
-    confidential_paths = ('customer__is_confidential', 'invoice__house__customer__is_confidential', 'invoice__special_project__house__customer__is_confidential')
+    confidential_paths = ('customer__is_confidential', 'invoice__house__customer__is_confidential',
+                          'invoice__special_project__house__customer__is_confidential')
+
     def perform_create(self, serializer):
         if not self.request.user.has_perm("core.add_customerpayment"):
             from rest_framework.exceptions import PermissionDenied
@@ -1050,11 +1185,12 @@ class CustomerPaymentViewSet(ConfidentialListMixin, mixins.CreateModelMixin, vie
     ordering_fields = ["payment_date", "amount"]
 
 
-
 class InvoiceViewSet(BaseModelViewSet):
     confidential_paths = ('house__customer__is_confidential', 'special_project__house__customer__is_confidential')
+
     def get_queryset(self):
-        if self.request.query_params.get("scope") == "supplier-ledger" and not is_technician(self.request.user) and self.action == "list":
+        if self.request.query_params.get("scope") == "supplier-ledger" and not is_technician(
+                self.request.user) and self.action == "list":
             return self.queryset.all()
         return super().get_queryset()
 
@@ -1063,17 +1199,19 @@ class InvoiceViewSet(BaseModelViewSet):
         "special_project__house__customer",
     ).all()
     serializer_class = InvoiceSerializer
-    filterset_fields = ["ownership", "department", "house", "house__customer", "supplier", "invoice_date", "special_project", "project_cost_type"]
-    search_fields = ["supplier__name", "invoice_number", "description", "house__name", "house__customer__name", "special_project__title", "special_project__house__name", "special_project__house__customer__name"]
+    filterset_fields = ["ownership", "department", "house", "house__customer", "supplier", "invoice_date",
+                        "special_project", "project_cost_type"]
+    search_fields = ["supplier__name", "invoice_number", "description", "house__name", "house__customer__name",
+                     "special_project__title", "special_project__house__name", "special_project__house__customer__name"]
     ordering_fields = ["invoice_date", "amount", "supplier"]
-
 
     @action(detail=False, methods=['post'], url_path='grouped')
     def create_grouped(self, request):
         saved_files = []
         try:
             with transaction.atomic():
-                invoices = create_grouped_invoice_records(request.data, request.FILES.get('attachment'), self.get_serializer_context(), saved_files)
+                invoices = create_grouped_invoice_records(request.data, request.FILES.get('attachment'),
+                                                          self.get_serializer_context(), saved_files)
                 result = self.get_serializer(invoices, many=True).data
         except Exception:
             for storage, name in saved_files:
@@ -1091,7 +1229,8 @@ def create_grouped_invoice_records(data_in, attachment, context, saved_files):
 
     group_id = serializers.IntegerField(min_value=1).run_validation(data_in.get('grouped_villa'))
     grouped_as_normal = serializers.BooleanField().run_validation(data_in.get('grouped_as_normal', False))
-    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0')).run_validation(data_in.get('amount'))
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0')).run_validation(
+        data_in.get('amount'))
     number = serializers.CharField(max_length=99).run_validation(data_in.get('invoice_number'))
     supplier_id = serializers.IntegerField(min_value=1).run_validation(data_in.get('supplier'))
     if data_in.get('special_project') not in (None, '', 'null'):
@@ -1113,7 +1252,8 @@ def create_grouped_invoice_records(data_in, attachment, context, saved_files):
             weights = [member.xiliosta for member in members]
             if not weights or any(w <= 0 for w in weights) or sum(weights) != Decimal('1000'):
                 raise APIValidationError({'grouped_villa': 'Group allocations must total 1000.'})
-            if any(not m.house.customer_id or m.house.is_company_property or m.house.customer.is_confidential for m in members):
+            if any(not m.house.customer_id or m.house.is_company_property or m.house.customer.is_confidential for m in
+                   members):
                 raise APIValidationError({'grouped_villa': 'Select a group of accessible customer villas.'})
             units = int(amount * 100)
             exact = [Decimal(units) * w / 1000 for w in weights]
@@ -1125,7 +1265,8 @@ def create_grouped_invoice_records(data_in, attachment, context, saved_files):
             if any(len(n) > 100 for n in numbers):
                 raise APIValidationError({'invoice_number': 'Invoice number is too long for the group suffix.'})
             if Invoice.objects.filter(supplier_id=supplier_id, invoice_number__in=[number, *numbers]).exists():
-                raise APIValidationError({'invoice_number': 'An invoice with this number or one of its allocations already exists.'})
+                raise APIValidationError(
+                    {'invoice_number': 'An invoice with this number or one of its allocations already exists.'})
             rows = []
             for i, member in enumerate(members):
                 data = {key: data_in[key] for key in ('department', 'invoice_date', 'description') if key in data_in}
@@ -1148,7 +1289,8 @@ def create_grouped_invoice_records(data_in, attachment, context, saved_files):
             result = [serializer.instance for serializer in rows]
     except Exception as exc:
         if isinstance(exc, IntegrityError):
-            raise APIValidationError({'invoice_number': 'An invoice allocation conflicts with an existing record.'}) from exc
+            raise APIValidationError(
+                {'invoice_number': 'An invoice allocation conflicts with an existing record.'}) from exc
         raise
     return result
 
@@ -1195,7 +1337,6 @@ class DepartmentFinancialSummaryViewSet(ConfidentialListMixin, viewsets.ReadOnly
         "period_start",
     ]
     ordering_fields = ["period_start", "period_type", "gross_margin"]
-
 
 
 from datetime import timedelta
@@ -1356,18 +1497,18 @@ class WeeklyChecksView(APIView):
                 last_house = None
 
             water_missing = (
-                last_water is None or last_water <= deadline
+                    last_water is None or last_water <= deadline
             )
 
             house_missing = (
-                last_house is None or last_house <= deadline
+                    last_house is None or last_house <= deadline
             )
 
             if water_missing or house_missing:
                 status_value = "overdue"
             elif (
-                last_water <= due_soon_cutoff
-                or last_house <= due_soon_cutoff
+                    last_water <= due_soon_cutoff
+                    or last_house <= due_soon_cutoff
             ):
                 status_value = "due_soon"
             else:
@@ -1445,7 +1586,6 @@ from .serializers import ImportantJobReminderSerializer
 class ImportantJobReminderViewSet(
     viewsets.ModelViewSet
 ):
-
     serializer_class = ImportantJobReminderSerializer
 
     permission_classes = [BusinessAccess, IsAdminUser]
@@ -1546,29 +1686,40 @@ from .serializers import CompanyGasSerializer
 def company_gas_pdf(month):
     from datetime import timedelta
     from decimal import Decimal
-    from django.db.models import Sum
-    from django.db.models.functions import TruncMonth
     from .customer_statement_export import _period_bounds
     start, end = _period_bounds(month)
     previous = (start - timedelta(days=1)).replace(day=1)
-    purchases = Company_Gas.objects.filter(date__gte=previous, date__lt=end).order_by().values(
-        "employee_id", "employee__first_name", "employee__last_name", period=TruncMonth("date")
-    ).annotate(total=Sum("price_total")).order_by("employee__last_name", "employee__first_name", "employee_id")
-    employees = {}
-    totals = [Decimal(0), Decimal(0)]
-    for purchase in purchases:
-        name = f'{purchase["employee__first_name"]} {purchase["employee__last_name"]}'.strip()
-        values = employees.setdefault(purchase["employee_id"], [name, Decimal(0), Decimal(0)])
-        index = int(purchase["period"] == start)
-        values[index+1] += purchase["total"]
-        totals[index] += purchase["total"]
+
     def money(value):
         return f"{value:,.2f} €".translate(str.maketrans(",.", ".,"))
-    rows = [[name, money(a), money(b), money(a+b)] for name,a,b in employees.values()]
+
+    employees = {}
+    totals = [Decimal(0), Decimal(0)]
+    records = [[], []]
+    purchases = Company_Gas.objects.filter(date__gte=previous, date__lt=end).select_related(
+        "employee").order_by("date", "employee__last_name", "employee__first_name", "pk")
+    for purchase in purchases:
+        emp = purchase.employee
+        name = f"{emp.first_name} {emp.last_name}".strip()
+        values = employees.setdefault((emp.last_name or "", emp.first_name or "", emp.pk),
+                                      [name, Decimal(0), Decimal(0)])
+        i = int(purchase.date >= start)
+        values[i + 1] += purchase.price_total
+        totals[i] += purchase.price_total
+        records[i].append([name, purchase.date.strftime("%d/%m/%Y"), money(purchase.price_total)])
+    rows = [[name, money(a), money(b), money(a + b)] for _, (name, a, b) in sorted(employees.items())]
     rows.append(["Σύνολο", money(totals[0]), money(totals[1]), money(sum(totals))])
+    details = []
+    for i, period in enumerate((previous, start)):
+        if not records[i]:
+            records[i].append(["Δεν υπάρχουν εγγραφές", "", ""])
+        records[i].append(["Σύνολο μήνα", "", money(totals[i])])
+        details.append((f"Αναλυτικές αγορές · {period:%m/%Y}",
+                        ["Εργαζόμενος", "Ημερομηνία", "Ποσό"], records[i]))
     return _pricing_pdf("Εταιρικά καύσιμα", f"Paros Katoikia  |  {previous:%m/%Y} – {start:%m/%Y}",
                         ["Εργαζόμενος", previous.strftime("%m/%Y"), start.strftime("%m/%Y"), "Σύνολο"],
-                        rows, [.40,.20,.20,.20], f"Company_Gas_{month}.pdf", greek=True, total_row=True)
+                        rows, [.40, .20, .20, .20], f"Company_Gas_{month}.pdf", greek=True, total_row=True,
+                        details=details)
 
 
 class CompanyGasViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
@@ -1646,18 +1797,22 @@ class CompanyGasViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 from .models import IKA, IkaGift
 from .serializers import IKASerializer, IkaGiftSerializer
 
+
 class IKAViewSet(BaseModelViewSet):
     permission_classes = [BusinessAccess, IsAdminUser]
     queryset = IKA.objects.filter(period__isnull=False).select_related("employee")
     serializer_class = IKASerializer
     filterset_fields = ["employee", "period"]
 
+
 class IkaGiftViewSet(IKAViewSet):
     queryset = IkaGift.objects.filter(period__isnull=False).select_related("employee")
     serializer_class = IkaGiftSerializer
 
+
 from .models import SpecialProject
 from .serializers import SpecialProjectSerializer
+
 
 class SpecialProjectViewSet(BaseModelViewSet):
     confidential_paths = ('house__customer__is_confidential',)
@@ -1747,7 +1902,8 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                         return Response({"detail": "OCR is busy. Retry shortly."}, status=409)
             else:
                 # SQLite obtains a write lock before reading the OCR state.
-                PendingInvoice.objects.filter(pk=pk, confirmed_at__isnull=True).update(ocr_status=models.F("ocr_status"))
+                PendingInvoice.objects.filter(pk=pk, confirmed_at__isnull=True).update(
+                    ocr_status=models.F("ocr_status"))
             pending = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
             self.check_object_permissions(request, pending)
             if pending.ocr_status == PendingInvoice.OCRStatus.READY:
@@ -1807,16 +1963,21 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                 if pending.confirmed_at is not None:
                     raise APIValidationError('This document has already been confirmed.')
                 if request.data.get('grouped_villa'):
-                    if request.data.get('ownership') != 'customer' or request.data.get('company_fuel') or request.data.get('special_project') or request.data.get('house'):
-                        raise APIValidationError('Grouped invoices require a normal customer invoice without an individual villa.')
+                    if request.data.get('ownership') != 'customer' or request.data.get(
+                            'company_fuel') or request.data.get('special_project') or request.data.get('house'):
+                        raise APIValidationError(
+                            'Grouped invoices require a normal customer invoice without an individual villa.')
                     with pending.attachment.open('rb') as original:
-                        attachment = ContentFile(original.read(), name='invoice' + Path(pending.attachment.name).suffix.lower())
-                    invoices = create_grouped_invoice_records(request.data, attachment, self.get_serializer_context(), saved_files)
+                        attachment = ContentFile(original.read(),
+                                                 name='invoice' + Path(pending.attachment.name).suffix.lower())
+                    invoices = create_grouped_invoice_records(request.data, attachment, self.get_serializer_context(),
+                                                              saved_files)
                     pending.registered_invoice = invoices[0]
                     pending.confirmed_at = timezone.now()
                     pending.confirmed_by = request.user
                     pending.save(update_fields=['registered_invoice', 'confirmed_at', 'confirmed_by', 'updated_at'])
-                    return Response(InvoiceSerializer(invoices, many=True, context=self.get_serializer_context()).data, status=201)
+                    return Response(InvoiceSerializer(invoices, many=True, context=self.get_serializer_context()).data,
+                                    status=201)
                 if request.data.get('company_fuel') is True:
                     if request.data.get('ownership') != 'company' or request.data.get('special_project'):
                         raise APIValidationError('Fuel must be a company expense without a construction project.')
@@ -1858,7 +2019,8 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                 serializer = PendingInvoiceConfirmationSerializer(data=data, context=self.get_serializer_context())
                 serializer.is_valid(raise_exception=True)
                 with pending.attachment.open('rb') as original:
-                    attachment = ContentFile(original.read(), name='invoice' + Path(pending.attachment.name).suffix.lower())
+                    attachment = ContentFile(original.read(),
+                                             name='invoice' + Path(pending.attachment.name).suffix.lower())
                 invoice = serializer.save(attachment=attachment)
                 pending.registered_invoice = invoice
                 pending.confirmed_at = timezone.now()
@@ -1871,7 +2033,8 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         except IntegrityError as exc:
             for storage, name in saved_files:
                 storage.delete(name)
-            raise APIValidationError('Invoice could not be registered. Check for duplicate supplier and invoice number.') from exc
+            raise APIValidationError(
+                'Invoice could not be registered. Check for duplicate supplier and invoice number.') from exc
         except Exception:
             for storage, name in saved_files:
                 storage.delete(name)
@@ -1883,7 +2046,7 @@ from .models import GroupedVilla, GroupedVillaUtilityBill
 from .serializers import GroupedVillaSerializer
 
 
-class GroupedVillaViewSet(BaseModelViewSet):
+class GroupedVillaViewSet(UtilityScanMixin, BaseModelViewSet):
     confidential_paths = ("members__house__customer__is_confidential",)
     queryset = GroupedVilla.objects.prefetch_related("members__house").all()
     serializer_class = GroupedVillaSerializer
@@ -2049,8 +2212,8 @@ class GroupedVillaViewSet(BaseModelViewSet):
         blocked_invoices = (invoices.none() if include_confidential else
                             invoices.filter(house__customer__is_confidential=True)).values("shared_batch_id")
         restricted = (
-            entries.filter(shared_batch_id__in=blocked_work, work_date__range=(start, end)).exists()
-            or invoices.filter(shared_batch_id__in=blocked_invoices, invoice_date__range=(start, end)).exists()
+                entries.filter(shared_batch_id__in=blocked_work, work_date__range=(start, end)).exists()
+                or invoices.filter(shared_batch_id__in=blocked_invoices, invoice_date__range=(start, end)).exists()
         )
         entries = entries.exclude(shared_batch_id__in=blocked_work).filter(
             ownership="customer", house__customer__isnull=False,
@@ -2083,7 +2246,7 @@ class GroupedVillaViewSet(BaseModelViewSet):
             house["extras"] += extras
             house["invoices"] += invoice
             item["allocations"][record.house_id] = (
-                item["allocations"].get(record.house_id, zero) + work + extras + invoice
+                    item["allocations"].get(record.house_id, zero) + work + extras + invoice
             )
 
         for entry in entries.order_by("work_date", "pk"):
@@ -2156,7 +2319,6 @@ class GroupedVillaViewSet(BaseModelViewSet):
             "total": villa_total + unallocated,
         }, headers={"Cache-Control": "private, no-store"})
 
-
     def _validate_members(self, serializer):
         for member in serializer.validated_data.get("members", []):
             house = member["house"]
@@ -2190,15 +2352,22 @@ def pool_financial_dashboard(year, projection_start=None):
     ids = [d.pk for d in departments]
     employees = Employee.objects.filter(department_id__in=ids)
     salaried = list(employees.filter(is_active=True, salary_type='monthly'))
-    programs = list(VillaProgram.objects.filter(program_type='pool', house__is_company_property=False, house__customer__isnull=False).select_related('house'))
+    programs = list(VillaProgram.objects.filter(program_type='pool', house__is_company_property=False,
+                                                house__customer__isnull=False).select_related('house'))
     plot_programs = list(GroupedVillaProgram.objects.filter(program_type="pool"))
+
     def total(qs, field):
         return money(qs.aggregate(v=Sum(field))['v'])
+
     def program_total(start, until):
         if until < start:
             return zero
-        villa_fees = sum((p.price for p in programs if (p.start_date or timezone.localdate(p.house.created_at)) <= until and (p.end_date is None or p.end_date >= start)), zero)
-        plot_fees = sum((p.price for p in plot_programs if p.start_date <= until and (p.end_date is None or p.end_date >= start)), zero)
+        villa_fees = sum((p.price for p in programs if
+                          (p.start_date or timezone.localdate(p.house.created_at)) <= until and (
+                                      p.end_date is None or p.end_date >= start)), zero)
+        plot_fees = sum(
+            (p.price for p in plot_programs if p.start_date <= until and (p.end_date is None or p.end_date >= start)),
+            zero)
         return money(villa_fees + plot_fees)
 
     def salary_total(until):
@@ -2218,7 +2387,9 @@ def pool_financial_dashboard(year, projection_start=None):
         projected_program = program_total(start, end)
         work = salary = ika = fuel = gift_monthly = zero
         if cutoff >= start:
-            work = total(WorkEntry.objects.filter(service__department_id__in=ids, ownership=Ownership.CUSTOMER, house__is_company_property=False, house__customer__isnull=False, work_date__range=(start, cutoff)), 'customer_charge')
+            work = total(WorkEntry.objects.filter(service__department_id__in=ids, ownership=Ownership.CUSTOMER,
+                                                  house__is_company_property=False, house__customer__isnull=False,
+                                                  work_date__range=(start, cutoff)), 'customer_charge')
             work += sum((extra_check_total(None, start, cutoff, department=d) for d in departments), zero)
             salary = salary_total(cutoff)
             # Allocate any rounding cents across the year so 12 shares
@@ -2229,7 +2400,9 @@ def pool_financial_dashboard(year, projection_start=None):
         projected_salary = salary_total(end)
         revenue = actual_program + work
         costs = salary + ika + fuel
-        rows.append(dict(month=month, program=actual_program, work=work, revenue=revenue, salary=salary, ika=ika, gift_monthly=gift_monthly, fuel=fuel, costs=costs, profit=revenue-costs, projected_program=projected_program, projected_salary=projected_salary))
+        rows.append(dict(month=month, program=actual_program, work=work, revenue=revenue, salary=salary, ika=ika,
+                         gift_monthly=gift_monthly, fuel=fuel, costs=costs, profit=revenue - costs,
+                         projected_program=projected_program, projected_salary=projected_salary))
     keys = [k for k in rows[0] if k != 'month']
     totals = {k: sum((r[k] for r in rows), zero) for k in keys}
     totals['projected_revenue'] = totals['projected_program'] + totals['work']
@@ -2248,7 +2421,8 @@ def pool_financial_dashboard(year, projection_start=None):
     def projected_ika():
         history = list(IKA.objects.filter(employee__in=employees, period__lte=horizon)
                        .order_by("employee_id", "period", "pk").values_list("employee_id", "period", "amount"))
-        actual = {(employee_id, period): amount for employee_id, period, amount in history if forecast_start <= period <= forecast_end}
+        actual = {(employee_id, period): amount for employee_id, period, amount in history if
+                  forecast_start <= period <= forecast_end}
         latest = {}
         for employee_id, period, amount in history:
             latest[employee_id] = amount
@@ -2294,7 +2468,8 @@ def pool_financial_dashboard(year, projection_start=None):
         "missing_gift_employees": missing_gifts,
         "non_monthly_employees": sum(e.salary_type != "monthly" for e in eligible.values()),
     }
-    return {'year': year, 'current_month': today.month, 'current_year': today.year, 'months': rows, 'totals': totals, 'projection': projection, 'departments': [d.name for d in departments]}
+    return {'year': year, 'current_month': today.month, 'current_year': today.year, 'months': rows, 'totals': totals,
+            'projection': projection, 'departments': [d.name for d in departments]}
 
 
 class PoolMaintenanceView(APIView):
@@ -2324,19 +2499,20 @@ class PoolMaintenanceView(APIView):
                         raise ValueError()
                 except (TypeError, ValueError):
                     raise APIValidationError({"projection_start": "Invalid starting month (YYYY-MM)."})
-            return Response(pool_financial_dashboard(year, projection_start=projection_start), headers={"Cache-Control": "private, no-store"})
+            return Response(pool_financial_dashboard(year, projection_start=projection_start),
+                            headers={"Cache-Control": "private, no-store"})
         monday = today - timedelta(days=today.weekday())
         houses = self._houses()
         subscriptions = list(VillaProgram.objects.filter(
-                program_type="pool", house__in=houses,
-            ).order_by("house__name", "start_date", "pk").values(
-                "id", "house_id", "house__name", "price", "start_date", "end_date", "house__created_at",
-            ))
+            program_type="pool", house__in=houses,
+        ).order_by("house__name", "start_date", "pk").values(
+            "id", "house_id", "house__name", "price", "start_date", "end_date", "house__created_at",
+        ))
         subscriptions.extend({
-            "id": f"plot-{p.pk}", "house_id": f"plot-{p.group_id}",
-            "house__name": p.group.name, "price": p.price,
-            "start_date": p.start_date, "end_date": p.end_date, "is_plot": True,
-        } for p in GroupedVillaProgram.objects.filter(program_type="pool").select_related("group"))
+                                 "id": f"plot-{p.pk}", "house_id": f"plot-{p.group_id}",
+                                 "house__name": p.group.name, "price": p.price,
+                                 "start_date": p.start_date, "end_date": p.end_date, "is_plot": True,
+                             } for p in GroupedVillaProgram.objects.filter(program_type="pool").select_related("group"))
         # Order the subscriptions by their first visit in the weekly schedule.
         # A plot can have different member villas on different days; use its earliest
         # scheduled member. Merge seasonal contracts after ordering.
@@ -2351,9 +2527,11 @@ class PoolMaintenanceView(APIView):
             if house_id in first_visit:
                 key = f"plot-{group_id}"
                 plot_visit[key] = min(plot_visit.get(key, len(schedules)), first_visit[house_id])
+
         def subscription_order(row):
             rank = (plot_visit if row.get("is_plot") else first_visit).get(row["house_id"], len(schedules))
             return rank, row["house__name"].casefold(), str(row["start_date"] or ""), str(row["id"])
+
         subscriptions.sort(key=subscription_order)
         subscriptions = _merge_pool_subscriptions(subscriptions, today)
         if request.query_params.get("subscriptions_pdf") == "1":
@@ -2426,7 +2604,9 @@ def _communal_house_sort_key(row):
     name = "".join(c for c in unicodedata.normalize("NFD", name)
                    if not unicodedata.combining(c))
     match = re.match(r"^(\d+)\s*[-.]?\s*([a-zα-ω]+)(?=$|[^a-zα-ω])", name)
-    greek = {letter: i for i, letter in enumerate(("α", "β", "γ", "δ", "ε", "στ", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ξ", "ο", "π", "ρ", "σ", "τ", "υ", "φ", "χ", "ψ", "ω"), 1)}
+    greek = {letter: i for i, letter in enumerate(
+        ("α", "β", "γ", "δ", "ε", "στ", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ξ", "ο", "π", "ρ", "σ", "τ", "υ", "φ",
+         "χ", "ψ", "ω"), 1)}
     if match:
         number, suffix = match.groups()
         rank = greek.get(suffix)
@@ -2448,15 +2628,16 @@ def communal_pool_dates(group, month):
     start, end = _period_bounds(month)
     houses = group.members.values_list("house_id", flat=True)
     visits = set(PoolMaintenance.objects.filter(house_id__in=houses,
-                 maintenance_date__gte=start, maintenance_date__lt=end).values_list("maintenance_date", flat=True))
+                                                maintenance_date__gte=start, maintenance_date__lt=end).values_list(
+        "maintenance_date", flat=True))
     weekdays = set(PoolSchedule.objects.filter(house_id__in=houses).values_list("weekday", flat=True))
     periods = list(group.programs.filter(program_type="pool").values_list("start_date", "end_date"))
     holidays = greek_holidays(start.year)
-    overrides = dict(CompanyHoliday.objects.filter(date__gte=start, date__lt=end).values_list("date","is_day_off"))
+    overrides = dict(CompanyHoliday.objects.filter(date__gte=start, date__lt=end).values_list("date", "is_day_off"))
     day = start
     while day < end:
         if (day.weekday() in weekdays and not overrides.get(day, day in holidays)
-                and any(first <= day and (last is None or day <= last) for first,last in periods)):
+                and any(first <= day and (last is None or day <= last) for first, last in periods)):
             visits.add(day)
         day += timedelta(days=1)
     return sorted(visits)
@@ -2534,8 +2715,8 @@ def _archive_communal_pdf(group, month):
         for j, row in enumerate(rows):
             last = j == len(rows) - 1
             cells.append([
-                p(v, strong_number if i in numeric and (last or i == len(row)-1)
-                  else number if i in numeric else strong if last else style)
+                p(v, strong_number if i in numeric and (last or i == len(row) - 1)
+                else number if i in numeric else strong if last else style)
                 for i, v in enumerate(row)
             ])
         width = doc.width - 12
@@ -2582,11 +2763,11 @@ def _archive_communal_pdf(group, month):
         start = date.fromisoformat(month + "-01")
         next_month = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
         for batch, work_date, house_id, charge in WorkEntry.objects.filter(
-            grouped_villa=group, shared_batch_id__isnull=False,
-            grouped_as_normal=False, ownership="customer",
-            house__customer__isnull=False, house__is_company_property=False,
-            work_date__gte=start, work_date__lt=next_month,
-            work_date__lte=timezone.localdate(),
+                grouped_villa=group, shared_batch_id__isnull=False,
+                grouped_as_normal=False, ownership="customer",
+                house__customer__isnull=False, house__is_company_property=False,
+                work_date__gte=start, work_date__lt=next_month,
+                work_date__lte=timezone.localdate(),
         ).values_list("shared_batch_id", "work_date", "house_id", "customer_charge"):
             key = f"work-{batch}-{work_date}"
             if key in work_items:
@@ -2618,7 +2799,7 @@ def _archive_communal_pdf(group, month):
                   money(report["program_gross"])]]
     categories = {"invoice": 1, "work": 2, "water": 3, "electricity": 3}
     for item in sorted(report["items"], key=lambda i: (categories.get(i["kind"], 4),
-                                                        i["date"], i["id"])):
+                                                       i["date"], i["id"])):
         kind = item["kind"]
         labels = [str(v) for v in item["labels"] if v]
         descriptions = [str(v) for v in item["descriptions"] if v]

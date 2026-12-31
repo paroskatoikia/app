@@ -42,23 +42,57 @@ class StorageManagerView(APIView):
             'movements': [dict(id=m.pk, product=m.product_id, employee=m.employee_id, house=m.house_id, date=m.movement_date or timezone.localtime(m.created_at).date(), quantity=m.quantity, kind=m.movement_type, notes=m.notes, selling_price=m.selling_price, purchase_unit_cost=m.purchase_unit_cost, sale_total=money(m.quantity*m.selling_price) if m.selling_price is not None else None, purchase_total=money(m.quantity*m.purchase_unit_cost) if m.purchase_unit_cost is not None else None) for m in StorageMovement.objects.exclude(house__customer__is_confidential=True)],
         })
 
+    def scan_delivery(self, request):
+        from .invoice_ocr import scan_stock, MAX_BYTES
+        upload = request.FILES.get("file")
+        if not upload or upload.size > MAX_BYTES:
+            raise ValidationError("Select an invoice up to 20 MB.")
+        try:
+            result = scan_stock(upload.read(), int(request.data.get("page", 1)))
+        except (OSError, RuntimeError) as exc:
+            raise ValidationError("Unreadable invoice. Try another scan or enter manually.") from exc
+        suppliers = list(Supplier.objects.filter(tax_number=result["tax"])[:2])
+        supplier = suppliers[0] if len(suppliers)==1 else None
+        result["supplier"] = supplier.pk if supplier else None
+        by_code = {}
+        for product in StorageProduct.objects.filter(active=True).only("pk","supplier_code","supplier_id"):
+            if product.supplier_id and product.supplier_id != result["supplier"]:
+                continue
+            code = product.supplier_code.strip().upper().removeprefix("ΕΙΔΗ-")
+            if code.isdecimal() and (product.supplier_id or product.supplier_code.startswith("ΕΙΔΗ-")):
+                by_code.setdefault(code.zfill(8), []).append(product.pk)
+        for item in result["items"]:
+            matches = by_code.get(item["code"], [])
+            item["product"] = matches[0] if len(matches)==1 else None
+        return Response(result, headers={"Cache-Control":"private, no-store"})
+
     def post(self, request):
         d = request.data
         try:
+            if d.get("action") == "scan_delivery":
+                return self.scan_delivery(request)
             with transaction.atomic():
                 action = d.get('action')
                 if action == 'product':
                     p = StorageProduct(name=d['name'].strip(), category=d['category'], unit=d['unit'])
                     p.full_clean(); p.save()
                 elif action == 'receive':
-                    opening = False
-                    supplier = None if opening else Supplier.objects.get(pk=d['supplier'])
+                    supplier = Supplier.objects.select_for_update().get(pk=d['supplier'])
+                    marker = ""
+                    if d.get("scan_number"):
+                        number = str(d["scan_number"])
+                        if not number.isdecimal() or supplier.tax_number != "802329269":
+                            raise ValidationError("Verify the scanned supplier and number.")
+                        year = date.fromisoformat(d["date"]).year
+                        marker = f"Stock OCR · {year} · {number}"
+                        if StorageReceipt.objects.filter(supplier=supplier, notes=marker).exists():
+                            raise ValidationError("This scanned invoice has already been received.")
                     rows = d['rows']
                     if not rows:
                         raise ValidationError('Add at least one product.')
                     for row in sorted(rows, key=lambda r: int(r['product'])):
                         p = StorageProduct.objects.get(pk=row['product'], active=True)
-                        StorageReceipt.objects.create(product=p, supplier=supplier, invoice=None, opening_stock=opening, delivery_date=d['date'], quantity=row['quantity'], units_per_package=row.get('units', 1), net_unit_price=row.get('price', 0), vat=0, discount=0)
+                        StorageReceipt.objects.create(product=p, supplier=supplier, invoice=None, opening_stock=False, notes=marker, delivery_date=d['date'], quantity=row['quantity'], units_per_package=row.get('units', 1), net_unit_price=row.get('price', 0), vat=0, discount=0)
                 elif action == 'movement':
                     rows = d.get('rows', [d])
                     if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):

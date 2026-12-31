@@ -2433,12 +2433,12 @@ function GroupEmployeePicker({value,options,onChange}) {
 }
 function RecordEntry({page,data,apiRequest,loadProjects,onClose,onSaved,communalGroup=null}) {
  const [more,setMore]=useState([]);
- const [selectedVillaGroup,setVillaGroup]=useState("");
+
  const lockedCommunalWork=page==="workEntries"&&!!communalGroup?.id;
  const lockedCommunalInvoice=page==="invoices"&&!!communalGroup?.id;
  const lockedCommunal=lockedCommunalWork||lockedCommunalInvoice;
- const villaGroup=lockedCommunalWork?String(communalGroup.id):selectedVillaGroup;
- const [groupedAsNormal,setGroupedAsNormal]=useState(false);
+ const villaGroup=lockedCommunalWork?String(communalGroup.id):"";
+
  const today=getTodayLocalDate();
  const f=(key,label,type="text",required=false,options=null,initial="")=>({key,label,type,required,options,initial});
  const opts=(rows,label=r=>r.name)=>rows.map(r=>[String(r.id),label(r)]);
@@ -2478,8 +2478,8 @@ function RecordEntry({page,data,apiRequest,loadProjects,onClose,onSaved,communal
  const houseId=rows[0]?.house;
  useEffect(()=>{setProject("");setProjects([]);setProjectError("");if(page!=="workEntries"||!special||!houseId){setProjectLoading(false);return;}let live=true;setProjectLoading(true);loadProjects(`/special-projects/?house=${encodeURIComponent(houseId)}&status=accepted`).then(async records=>{const ongoing=await loadProjects(`/special-projects/?house=${encodeURIComponent(houseId)}&status=in_progress`);if(live)setProjects([...records,...ongoing].filter(p=>!p.completed&&String(p.house)===String(houseId)));}).catch(e=>{if(live)setProjectError(e.message);}).finally(()=>{if(live)setProjectLoading(false);});return()=>{live=false;};},[page,special,houseId]);
  const isInvoice=endpoint==="/invoices/";
- const [selectedInvoiceVillaGroup,setInvoiceVillaGroup]=useState("");
- const invoiceVillaGroup=lockedCommunalInvoice?String(communalGroup.id):selectedInvoiceVillaGroup;
+
+ const invoiceVillaGroup=lockedCommunalInvoice?String(communalGroup.id):"";
  const [invoiceProjects,setInvoiceProjects]=useState([]);
  const [invoiceProjectId,setInvoiceProjectId]=useState("");
  const [invoiceProjectLoading,setInvoiceProjectLoading]=useState(false);
@@ -2500,21 +2500,11 @@ function RecordEntry({page,data,apiRequest,loadProjects,onClose,onSaved,communal
      if(page==="workEntries")setMore(old=>old.map(clearInvalid));
      return;
    }
-   if(isInvoice&&key==="ownership")setInvoiceVillaGroup("");setRows(old=>old.map((r,j)=>j!==i?r:{...r,[key]:value,...(key==="customer_ui"||key==="ownership"?{house:""}:{}),...(key==="is_company_property"?{customer:""}:{})}));}
- async function submit(e){e.preventDefault();if(busy)return;const addMore=page==="companyGas"&&e.nativeEvent?.submitter?.value==="add-more";setBusy(true);setError("");const feedback=saveFeedbackStart();try{const payload=rows.map(row=>{const result={};for(const x of fields){if(x.key==="customer_ui"||(!visible(x,row)&&x.key!=="ownership"))continue;const v=row[x.key];if(v!==""&&v!==null)result[x.key]=v;}if(lockedCommunalInvoice)result.ownership="customer";else if(isInvoice&&row.ownership==="company")result.house=null;if(isInvoice&&invoiceProjectId){if(!invoiceProject||!["fixed","actual"].includes(invoiceProject.billing_method))throw new Error(tr("Select a valid construction project"));result.special_project=invoiceProject.id;result.project_cost_type=purchaseType;result.ownership=invoiceProject.billing_method==="fixed"?"company":"customer";result.house=invoiceProject.billing_method==="fixed"?null:invoiceProject.house;}if(page==="villas"&&row.is_company_property)result.customer=null;if(endpoint.includes("work-entries"))result.ownership="customer";if(page==="workEntries"&&special){if(projectLoading||!projects.some(p=>String(p.id)===project))throw new Error(tr("Select an active project"));result.special_project=project;}return result;});if(isInvoice&&invoiceVillaGroup){if(invoiceProjectId||payload[0].ownership!=="customer")throw new Error("Grouped invoices require a normal customer invoice.");const body=new FormData();for(const [k,v] of Object.entries(payload[0]))if(v!==null)body.append(k,v);body.append("grouped_villa",invoiceVillaGroup);body.append("grouped_as_normal",String(lockedCommunalInvoice?false:groupedAsNormal));await apiRequest("/invoices/grouped/",{method:"POST",body});onClose();saveFeedbackSuccess(feedback);await onSaved();return;}if(page==="workEntries"&&wasGroup&&(!companions.length||companions.some(id=>!id)))throw new Error(tr("Select all group employees"));const team=page==="workEntries"&&wasGroup?[...new Set(companions)].filter(id=>id&&id!==String(payload[0].employee)):[];if(team.length>49)throw new Error(tr("Select at most 49 additional employees"));const groupEntries=[payload[0],...team.map(employee=>({...payload[0],employee}))];if(page==="workEntries"&&wasGroup&&hoursMode==="total"){const cents=Math.round(Number(payload[0].hours)*100);if(!Number.isSafeInteger(cents)||cents<groupEntries.length)throw new Error(tr("Enter at least 0.01 hours per employee"));const base=Math.floor(cents/groupEntries.length), remainder=cents%groupEntries.length;groupEntries.forEach((entry,i)=>{entry.hours=((base+(i<remainder?1:0))/100).toFixed(2);});}if(page==="workEntries"&&villaGroup){if(special||extra||more.length)throw new Error("Grouped villas support one regular job at a time.");if(flatPricing&&(flatFee===""||!Number.isFinite(Number(flatFee))||Number(flatFee)<0))throw new Error(tr("Enter a title and valid flat fee"));await apiRequest("/work-entries/batch/",{method:"POST",body:JSON.stringify({grouped_villa:Number(villaGroup),grouped_as_normal:lockedCommunal?false:groupedAsNormal,entries:groupEntries,...(flatPricing?{special_fee:flatFee}:{})})});onClose();saveFeedbackSuccess(feedback);await onSaved();return;}if(page==="workEntries"&&more.length){const jobs=[{...payload[0],fee:extra?extraFee:flatPricing?flatFee:"",title:extraTitle},...more.map(({flatPricing:rowSpecial,...r})=>({...r,fee:extra||rowSpecial?r.fee:"",employee:payload[0].employee,work_date:payload[0].work_date,ownership:"customer"}))].map(r=>{const {fee,title,...entry}=r;const entries=[entry,...team.map(employee=>({...entry,employee}))];if(hoursMode==="total"&&wasGroup){const cents=Math.round(Number(entry.hours)*100);if(!Number.isSafeInteger(cents)||cents<entries.length)throw Error(tr("Enter at least 0.01 hours per employee"));entries.forEach((v,i)=>v.hours=((Math.floor(cents/entries.length)+(i<cents%entries.length?1:0))/100).toFixed(2));}return extra?{kind:"extra",payload:{check:{house:r.house,check_date:r.work_date,title,description:r.description||"",flat_fee:fee},entries}}:{kind:"work",payload:fee!==""?{entries,special_fee:fee}:entries};});await apiRequest("/work-entries/multi-job/",{method:"POST",body:JSON.stringify({jobs})});onClose();saveFeedbackSuccess(feedback);await onSaved();return;}const requestEndpoint=extra&&page==="workEntries"?"/work-entries/extra-check/":team.length?"/work-entries/batch/":endpoint;let body;if(extra&&page==="workEntries"){if(!extraTitle.trim()||extraFee===""||!Number.isFinite(Number(extraFee))||Number(extraFee)<0)throw new Error(tr("Enter a title and valid flat fee"));body=JSON.stringify({check:{house:payload[0].house,check_date:payload[0].work_date,title:extraTitle.trim(),description:payload[0].description||"",flat_fee:extraFee},entries:groupEntries});}else if(flatPricing&&(page==="workEntries"||page==="groupedWork")){if(flatFee===""||!Number.isFinite(Number(flatFee))||Number(flatFee)<0)throw new Error(tr("Enter a title and valid flat fee"));body=JSON.stringify(page==="groupedWork"?{entries:payload,special_fee:flatFee}:team.length?{entries:groupEntries,special_fee:flatFee}:{...payload[0],is_special:true,special_fee:flatFee});}else if(team.length)body=JSON.stringify(groupEntries);else if(page==="groupedWork")body=JSON.stringify(payload);else if(fields.some(x=>x.type==="file")){body=new FormData();for(const [k,v] of Object.entries(payload[0]))if(v!==null)body.append(k,v);}else body=JSON.stringify(payload[0]);await apiRequest(requestEndpoint,{method:"POST",body});if(addMore){setRows([{...blank(),date:rows[0].date}]);}else onClose();saveFeedbackSuccess(feedback);await onSaved();}catch(e){setError(e.message);saveFeedbackError(feedback,e);}finally{setBusy(false);}}
+   setRows(old=>old.map((r,j)=>j!==i?r:{...r,[key]:value,...(key==="customer_ui"||key==="ownership"?{house:""}:{}),...(key==="is_company_property"?{customer:""}:{})}));}
+ async function submit(e){e.preventDefault();if(busy)return;const addMore=page==="companyGas"&&e.nativeEvent?.submitter?.value==="add-more";setBusy(true);setError("");const feedback=saveFeedbackStart();try{const payload=rows.map(row=>{const result={};for(const x of fields){if(x.key==="customer_ui"||(!visible(x,row)&&x.key!=="ownership"))continue;const v=row[x.key];if(v!==""&&v!==null)result[x.key]=v;}if(lockedCommunalInvoice)result.ownership="customer";else if(isInvoice&&row.ownership==="company")result.house=null;if(isInvoice&&invoiceProjectId){if(!invoiceProject||!["fixed","actual"].includes(invoiceProject.billing_method))throw new Error(tr("Select a valid construction project"));result.special_project=invoiceProject.id;result.project_cost_type=purchaseType;result.ownership=invoiceProject.billing_method==="fixed"?"company":"customer";result.house=invoiceProject.billing_method==="fixed"?null:invoiceProject.house;}if(page==="villas"&&row.is_company_property)result.customer=null;if(endpoint.includes("work-entries"))result.ownership="customer";if(page==="workEntries"&&special){if(projectLoading||!projects.some(p=>String(p.id)===project))throw new Error(tr("Select an active project"));result.special_project=project;}return result;});if(isInvoice&&invoiceVillaGroup){if(invoiceProjectId||payload[0].ownership!=="customer")throw new Error("Grouped invoices require a normal customer invoice.");const body=new FormData();for(const [k,v] of Object.entries(payload[0]))if(v!==null)body.append(k,v);body.append("grouped_villa",invoiceVillaGroup);body.append("grouped_as_normal",String(false));await apiRequest("/invoices/grouped/",{method:"POST",body});onClose();saveFeedbackSuccess(feedback);await onSaved();return;}if(page==="workEntries"&&wasGroup&&(!companions.length||companions.some(id=>!id)))throw new Error(tr("Select all group employees"));const team=page==="workEntries"&&wasGroup?[...new Set(companions)].filter(id=>id&&id!==String(payload[0].employee)):[];if(team.length>49)throw new Error(tr("Select at most 49 additional employees"));const groupEntries=[payload[0],...team.map(employee=>({...payload[0],employee}))];if(page==="workEntries"&&wasGroup&&hoursMode==="total"){const cents=Math.round(Number(payload[0].hours)*100);if(!Number.isSafeInteger(cents)||cents<groupEntries.length)throw new Error(tr("Enter at least 0.01 hours per employee"));const base=Math.floor(cents/groupEntries.length), remainder=cents%groupEntries.length;groupEntries.forEach((entry,i)=>{entry.hours=((base+(i<remainder?1:0))/100).toFixed(2);});}if(page==="workEntries"&&villaGroup){if(special||extra||more.length)throw new Error("Grouped villas support one regular job at a time.");if(flatPricing&&(flatFee===""||!Number.isFinite(Number(flatFee))||Number(flatFee)<0))throw new Error(tr("Enter a title and valid flat fee"));await apiRequest("/work-entries/batch/",{method:"POST",body:JSON.stringify({grouped_villa:Number(villaGroup),grouped_as_normal:false,entries:groupEntries,...(flatPricing?{special_fee:flatFee}:{})})});onClose();saveFeedbackSuccess(feedback);await onSaved();return;}if(page==="workEntries"&&more.length){const jobs=[{...payload[0],fee:extra?extraFee:flatPricing?flatFee:"",title:extraTitle},...more.map(({flatPricing:rowSpecial,...r})=>({...r,fee:extra||rowSpecial?r.fee:"",employee:payload[0].employee,work_date:payload[0].work_date,ownership:"customer"}))].map(r=>{const {fee,title,...entry}=r;const entries=[entry,...team.map(employee=>({...entry,employee}))];if(hoursMode==="total"&&wasGroup){const cents=Math.round(Number(entry.hours)*100);if(!Number.isSafeInteger(cents)||cents<entries.length)throw Error(tr("Enter at least 0.01 hours per employee"));entries.forEach((v,i)=>v.hours=((Math.floor(cents/entries.length)+(i<cents%entries.length?1:0))/100).toFixed(2));}return extra?{kind:"extra",payload:{check:{house:r.house,check_date:r.work_date,title,description:r.description||"",flat_fee:fee},entries}}:{kind:"work",payload:fee!==""?{entries,special_fee:fee}:entries};});await apiRequest("/work-entries/multi-job/",{method:"POST",body:JSON.stringify({jobs})});onClose();saveFeedbackSuccess(feedback);await onSaved();return;}const requestEndpoint=extra&&page==="workEntries"?"/work-entries/extra-check/":team.length?"/work-entries/batch/":endpoint;let body;if(extra&&page==="workEntries"){if(!extraTitle.trim()||extraFee===""||!Number.isFinite(Number(extraFee))||Number(extraFee)<0)throw new Error(tr("Enter a title and valid flat fee"));body=JSON.stringify({check:{house:payload[0].house,check_date:payload[0].work_date,title:extraTitle.trim(),description:payload[0].description||"",flat_fee:extraFee},entries:groupEntries});}else if(flatPricing&&(page==="workEntries"||page==="groupedWork")){if(flatFee===""||!Number.isFinite(Number(flatFee))||Number(flatFee)<0)throw new Error(tr("Enter a title and valid flat fee"));body=JSON.stringify(page==="groupedWork"?{entries:payload,special_fee:flatFee}:team.length?{entries:groupEntries,special_fee:flatFee}:{...payload[0],is_special:true,special_fee:flatFee});}else if(team.length)body=JSON.stringify(groupEntries);else if(page==="groupedWork")body=JSON.stringify(payload);else if(fields.some(x=>x.type==="file")){body=new FormData();for(const [k,v] of Object.entries(payload[0]))if(v!==null)body.append(k,v);}else body=JSON.stringify(payload[0]);await apiRequest(requestEndpoint,{method:"POST",body});if(addMore){setRows([{...blank(),date:rows[0].date}]);}else onClose();saveFeedbackSuccess(feedback);await onSaved();}catch(e){setError(e.message);saveFeedbackError(feedback,e);}finally{setBusy(false);}}
  const control={width:"100%",boxSizing:"border-box",padding:"11px 12px",border:"1px solid #d0d5dd",borderRadius:7,background:"white",color:"#172b3a",font:"inherit",minHeight:44};
  const label={display:"grid",gap:7,fontSize:13,fontWeight:600,color:"#344054",minWidth:0};
- return <section style={{maxWidth:1080,margin:"0 auto",display:"grid",gap:16}}><div><button className="refresh-button" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {tr("Back")}</button></div><div style={{border:"1px solid #dbe5e7",borderRadius:16,overflow:"hidden",background:"#f8fafb",boxShadow:"0 12px 36px #123b4612"}}><EntryHeader title={lockedCommunal?(lockedCommunalInvoice?(uiLanguage==="el"?"Προσθήκη κοινόχρηστου τιμολογίου":"Add communal invoice"):(uiLanguage==="el"?"Προσθήκη κοινόχρηστης εργασίας":"Add communal work"))+" — "+communalGroup.name:addModels[page]?.[1]||"Add record"}/><form onSubmit={submit} style={{padding:"clamp(16px,3vw,30px)"}}><fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>{rows.map((row,i)=><section key={i} style={{padding:24,background:"white",border:"1px solid #dfe7ea",borderRadius:16,marginBottom:16,boxShadow:"0 2px 8px #123b4608"}}>{page==="groupedWork"&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:16}}><strong>{tr("Work entry")} {i+1}</strong>{rows.length>1&&<button type="button" className="refresh-button" onClick={()=>setRows(r=>r.filter((_,j)=>j!==i))}>{tr("Remove")}</button>}</div>}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:20}}>{page==="workEntries"&&!lockedCommunal&&<div style={{...label,gridColumn:"1 / -1"}}>{tr("Work type")}<div style={{display:"flex",gap:10,flexWrap:"wrap"}}>{[["regular","Regular Work"],["construction","Construction Work"],["extra","Extra Check"]].filter(([key])=>key==="regular"||!cleaningDepartment(rows[0]?.employee)).map(([value,name])=><button key={name} type="button" aria-pressed={(extra?"extra":special?"construction":"regular")===value} className={(extra?"extra":special?"construction":"regular")===value?"primary-button":"refresh-button"} onClick={()=>{setMore([]);setVillaGroup("");setSpecial(value==="construction");setExtra(value==="extra");setProject("");setFlatPricing(false);setFlatFee("");}}>{tr(name)}</button>)}</div>{extra&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:20}}><label style={label}>{tr("Extra Check title")} *<input style={control} required maxLength={200} value={extraTitle} onChange={e=>setExtraTitle(e.target.value)}/></label><label style={label}>{tr("Flat customer charge (€)")} *<input style={control} required type="number" min="0" step="0.01" value={extraFee} onChange={e=>setExtraFee(e.target.value)}/><span>{tr("One fee for the entire check, including group work.")}</span></label></div>}{special&&<label style={label}>{tr("Construction project")} *<SearchableSelect className="h-11 w-full rounded-lg border border-teal-200 bg-white px-4 text-sm text-slate-700 focus:ring-2 focus:ring-teal-500/30" required value={project} disabled={!houseId||projectLoading} onChange={e=>setProject(e.target.value)}><option value="">{tr(projectLoading?"Loading...":"Select an active project")}</option>{projects.map(p=><option key={p.id} value={String(p.id)}>{p.title}</option>)}</SearchableSelect>{projectError&&<span role="alert">{projectError}</span>}{houseId&&!projectLoading&&!projectError&&!projects.length&&<span>{tr("No active construction projects for this villa.")}</span>}</label>}</div>}{isInvoice&&!lockedCommunalInvoice&&<div style={{...label,gridColumn:"1 / -1",border:"1px solid #dfe7ea",borderRadius:7,padding:16}}><label style={label}>{tr("Construction project")}<SearchableSelect style={control} value={invoiceProjectId} disabled={invoiceProjectLoading} onChange={e=>{setInvoiceProjectId(e.target.value);setInvoiceVillaGroup("");}}><option value="">{tr(invoiceProjectLoading?"Loading...":"Normal invoice (no project)")}</option>{invoiceProjects.map(p=><option key={p.id} value={String(p.id)}>{p.customer_name} — {p.house_name} — {p.title}{p.completed?` (${tr("Completed")})`:""}</option>)}</SearchableSelect></label>{invoiceProjectError&&<span role="alert">{invoiceProjectError}</span>}{invoiceProject&&<><span>{tr("Villa")}: {invoiceProject.house_name} · {tr("Ownership")}: {tr(invoiceProject.billing_method==="fixed"?"Company":"Customer")}</span><label style={label}>{tr("Purchase type")}<select style={control} value={purchaseType} onChange={e=>setPurchaseType(e.target.value)}>{[["materials","Materials"],["subcontractor","Subcontractor"],["other","Other direct cost"]].map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</select></label></>}</div>}{isInvoice&&!lockedCommunalInvoice&&row.ownership==="customer"&&!invoiceProjectId&&<label style={label}>{uiLanguage==="el"?"Ομάδα βιλών":"Grouped Villas"}<SearchableSelect style={control} value={invoiceVillaGroup} onChange={e=>{setInvoiceVillaGroup(e.target.value);setGroupedAsNormal(false);change(i,"customer_ui","");}}><option value="">{uiLanguage==="el"?"Μεμονωμένη βίλα":"Individual villa"}</option>{(data.groupedVillas||[]).map(g=><option key={g.id} value={String(g.id)}>{g.name}</option>)}</SearchableSelect>{invoiceVillaGroup&&<span>{uiLanguage==="el"?"Το συνολικό ποσό θα επιμεριστεί βάσει χιλιοστών.":"The total amount will be split by xiliosta."}</span>}</label>}{page==="workEntries"&&!lockedCommunal&&!special&&!extra&&<label style={label}>{uiLanguage==="el"?"Ομάδα βιλών":"Grouped Villas"}<SearchableSelect style={control} value={villaGroup} disabled={more.length>0} onChange={e=>{setVillaGroup(e.target.value);setGroupedAsNormal(false);change(i,"house","");}}><option value="">{uiLanguage==="el"?"Μεμονωμένη βίλα":"Individual villa"}</option>{(data.groupedVillas||[]).map(g=><option key={g.id} value={String(g.id)}>{g.name}</option>)}</SearchableSelect></label>}{(!lockedCommunal&&((isInvoice&&invoiceVillaGroup)||(page==="workEntries"&&villaGroup&&!special&&!extra)))&&<GroupedBillingChoice normal={groupedAsNormal} onChange={setGroupedAsNormal}/>}{fields.filter(x=>visible(x,row)).map(x=>{let options=x.key==="service"&&["workEntries","groupedWork"].includes(page)?opts(servicesFor(row.employee)):x.options||[];if(isInvoice&&x.key==="house")options=opts(villas.filter(v=>String(relationId(v.customer))===row.customer_ui));return <label key={x.key} style={{...label,...(["textarea","file"].includes(x.type)?{gridColumn:"1 / -1"}:{})}}>{tr(x.key==="hours"&&page==="workEntries"&&wasGroup&&hoursMode==="total"?"Total group hours":x.label)}{x.required?" *":""}{x.type==="select"?<SearchableSelect exactKind={["customer","customer_ui"].includes(x.key)?"customers":x.key==="house"?"villas":undefined} exactCustomer={isInvoice&&x.key==="house"?row.customer_ui:undefined} searchText={id=>["customer","customer_ui"].includes(x.key)?customerSearchText(data.customers.find(c=>String(c.id)===id),data):x.key==="house"?villaSearchText(data.villas.find(v=>String(v.id)===id),data):""} className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}><option value="">{tr("Select")}</option>{options.map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</SearchableSelect>:x.type==="textarea"?<textarea style={{...control,minHeight:90}} required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>:x.type==="checkbox"?<input type="checkbox" checked={!!row[x.key]} onChange={e=>change(i,x.key,e.target.checked)}/>:x.type==="file"?<div style={{display:"grid",justifyItems:"center",gap:10,padding:28,border:"1px dashed #80aaa4",borderRadius:10,background:"#f0f8f7",color:"#24564e"}}><UploadCloud size={38}/>{tr("Choose receipt")}<input type="file" accept={page==="companyGas"?".pdf":".pdf,image/*"} style={control} onChange={e=>change(i,x.key,e.target.files[0]||null)}/></div>:<input style={control} lang="en-GB" type={x.type} required={x.required} min={x.type==="number"?0:undefined} step={x.type==="number"?"0.01":undefined} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>}</label>})}{page==="workEntries"&&<div style={{...label,gridColumn:"1 / -1",border:"1px solid #dfe7ea",borderRadius:7,padding:16,background:"white",width:"100%",justifySelf:"stretch",boxSizing:"border-box"}}><label style={{display:"flex",alignItems:"center",gap:8}}><input type="checkbox" checked={wasGroup} onChange={e=>{setWasGroup(e.target.checked);if(e.target.checked)suggestGroup(row.employee);else{setSelectedGroup("");setCompanions([]);}}}/>{tr("Was group")}</label>{wasGroup&&<><label style={label}>{tr("Saved employee group")}<SearchableSelect value={selectedGroup} onChange={e=>applyGroup(matchingGroups(row.employee).find(g=>String(g.id)===e.target.value),row.employee)}><option value="">{tr("Manual selection")}</option>{matchingGroups(row.employee).map(g=><option key={g.id} value={String(g.id)}>{g.name}</option>)}</SearchableSelect></label><div className="flex flex-wrap gap-2">{[["individual","Hours per employee"],["total","Total group hours"]].map(([mode,label])=><button key={mode} type="button" aria-pressed={hoursMode===mode} className={hoursMode===mode?"primary-button":"rounded-lg border border-teal-200 bg-white px-3 py-2 text-sm text-teal-800"} onClick={()=>setHoursMode(mode)}>{tr(label)}</button>)}</div>{companions.map((id,j)=><div key={j} style={{display:"flex",alignItems:"center",gap:6}}><GroupEmployeePicker value={id} options={employees.filter(e=>String(e.id)!==String(row.employee)&&!companions.some((v,k)=>k!==j&&v===String(e.id)))} onChange={v=>setCompanions(old=>old.map((x,k)=>k===j?v:x))}/><button type="button" style={{background:"white",color:"#344054",border:"1px solid #d0d5dd",borderRadius:6,padding:"7px 10px",width:"fit-content",maxWidth:"100%",cursor:"pointer",font:"inherit"}} onClick={()=>setCompanions(old=>old.filter((_,k)=>k!==j))}>{tr("Remove")}</button></div>)}<button type="button" style={{background:"white",color:"#344054",border:"1px solid #d0d5dd",borderRadius:6,padding:"7px 10px",width:"fit-content",maxWidth:"100%",cursor:"pointer",font:"inherit"}} disabled={!row.employee||companions.length>=49} onClick={()=>setCompanions(old=>[...old,""])}>+ {tr("Add another employee to group")}</button><span>{tr("Employees")}: {row.employee?1+companions.filter(Boolean).length:0} · {tr("Total labour hours")}: {row.employee?Number(((Number(row.hours)||0)*(hoursMode==="total"?1:1+companions.filter(Boolean).length)).toFixed(2)):0}{hoursMode==="total"&&row.employee&&(()=>{const n=1+companions.filter(Boolean).length,c=Math.round((Number(row.hours)||0)*100),b=Math.floor(c/n),r=c%n;return ` · ${tr("Hours per employee")}: ${r?`${(b/100).toFixed(2)}–${((b+1)/100).toFixed(2)}`:(b/100).toFixed(2)}`;})()}</span></>}</div>}</div></section>)}{page==="groupedWork"&&<button type="button" className="refresh-button" disabled={rows.length>=50} onClick={()=>setRows(r=>[...r,blank()])}>+ {tr("Add row")}</button>}{((page==="workEntries"&&!special&&!extra)||page==="groupedWork")&&<div className="my-4"><RegistrationPricing checked={flatPricing} onChange={e=>setFlatPricing(e.target.checked)}><label style={label}>{tr("Agreed flat fee")} (€) *<input style={control} type="number" min="0" max="99999999.99" step="0.01" required value={flatFee} onChange={e=>setFlatFee(e.target.value)}/></label></RegistrationPricing></div>}{page==="workEntries"&&!special&&!villaGroup&&<><div className="space-y-4">{more.map((r,i)=><section key={i} className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"><div className="mb-5 flex items-center justify-between gap-3 border-b border-slate-100 pb-4"><strong className="flex items-center gap-3 text-sm text-slate-800"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 font-bold text-teal-700">{String(i+2).padStart(2,"0")}</span>{tr(extra?"Extra Check":"Work entry")}</strong><button type="button" className="refresh-button" onClick={()=>setMore(old=>old.filter((_,j)=>j!==i))}>{tr("Remove")}</button></div><div className="grid gap-5 md:grid-cols-2">{!extra&&<RegistrationPricing checked={!!r.flatPricing} onChange={e=>setMore(old=>old.map((v,j)=>j===i?{...v,flatPricing:e.target.checked,fee:e.target.checked?v.fee:""}:v))}/>}{[...work.filter(x=>["house","hours","description",...(!extra?["service"]:[])].includes(x.key)),...(extra?[txt("title","Extra Check title",true)]:[]),...((extra||r.flatPricing)?[num("fee",extra?"Flat customer charge (€)":"Agreed flat fee", "",true)]:[])].map(x=><label key={x.key} style={label}>{tr(x.label)}{x.type==="select"?<SearchableSelect exactKind={x.key==="house"?"villas":undefined} style={control} required value={r[x.key]} onChange={e=>setMore(old=>old.map((v,j)=>j===i?{...v,[x.key]:e.target.value}:v))}><option value="">{tr("Select")}</option>{(x.key==="service"?opts(servicesFor(rows[0].employee)):x.options).map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</SearchableSelect>:x.type==="textarea"?<textarea style={control} value={r[x.key]} onChange={e=>setMore(old=>old.map((v,j)=>j===i?{...v,[x.key]:e.target.value}:v))}/>:<input style={control} type={x.type} required={x.required} min={x.key==="hours"?"0.01":"0"} step="0.01" value={r[x.key]} onChange={e=>setMore(old=>old.map((v,j)=>j===i?{...v,[x.key]:e.target.value}:v))}/>}</label>)}</div></section>)}</div><button type="button" className="my-4 flex w-full items-center justify-center rounded-xl border-2 border-dashed border-teal-300 bg-teal-50 px-4 py-4 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-50" disabled={more.length>=49} onClick={()=>setMore(old=>[...old,{house:"",service:old.at(-1)?.service||rows[0].service,hours:"",description:"",fee:"",title:""}])}>+ {tr("Add more entries")}</button></>}{page==="programs"&&<p className="text-sm text-slate-600">{tr("Seasonal programs must not overlap in billing months.")}</p>}{(error)&&<p role="alert" style={{padding:16,background:"#fee2e2",color:"#991b1b",borderRadius:10}}>{error}</p>}<div style={{display:"flex",justifyContent:"flex-end",flexWrap:"wrap",gap:12,marginTop:24,paddingTop:20,borderTop:"1px solid #dfe7ea"}}><button type="button" className="refresh-button" onClick={onClose}>{tr("Cancel")}</button><button type="submit" className="primary-button" disabled={busy} style={{background:"#24564e",color:"white",padding:"11px 22px",borderRadius:7}}><CheckCircle2 size={18}/> {tr(busy?"Saving...":"Save record")}</button>{page==="companyGas"&&<button type="submit" value="add-more" className="rounded-lg border border-teal-700 bg-white px-5 py-3 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 disabled:opacity-50" disabled={busy}>{uiLanguage==="el"?"Αποθήκευση και προσθήκη άλλης":"Save and add more"}</button>}</div></fieldset></form></div></section>;
-}
-
-function GroupedBillingChoice({normal,onChange}) {
-  const t=(en,el)=>uiLanguage==="el"?el:en;
-  return <div className="col-span-full rounded-xl border border-teal-200 bg-teal-50/50 p-3 sm:p-4">
-    <p className="mb-2 text-sm font-bold text-teal-950">{t("Billing type","Τύπος χρέωσης")}</p>
-    <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label={t("Group billing type","Τύπος χρέωσης ομάδας")}>
-      {[[false,t("Communal bill","Κοινόχρηστα"),t("Separate plot bill","Ξεχωριστός λογαριασμός οικοπέδου")],[true,t("Normal bill","Κανονική χρέωση"),t("Individual customer statements","Κανονικές καρτέλες πελατών")]].map(([value,label,detail])=><button type="button" key={String(value)} aria-pressed={normal===value} onClick={()=>onChange(value)} className={"rounded-lg border px-3 py-3 text-left transition "+(normal===value?"border-teal-600 bg-teal-100 ring-1 ring-teal-600":"border-slate-200 bg-white hover:border-teal-400")}><strong className="block text-sm text-slate-900">{label}</strong><span className="mt-1 block text-xs text-slate-600">{detail}</span></button>)}
-    </div>
-  </div>;
+ return <section style={{maxWidth:1080,margin:"0 auto",display:"grid",gap:16}}><div><button className="refresh-button" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {tr("Back")}</button></div><div style={{border:"1px solid #dbe5e7",borderRadius:16,overflow:"hidden",background:"#f8fafb",boxShadow:"0 12px 36px #123b4612"}}><EntryHeader title={lockedCommunal?(lockedCommunalInvoice?(uiLanguage==="el"?"Προσθήκη κοινόχρηστου τιμολογίου":"Add communal invoice"):(uiLanguage==="el"?"Προσθήκη κοινόχρηστης εργασίας":"Add communal work"))+" — "+communalGroup.name:addModels[page]?.[1]||"Add record"}/><form onSubmit={submit} style={{padding:"clamp(16px,3vw,30px)"}}><fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>{rows.map((row,i)=><section key={i} style={{padding:24,background:"white",border:"1px solid #dfe7ea",borderRadius:16,marginBottom:16,boxShadow:"0 2px 8px #123b4608"}}>{page==="groupedWork"&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:16}}><strong>{tr("Work entry")} {i+1}</strong>{rows.length>1&&<button type="button" className="refresh-button" onClick={()=>setRows(r=>r.filter((_,j)=>j!==i))}>{tr("Remove")}</button>}</div>}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:20}}>{page==="workEntries"&&!lockedCommunal&&<div style={{...label,gridColumn:"1 / -1"}}>{tr("Work type")}<div style={{display:"flex",gap:10,flexWrap:"wrap"}}>{[["regular","Regular Work"],["construction","Construction Work"],["extra","Extra Check"]].filter(([key])=>key==="regular"||!cleaningDepartment(rows[0]?.employee)).map(([value,name])=><button key={name} type="button" aria-pressed={(extra?"extra":special?"construction":"regular")===value} className={(extra?"extra":special?"construction":"regular")===value?"primary-button":"refresh-button"} onClick={()=>{setMore([]);setSpecial(value==="construction");setExtra(value==="extra");setProject("");setFlatPricing(false);setFlatFee("");}}>{tr(name)}</button>)}</div>{extra&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:20}}><label style={label}>{tr("Extra Check title")} *<input style={control} required maxLength={200} value={extraTitle} onChange={e=>setExtraTitle(e.target.value)}/></label><label style={label}>{tr("Flat customer charge (€)")} *<input style={control} required type="number" min="0" step="0.01" value={extraFee} onChange={e=>setExtraFee(e.target.value)}/><span>{tr("One fee for the entire check, including group work.")}</span></label></div>}{special&&<label style={label}>{tr("Construction project")} *<SearchableSelect className="h-11 w-full rounded-lg border border-teal-200 bg-white px-4 text-sm text-slate-700 focus:ring-2 focus:ring-teal-500/30" required value={project} disabled={!houseId||projectLoading} onChange={e=>setProject(e.target.value)}><option value="">{tr(projectLoading?"Loading...":"Select an active project")}</option>{projects.map(p=><option key={p.id} value={String(p.id)}>{p.title}</option>)}</SearchableSelect>{projectError&&<span role="alert">{projectError}</span>}{houseId&&!projectLoading&&!projectError&&!projects.length&&<span>{tr("No active construction projects for this villa.")}</span>}</label>}</div>}{isInvoice&&!lockedCommunalInvoice&&<div style={{...label,gridColumn:"1 / -1",border:"1px solid #dfe7ea",borderRadius:7,padding:16}}><label style={label}>{tr("Construction project")}<SearchableSelect style={control} value={invoiceProjectId} disabled={invoiceProjectLoading} onChange={e=>{setInvoiceProjectId(e.target.value);}}><option value="">{tr(invoiceProjectLoading?"Loading...":"Normal invoice (no project)")}</option>{invoiceProjects.map(p=><option key={p.id} value={String(p.id)}>{p.customer_name} — {p.house_name} — {p.title}{p.completed?` (${tr("Completed")})`:""}</option>)}</SearchableSelect></label>{invoiceProjectError&&<span role="alert">{invoiceProjectError}</span>}{invoiceProject&&<><span>{tr("Villa")}: {invoiceProject.house_name} · {tr("Ownership")}: {tr(invoiceProject.billing_method==="fixed"?"Company":"Customer")}</span><label style={label}>{tr("Purchase type")}<select style={control} value={purchaseType} onChange={e=>setPurchaseType(e.target.value)}>{[["materials","Materials"],["subcontractor","Subcontractor"],["other","Other direct cost"]].map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</select></label></>}</div>}{fields.filter(x=>visible(x,row)).map(x=>{let options=x.key==="service"&&["workEntries","groupedWork"].includes(page)?opts(servicesFor(row.employee)):x.options||[];if(isInvoice&&x.key==="house")options=opts(villas.filter(v=>String(relationId(v.customer))===row.customer_ui));return <label key={x.key} style={{...label,...(["textarea","file"].includes(x.type)?{gridColumn:"1 / -1"}:{})}}>{tr(x.key==="hours"&&page==="workEntries"&&wasGroup&&hoursMode==="total"?"Total group hours":x.label)}{x.required?" *":""}{x.type==="select"?<SearchableSelect exactKind={["customer","customer_ui"].includes(x.key)?"customers":x.key==="house"?"villas":undefined} exactCustomer={isInvoice&&x.key==="house"?row.customer_ui:undefined} searchText={id=>["customer","customer_ui"].includes(x.key)?customerSearchText(data.customers.find(c=>String(c.id)===id),data):x.key==="house"?villaSearchText(data.villas.find(v=>String(v.id)===id),data):""} className="h-11 min-w-0 cursor-pointer rounded-lg border border-teal-200 bg-white px-4 pr-8 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-teal-500 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:cursor-not-allowed disabled:opacity-60 w-full" required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}><option value="">{tr("Select")}</option>{options.map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</SearchableSelect>:x.type==="textarea"?<textarea style={{...control,minHeight:90}} required={x.required} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>:x.type==="checkbox"?<input type="checkbox" checked={!!row[x.key]} onChange={e=>change(i,x.key,e.target.checked)}/>:x.type==="file"?<div style={{display:"grid",justifyItems:"center",gap:10,padding:28,border:"1px dashed #80aaa4",borderRadius:10,background:"#f0f8f7",color:"#24564e"}}><UploadCloud size={38}/>{tr("Choose receipt")}<input type="file" accept={page==="companyGas"?".pdf":".pdf,image/*"} style={control} onChange={e=>change(i,x.key,e.target.files[0]||null)}/></div>:<input style={control} lang="en-GB" type={x.type} required={x.required} min={x.type==="number"?0:undefined} step={x.type==="number"?"0.01":undefined} value={row[x.key]} onChange={e=>change(i,x.key,e.target.value)}/>}</label>})}{page==="workEntries"&&<div style={{...label,gridColumn:"1 / -1",border:"1px solid #dfe7ea",borderRadius:7,padding:16,background:"white",width:"100%",justifySelf:"stretch",boxSizing:"border-box"}}><label style={{display:"flex",alignItems:"center",gap:8}}><input type="checkbox" checked={wasGroup} onChange={e=>{setWasGroup(e.target.checked);if(e.target.checked)suggestGroup(row.employee);else{setSelectedGroup("");setCompanions([]);}}}/>{tr("Was group")}</label>{wasGroup&&<><label style={label}>{tr("Saved employee group")}<SearchableSelect value={selectedGroup} onChange={e=>applyGroup(matchingGroups(row.employee).find(g=>String(g.id)===e.target.value),row.employee)}><option value="">{tr("Manual selection")}</option>{matchingGroups(row.employee).map(g=><option key={g.id} value={String(g.id)}>{g.name}</option>)}</SearchableSelect></label><div className="flex flex-wrap gap-2">{[["individual","Hours per employee"],["total","Total group hours"]].map(([mode,label])=><button key={mode} type="button" aria-pressed={hoursMode===mode} className={hoursMode===mode?"primary-button":"rounded-lg border border-teal-200 bg-white px-3 py-2 text-sm text-teal-800"} onClick={()=>setHoursMode(mode)}>{tr(label)}</button>)}</div>{companions.map((id,j)=><div key={j} style={{display:"flex",alignItems:"center",gap:6}}><GroupEmployeePicker value={id} options={employees.filter(e=>String(e.id)!==String(row.employee)&&!companions.some((v,k)=>k!==j&&v===String(e.id)))} onChange={v=>setCompanions(old=>old.map((x,k)=>k===j?v:x))}/><button type="button" style={{background:"white",color:"#344054",border:"1px solid #d0d5dd",borderRadius:6,padding:"7px 10px",width:"fit-content",maxWidth:"100%",cursor:"pointer",font:"inherit"}} onClick={()=>setCompanions(old=>old.filter((_,k)=>k!==j))}>{tr("Remove")}</button></div>)}<button type="button" style={{background:"white",color:"#344054",border:"1px solid #d0d5dd",borderRadius:6,padding:"7px 10px",width:"fit-content",maxWidth:"100%",cursor:"pointer",font:"inherit"}} disabled={!row.employee||companions.length>=49} onClick={()=>setCompanions(old=>[...old,""])}>+ {tr("Add another employee to group")}</button><span>{tr("Employees")}: {row.employee?1+companions.filter(Boolean).length:0} · {tr("Total labour hours")}: {row.employee?Number(((Number(row.hours)||0)*(hoursMode==="total"?1:1+companions.filter(Boolean).length)).toFixed(2)):0}{hoursMode==="total"&&row.employee&&(()=>{const n=1+companions.filter(Boolean).length,c=Math.round((Number(row.hours)||0)*100),b=Math.floor(c/n),r=c%n;return ` · ${tr("Hours per employee")}: ${r?`${(b/100).toFixed(2)}–${((b+1)/100).toFixed(2)}`:(b/100).toFixed(2)}`;})()}</span></>}</div>}</div></section>)}{page==="groupedWork"&&<button type="button" className="refresh-button" disabled={rows.length>=50} onClick={()=>setRows(r=>[...r,blank()])}>+ {tr("Add row")}</button>}{((page==="workEntries"&&!special&&!extra)||page==="groupedWork")&&<div className="my-4"><RegistrationPricing checked={flatPricing} onChange={e=>setFlatPricing(e.target.checked)}><label style={label}>{tr("Agreed flat fee")} (€) *<input style={control} type="number" min="0" max="99999999.99" step="0.01" required value={flatFee} onChange={e=>setFlatFee(e.target.value)}/></label></RegistrationPricing></div>}{page==="workEntries"&&!special&&!villaGroup&&<><div className="space-y-4">{more.map((r,i)=><section key={i} className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"><div className="mb-5 flex items-center justify-between gap-3 border-b border-slate-100 pb-4"><strong className="flex items-center gap-3 text-sm text-slate-800"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 font-bold text-teal-700">{String(i+2).padStart(2,"0")}</span>{tr(extra?"Extra Check":"Work entry")}</strong><button type="button" className="refresh-button" onClick={()=>setMore(old=>old.filter((_,j)=>j!==i))}>{tr("Remove")}</button></div><div className="grid gap-5 md:grid-cols-2">{!extra&&<RegistrationPricing checked={!!r.flatPricing} onChange={e=>setMore(old=>old.map((v,j)=>j===i?{...v,flatPricing:e.target.checked,fee:e.target.checked?v.fee:""}:v))}/>}{[...work.filter(x=>["house","hours","description",...(!extra?["service"]:[])].includes(x.key)),...(extra?[txt("title","Extra Check title",true)]:[]),...((extra||r.flatPricing)?[num("fee",extra?"Flat customer charge (€)":"Agreed flat fee", "",true)]:[])].map(x=><label key={x.key} style={label}>{tr(x.label)}{x.type==="select"?<SearchableSelect exactKind={x.key==="house"?"villas":undefined} style={control} required value={r[x.key]} onChange={e=>setMore(old=>old.map((v,j)=>j===i?{...v,[x.key]:e.target.value}:v))}><option value="">{tr("Select")}</option>{(x.key==="service"?opts(servicesFor(rows[0].employee)):x.options).map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</SearchableSelect>:x.type==="textarea"?<textarea style={control} value={r[x.key]} onChange={e=>setMore(old=>old.map((v,j)=>j===i?{...v,[x.key]:e.target.value}:v))}/>:<input style={control} type={x.type} required={x.required} min={x.key==="hours"?"0.01":"0"} step="0.01" value={r[x.key]} onChange={e=>setMore(old=>old.map((v,j)=>j===i?{...v,[x.key]:e.target.value}:v))}/>}</label>)}</div></section>)}</div><button type="button" className="my-4 flex w-full items-center justify-center rounded-xl border-2 border-dashed border-teal-300 bg-teal-50 px-4 py-4 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-50" disabled={more.length>=49} onClick={()=>setMore(old=>[...old,{house:"",service:old.at(-1)?.service||rows[0].service,hours:"",description:"",fee:"",title:""}])}>+ {tr("Add more entries")}</button></>}{page==="programs"&&<p className="text-sm text-slate-600">{tr("Seasonal programs must not overlap in billing months.")}</p>}{(error)&&<p role="alert" style={{padding:16,background:"#fee2e2",color:"#991b1b",borderRadius:10}}>{error}</p>}<div style={{display:"flex",justifyContent:"flex-end",flexWrap:"wrap",gap:12,marginTop:24,paddingTop:20,borderTop:"1px solid #dfe7ea"}}><button type="button" className="refresh-button" onClick={onClose}>{tr("Cancel")}</button><button type="submit" className="primary-button" disabled={busy} style={{background:"#24564e",color:"white",padding:"11px 22px",borderRadius:7}}><CheckCircle2 size={18}/> {tr(busy?"Saving...":"Save record")}</button>{page==="companyGas"&&<button type="submit" value="add-more" className="rounded-lg border border-teal-700 bg-white px-5 py-3 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 disabled:opacity-50" disabled={busy}>{uiLanguage==="el"?"Αποθήκευση και προσθήκη άλλης":"Save and add more"}</button>}</div></fieldset></form></div></section>;
 }
 
 function RegistrationPricing({checked,onChange,children}) {
@@ -2744,6 +2734,7 @@ function PaymentsAnalytics({ kind, data, onRefresh, paymentsReady, apiRequest })
 
 // Invoices have no invoice-level settlement link. Paid/unpaid is supplier-account level.
 function InvoiceAnalytics({ data, onRefresh, paymentsReady, ownership, apiRequest, loadAll, token }) {
+  const [utilities,setUtilities]=useState(false);
   const [search, setSearch] = useState("");
   const [customerFilter, setCustomerFilter] = useState("");
   const [page, setPage] = useState(1);
@@ -2825,8 +2816,10 @@ function InvoiceAnalytics({ data, onRefresh, paymentsReady, ownership, apiReques
     <div className="welcome-row">
       <div><p className="eyebrow">{tr("SUPPLIER INVOICE ANALYTICS")}</p><h1>{tr(ownership === "company" ? "Company Invoices" : ownership === "customer" ? "Customer Invoices" : "All Invoices")}</h1>
         <p className="muted">{tr("Invoice totals, departmental costs, supplier balances and individual charts.")}</p></div>
-      <div className="pk-invoice-actions"><AddRecord page={ownership === "company" ? "companyInvoices" : "invoices"}/>{!ownership && <InvoiceWorkspaceButton/>}</div>
+      <div className="pk-invoice-actions"><AddRecord page={ownership === "company" ? "companyInvoices" : "invoices"}/>{!ownership && <><InvoiceWorkspaceButton/>
+        <button type="button" className="primary-button" aria-expanded={utilities} onClick={()=>setUtilities(v=>!v)}>{uiLanguage==="el"?"Προσθήκη λογαριασμού":"Add utility bill"}</button></>}</div>
     </div>
+    {!ownership&&utilities&&<VillaUtilityPanel data={data} apiRequest={apiRequest}/>}
     <div className="stats-grid">
       <StatCard label={tr("Total invoiced")} value={money(invoices.reduce((sum, r) => sum + number(r.amount), 0))} detail={tr("All invoice records")} icon={FileText}/>
       <StatCard label={tr("Supplier payments")} value={money(paid)} detail={tr("Recorded through today")} icon={Wallet}/>
@@ -4187,9 +4180,166 @@ function CompanyGasPage({ token, employees, apiRequest }) {
   </>;
 }
 
+// One observation per purchased receipt line. The weighted cost uses the same
+// totals and received units as average_purchase_cost in material_billing.py.
+function stockPricing(receipts,draft,cutoff){
+  const products=new Map();
+  function add(id,qty,pack,total,opening,incoming){
+    const units=Number(qty)*Number(pack);
+    if(!id||!(units>0)||!Number.isFinite(total))return;
+    const key=String(id);
+    const p=products.get(key)||{units:0,value:0,added:0,costs:[]};
+    p.units+=units;p.value+=total;
+    if(incoming)p.added+=units;
+    if(!opening)p.costs.push(total/units);
+    products.set(key,p);
+  }
+  for(const r of receipts)if(r.date<=cutoff)add(r.product,r.quantity,r.units,Number(r.total),r.opening,false);
+  for(const r of draft)if(r.price!=='')add(r.product,r.quantity,r.units,stockLineTotal(r),false,true);
+  for(const p of products.values()){
+    const sorted=p.costs.sort((a,b)=>a-b), n=sorted.length;
+    p.median=n?(sorted[Math.floor((n-1)/2)]+sorted[Math.floor(n/2)])/2:null;
+    p.average=p.value/p.units;
+  }
+  return products;
+}
+
+function stockLineTotal(row){
+  // StorageReceipt.net_total rounds the package cost times quantity half-even.
+  const a=Math.round(Number(row.quantity)*1000), b=Math.round(Number(row.price)*10000);
+  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))return NaN;
+  const raw=BigInt(a)*BigInt(b), cents=raw/100000n, rest=raw%100000n;
+  return Number(cents+((rest>50000n||(rest===50000n&&cents%2n===1n))?1n:0n))/100;
+}
+function stockEuro(value){
+  return value==null||!Number.isFinite(value)?'—':value.toLocaleString(uiLanguage==='el'?'el-GR':'en-IE',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:4});
+}
+
+function StockScanReview({info,setInfo,rows,setRows,products,receipts,supplier,date,today,save,disabled,t,blank}){
+  const [markup,setMarkup]=useState('');
+  const [accepted,setAccepted]=useState(false);
+  const [override,setOverride]=useState(false);
+  useEffect(()=>{setAccepted(false);setOverride(false)},[rows,info,supplier,date]);
+  const available=products.filter(p=>p.active);
+  const before=stockPricing(receipts,[],today),after=stockPricing(receipts,rows,today);
+  const total=rows.reduce((s,r)=>s+stockLineTotal(r),0);
+  const different=Math.round(total*100)!==Math.round(Number(info.total)*100);
+  const invalid=rows.filter(r=>!r.product||!(Number(r.quantity)>0)||!(Number(r.units)>0)||r.price===''||!(Number(r.price)>=0)).length;
+  const ready=!disabled&&supplier&&date&&date<=today&&/^\d{4,8}$/.test(info.number)&&rows.length>0&&!invalid&&Number.isFinite(total)&&(!different||override)&&accepted;
+  const control="mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-teal-500";
+  function change(index,patch){
+    setRows(old=>old.map((r,j)=>{
+      if(j!==index)return r;
+      const next={...r,...patch};
+      if('product' in patch)next.units=String(available.find(p=>String(p.id)===next.product)?.package_size||1);
+      if('net' in patch||'vat' in patch||('quantity' in patch&&next.net!=='')){
+        const q=Number(next.quantity);
+        next.price=q>0&&next.net!==''&&Number(next.net)>=0?
+          (Math.round(q*Number(next.net)*100+1e-7)*(100+Number(next.vat))/10000/q).toFixed(4):'';
+      }
+      if('price' in patch)next.net='';
+      return next;
+    }));
+  }
+  function num(i,r,key,label,step){
+    return <label className="min-w-0 text-xs font-semibold text-slate-600">{label}
+      <input className={control} type="number" step={step} min="0" value={r[key]??''} onChange={e=>change(i,{[key]:e.target.value})}/>
+    </label>;
+  }
+  return <section className="grid min-w-0 gap-4">
+    <div className="grid items-end gap-3 rounded-xl bg-slate-100 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+      <label>{t("Invoice number","Αριθμός τιμολογίου")}<input className={control} value={info.number} onChange={e=>setInfo({...info,number:e.target.value})}/></label>
+      <div>{t("Scanned total","Σύνολο τιμολογίου")}<strong className="block text-lg">{stockEuro(Number(info.total))}</strong></div>
+      <div>{t("Delivery total","Αξία παραλαβής")}<strong className="block text-lg text-teal-900">{stockEuro(total)}</strong></div>
+      <label>{t("Try markup on cost (%)","Προσαύξηση κόστους (%)")}<input className={control} type="number" min="0" placeholder="%" value={markup} onChange={e=>setMarkup(e.target.value)}/></label>
+    </div>
+    <p className="text-sm text-slate-600">{t("Compare unit costs including VAT. The median uses one price per purchase line. The sale estimate uses the weighted average and your markup. It is not saved.","Τιμές ανά μονάδα με ΦΠΑ. Η διάμεσος υπολογίζεται ανά γραμμή αγοράς. Η ενδεικτική τιμή πώλησης βασίζεται στο μέσο σταθμικό κόστος και την προσαύξηση. Δεν αποθηκεύεται.")}</p>
+    {rows.map((r,i)=>{
+      const p=available.find(x=>String(x.id)===r.product);
+      const old=before.get(r.product),next=after.get(r.product);
+      return <article key={i} className={'grid min-w-0 gap-3 rounded-xl border p-4 '+(p?'border-teal-200 bg-white':'border-amber-300 bg-amber-50')}>
+        <div className="flex items-center justify-between gap-2 text-sm font-semibold">
+          <span>{i+1} · {r.source?.code||t("Manual row","Νέα γραμμή")} · {stockEuro(stockLineTotal(r))}</span>
+          <button type="button" className="text-rose-700" disabled={rows.length===1} onClick={()=>setRows(old=>old.filter((_,j)=>j!==i))}>{t("Remove","Αφαίρεση")}</button>
+        </div>
+        <div className="grid min-w-0 items-center gap-3 md:grid-cols-2">
+          <div>{r.source&&<><img className="w-full max-w-md rounded border bg-white" src={"data:image/png;base64,"+r.source.preview} alt={r.source.code}/>
+          <div className="mt-1 text-xs text-slate-500">OCR · {r.source.quantity} × €{r.source.net_price} + {r.source.vat}%</div></>}</div>
+          <label className="min-w-0 text-sm font-semibold">{p?t("Product","Προϊόν"):t("Select the matching product","Επιλέξτε το αντίστοιχο προϊόν")}
+            <SearchableSelect className={control} value={r.product} onChange={e=>change(i,{product:e.target.value})}><option value="">—</option>{available.map(x=><option key={x.id} value={String(x.id)}>{x.name}</option>)}</SearchableSelect>
+          </label>
+        </div>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          {num(i,r,'quantity',t("Packages","Συσκευασίες"),'.001')}
+          {num(i,r,'units',t("Units / pack","Τεμάχια / συσκ."),'.001')}
+          {num(i,r,'net',t("Net / pack","Καθαρή τιμή / συσκ."),'.0001')}
+          <label className="text-xs font-semibold text-slate-600">{t("VAT","ΦΠΑ")}<select className={control} value={r.vat} onChange={e=>change(i,{vat:e.target.value})}>{[0,6,13,24].map(v=><option key={v} value={v}>{v}%</option>)}</select></label>
+          {num(i,r,'price',t("With VAT / pack","Με ΦΠΑ / συσκ."),'.0001')}
+        </div>
+        {p&&next&&<div className="grid grid-cols-2 gap-3 rounded-lg bg-teal-50 p-3 text-xs text-teal-900 lg:grid-cols-4">
+          {[[t("Stock","Απόθεμα"),Number(p.stock)+' → '+Number((Number(p.stock)+next.added).toFixed(6))],
+            [t("Median / unit","Διάμεσος / μον."),stockEuro(old?.median)+' → '+stockEuro(next.median)],
+            [t("Weighted cost / unit","Μέσο σταθμικό / μον."),stockEuro(old?.average)+' → '+stockEuro(next.average)],
+            [t("Estimated sale / unit","Ενδεικτική πώληση / μον."),markup!==''&&Number(markup)>=0?stockEuro(Math.round(next.average*(100+Number(markup)))/100):'—']
+          ].map(([label,value])=><div key={label}>{label}<strong className="mt-1 block text-sm tabular-nums">{value}</strong></div>)}
+        </div>}
+      </article>
+    })}
+    <button type="button" className="rounded-xl border border-dashed border-teal-500 p-3 font-semibold text-teal-800" onClick={()=>setRows(old=>[...old,{...blank(),net:''}])}>+ {t("Add product row","Προσθήκη γραμμής")}</button>
+    <div className="grid gap-3 rounded-xl bg-slate-900 p-5 text-sm text-white">
+      {!!invalid&&<strong className="text-amber-300">{t("Rows requiring review","Γραμμές για έλεγχο")} · {invalid}</strong>}
+      {different&&<label className="text-amber-300"><input type="checkbox" checked={override} onChange={e=>setOverride(e.target.checked)}/> {t("I checked the difference from the invoice","Έλεγξα τη διαφορά από το τιμολόγιο")} ({stockEuro(total-Number(info.total))})</label>}
+      <label><input type="checkbox" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/> {t("I checked products, quantities and prices.","Έλεγξα τα προϊόντα, τις ποσότητες και τις τιμές.")}</label>
+      <button type="button" className="rounded-lg bg-teal-600 p-3 font-bold text-white disabled:opacity-40" disabled={!ready} onClick={()=>save({action:'receive',supplier,date,scan_number:info.number,rows:rows.map(({product,quantity,units,price})=>({product,quantity,units,price}))})}>
+        {t("Confirm and update stock","Επιβεβαίωση και ενημέρωση αποθήκης")} · {stockEuro(total)}
+      </button>
+    </div>
+  </section>;
+}
+
 function StorageManager({data, apiRequest, onRefresh}) {
   const [db,setDb]=useState(null), [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const [tab,setTab]=useState('Storage Overview'), [cat,setCat]=useState(''), [search,setSearch]=useState('');
+  const [scanInfo,setScanInfo]=useState(null);
+  const [stockFile,setStockFile]=useState(null);
+  const [pageCount,setPageCount]=useState(1);
+  const [stockPage,setStockPage]=useState(1);
+  async function readStock(file=null){
+    if(busy)return;
+    if(rows.some(r=>r.product||r.price!==""||r.category)&&!window.confirm(t("Replace the current delivery draft?","Αντικατάσταση της τρέχουσας παραλαβής;")))return;
+    setBusy(true);setError("");
+    try{
+      let page=1;
+      if(!file){
+        const pairing=localStorage.getItem("pk.scanner.pairing")||window.prompt(t("Scanner pairing token","Κωδικός σαρωτή"));
+        if(!pairing?.trim())return;
+        const batch=await scanSheets(pairing,false,()=>{},()=>{},()=>{});
+        if(batch.files.length!==1)throw Error(t("Scan one invoice at a time.","Σαρώστε ένα τιμολόγιο κάθε φορά."));
+        file=await batch.read(batch.files[0]);
+      }else if(file===stockFile){
+        page=stockPage;
+      }else if(file.type==="application/pdf"||/\.pdf$/i.test(file.name||"")){
+        if(file.size>20*1024*1024)throw Error("PDF > 20 MB");
+        const task=getDocument({data:await file.arrayBuffer()});
+        try{
+          const pdf=await task.promise;
+          if(pdf.numPages>1){
+            setStockFile(file);setPageCount(pdf.numPages);setStockPage(1);return;
+          }
+        }finally{await task.destroy();}
+      }
+      const body=new FormData();
+      body.append("action","scan_delivery");body.append("file",file,file.name||"stock.jpg");body.append("page",String(page));
+      const info=await apiRequest("/storage/",{method:"POST",body});
+      const draft=info.items.map(item=>{
+        const match=product(item.product);
+        return {...blank(),category:match?.category||"",product:match?String(match.id):"",
+          units:String(match?.package_size||1),quantity:item.quantity,price:item.price,net:item.net_price,vat:item.vat,source:item};
+      });
+      setRows(draft);setSupplier(info.supplier?String(info.supplier):"");setDate(info.date);
+      setScanInfo({number:info.number,total:info.total});setStockFile(null);
+    }catch(err){setError(err.message);}finally{setBusy(false);}
+  }
   const [inventoryPage,setInventoryPage]=useState(1);
   const [historyFilters,setHistoryFilters]=useState({give:{search:'',from:'',to:'',page:1},receive:{search:'',from:'',to:'',page:1},other:{search:'',from:'',to:'',page:1}});
   const [name,setName]=useState(''), [unit,setUnit]=useState('piece'), [supplier,setSupplier]=useState('');
@@ -4209,7 +4359,7 @@ function StorageManager({data, apiRequest, onRefresh}) {
   const field=(label,child)=><label className="grid min-w-0 gap-2 text-sm font-semibold text-slate-700">{label}{child}</label>;
   const input=(value,change,type='text')=><input className={control} lang="en-GB" type={type} step={type==='number'?'any':undefined} value={value} onChange={e=>change(e.target.value)}/>;
   const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
-  const changeTab=v=>{setDate(today());setTab(v);setCat('');setSearch('');setInventoryPage(1);setRows([blank()]);setError('')};
+  const changeTab=v=>{setScanInfo(null);setStockFile(null);setDate(today());setTab(v);setCat('');setSearch('');setInventoryPage(1);setRows([blank()]);setError('')};
   const save=async payload=>{if(busy)return;setBusy(true);setError('');const feedback=saveFeedbackStart();try{await apiRequest('/storage/',{method:'POST',body:JSON.stringify(payload)});if(payload.action!=='selling_price')changeTab('Storage Overview');setName('');setNotes('');await load();await onRefresh();saveFeedbackSuccess(feedback)}catch(e){setError(e.message);saveFeedbackError(feedback,e)}finally{setBusy(false)}};
   if(!db)return <div className="panel p-5">{error||t('Loading storage...','Φόρτωση αποθήκης...')} <button className={btn} onClick={load}>{t('Retry','Επανάληψη')}</button></div>;
   async function exportStorageReport(share=false){
@@ -4282,6 +4432,7 @@ function StorageManager({data, apiRequest, onRefresh}) {
   const profitValue = knownSales.reduce((a,m)=>a+Number(m.sale_total)-Number(m.purchase_total),0);
   const entry = ['Add Product','Receive Stock','Give Stock'].includes(tab);
   const EntryIcon = tabIcons[tab];
+  const stockStats=stockPricing(db.receipts,[],today());
   const deliveryTotal = rows.reduce((sum,r)=>sum+Number(r.quantity||0)*Number(r.price||0),0);
   return <div className="grid gap-5"><div className="rounded-2xl bg-linear-to-r from-teal-950 to-teal-700 p-7 text-white shadow-lg"><div className="flex items-center gap-4"><div className="rounded-xl bg-white/15 p-3"><ClipboardList size={32}/></div><div><h1 className="text-3xl font-bold" style={{color:"#fff"}}>{t('Storage Manager','Διαχείριση αποθήκης')}</h1><p className="mt-1 text-teal-100">{t('Manage supplies, deliveries and villa consumption in one place.','Διαχείριση υλικών, παραλαβών και κατανάλωσης κατοικιών.')}</p></div></div></div>
   {tab==='Storage Overview'&&<div className="flex flex-wrap justify-end gap-2"><button type="button" className={btn+' flex items-center gap-2'} disabled={busy} onClick={()=>exportStorageReport(false)}><Download size={20}/>{busy?t('Please wait…','Παρακαλώ περιμένετε…'):t('Daily Storage Report (PDF)','Ημερήσια Αναφορά Αποθήκης (PDF)')}</button><button type="button" className={btn+' flex items-center gap-2'} style={{background:'#16834b'}} disabled={busy} onClick={()=>exportStorageReport(true)}>{t('Share PDF via WhatsApp','Αποστολή PDF μέσω WhatsApp')}</button></div>}
@@ -4290,11 +4441,37 @@ function StorageManager({data, apiRequest, onRefresh}) {
   <div className={entry?"mx-auto w-full lg:w-[86%] max-w-none overflow-hidden rounded-2xl border border-teal-100 bg-white shadow-lg":"panel p-5 grid gap-4"}>{entry?<div className="bg-linear-to-r from-teal-950 to-teal-700 p-5 sm:p-6 flex items-center gap-4"><div className="rounded-xl bg-white/15 p-3 text-white"><EntryIcon size={28}/></div><div className="flex-1"><div className="text-xs tracking-widest text-amber-200">{tr("PAROS KATOIKIA / STORAGE")}</div><h2 className="mt-1 text-2xl font-bold" style={{color:'#fff'}}>{t(tab,labels[tab])}</h2></div><button type="button" disabled={busy} onClick={()=>changeTab('Storage Overview')} className="rounded-lg border border-white/30 px-3 py-2 text-white">×</button></div>:<h2 className="text-xl font-bold text-teal-900">{t(tab,labels[tab])}</h2>}<fieldset disabled={busy} className={entry?"grid gap-4 min-w-0 border-0 p-5 sm:p-7":"grid gap-4 min-w-0 border-0 p-0"}>
   {['Storage Overview'].includes(tab)&&<><div className="grid grid-cols-2 md:grid-cols-4 gap-2">{[['',t('All categories','Όλες οι κατηγορίες')],...categories].map(([v,l])=><button key={v} className={cat===v?btn:'rounded-lg border border-teal-200 p-3 bg-white text-teal-900'} onClick={()=>{setCat(v);setInventoryPage(1)}}>{l} ({db.products.filter(p=>!v||p.category===v).length})</button>)}</div>{field(t('Search products','Αναζήτηση προϊόντων'),<div className="relative"><Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"/><input type="search" className={control+' pl-10'} placeholder={t('Search product or category...','Αναζήτηση προϊόντος ή κατηγορίας...')} value={search} onChange={e=>{setSearch(e.target.value);setInventoryPage(1)}}/></div>)}</>}
   {tab==='Storage Overview'&&<><div className="text-sm font-semibold text-teal-900">{t('Material sales — all time','Πωλήσεις υλικών — συνολικά')}</div><div className="grid sm:grid-cols-3 gap-3">{[[t('Selling value','Αξία πώλησης'),saleValue],[t('Purchase value','Αξία αγοράς'),purchaseValue],[t('Material profit','Κέρδος υλικών'),profitValue]].map(([label,value])=><div key={label} className="rounded-xl border border-teal-100 bg-teal-50 p-4"><div className="text-sm text-teal-900">{label}</div><div className="text-2xl font-bold text-teal-950">€{value.toFixed(2)}</div></div>)}</div>{sales.length!==knownSales.length&&<p className="text-amber-800 text-sm">{t('Some historical sales have no recorded purchase cost; excluded from purchase value and profit.','Ορισμένες παλαιές πωλήσεις δεν έχουν κόστος αγοράς και εξαιρούνται από την αξία αγοράς και το κέρδος.')}</p>}</>}
-  {tab==='Storage Overview'&&<div className="overflow-x-auto"><table className="w-full text-left"><thead><tr>{[t('Product','Προϊόν'),t('Category','Κατηγορία'),t('Available','Διαθέσιμα'),t('Unit','Μονάδα')].map(x=><th key={x} className="p-3">{x}</th>)}</tr></thead><tbody>{!inventoryRows.length&&<tr><td colSpan={4} className="p-6 text-center">{t('No matching products','Δεν βρέθηκαν προϊόντα')}</td></tr>}{inventoryRows.map(p=><tr key={p.id} className="border-t border-slate-200"><td className="p-3">{p.name}</td><td>{categories.find(c=>c[0]===p.category)?.[1]}</td><td><span className={"rounded-full px-3 py-1 font-semibold "+(Number(p.stock)>0?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800")}>{Number(p.stock)}</span></td><td>{unitOptions.find(c=>c[0]===p.unit)?.[1]}</td></tr>)}</tbody></table><div className="flex flex-wrap justify-between items-center gap-3 border-t border-slate-200 pt-4"><span className="text-sm text-slate-600">{t('Showing','Εμφάνιση')} {filtered.length?start+1:0}–{Math.min(start+20,filtered.length)} {t('of','από')} {filtered.length} {t('products','προϊόντα')}</span><div className="flex flex-wrap gap-2"><button type="button" className="refresh-button" disabled={page===1} onClick={()=>setInventoryPage(page-1)}>{t('Previous','Προηγούμενη')}</button>{Array.from({length:pages},(_,i)=>i+1).map(n=><button type="button" key={n} aria-current={n===page?'page':undefined} className={'rounded-lg px-3 py-2 '+(n===page?'bg-teal-800 text-white':'border border-teal-200 text-teal-900')} onClick={()=>setInventoryPage(n)}>{n}</button>)}<button type="button" className="refresh-button" disabled={page===pages} onClick={()=>setInventoryPage(page+1)}>{t('Next','Επόμενη')}</button></div></div></div>}
+  {tab==='Storage Overview'&&<div className="overflow-x-auto"><table className="w-full text-left"><thead><tr>{[t('Product','Προϊόν'),t('Category','Κατηγορία'),t('Available','Διαθέσιμα'),t('Unit','Μονάδα'),t('Median / unit','Διάμεσος / μον.'),t('Weighted cost / unit','Μέσο σταθμικό / μον.')].map(x=><th key={x} className="p-3">{x}</th>)}</tr></thead><tbody>{!inventoryRows.length&&<tr><td colSpan={6} className="p-6 text-center">{t('No matching products','Δεν βρέθηκαν προϊόντα')}</td></tr>}{inventoryRows.map(p=><tr key={p.id} className="border-t border-slate-200"><td className="p-3">{p.name}</td><td>{categories.find(c=>c[0]===p.category)?.[1]}</td><td><span className={"rounded-full px-3 py-1 font-semibold "+(Number(p.stock)>0?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800")}>{Number(p.stock)}</span></td><td>{unitOptions.find(c=>c[0]===p.unit)?.[1]}</td><td className="p-3 text-right tabular-nums">{stockEuro(stockStats.get(String(p.id))?.median)}</td><td className="p-3 text-right font-bold text-teal-900 tabular-nums">{stockEuro(p.purchase_unit_cost==null?null:Number(p.purchase_unit_cost))}</td></tr>)}</tbody></table><div className="flex flex-wrap justify-between items-center gap-3 border-t border-slate-200 pt-4"><span className="text-sm text-slate-600">{t('Showing','Εμφάνιση')} {filtered.length?start+1:0}–{Math.min(start+20,filtered.length)} {t('of','από')} {filtered.length} {t('products','προϊόντα')}</span><div className="flex flex-wrap gap-2"><button type="button" className="refresh-button" disabled={page===1} onClick={()=>setInventoryPage(page-1)}>{t('Previous','Προηγούμενη')}</button>{Array.from({length:pages},(_,i)=>i+1).map(n=><button type="button" key={n} aria-current={n===page?'page':undefined} className={'rounded-lg px-3 py-2 '+(n===page?'bg-teal-800 text-white':'border border-teal-200 text-teal-900')} onClick={()=>setInventoryPage(n)}>{n}</button>)}<button type="button" className="refresh-button" disabled={page===pages} onClick={()=>setInventoryPage(page+1)}>{t('Next','Επόμενη')}</button></div></div></div>}
   {tab==='Add Product'&&<form className="grid gap-3" onSubmit={e=>{e.preventDefault();save({action:'product',name,category:cat,unit})}}>{field(t('Product name','Όνομα προϊόντος'),input(name,setName))}{field(t('Category','Κατηγορία'),select(cat,setCat,categories,'—'))}{field(t('Unit','Μονάδα'),select(unit,setUnit,unitOptions,'—'))}<button disabled={busy||!name.trim()||!cat||!unit} className={btn}>{t('Save product','Αποθήκευση')}</button></form>}
-  {tab==='Receive Stock'&&<><div className="text-xs font-bold tracking-widest text-teal-800">{t('01 — DELIVERY INFORMATION','01 — ΣΤΟΙΧΕΙΑ ΠΑΡΑΛΑΒΗΣ')}</div><div className="grid gap-4 sm:grid-cols-2">{field(t('Supplier','Προμηθευτής'),select(supplier,setSupplier,data.suppliers.map(p=>[p.id,p.name]),'—'))}{field(t('Date','Ημερομηνία'),input(date,setDate,'date'))}</div></>}
+  {tab==='Receive Stock'&&<>
+    <div className="grid gap-3 rounded-xl border border-teal-200 bg-teal-50 p-4">
+      <strong className="text-teal-950">ΠΑΡΟΣ ΕΝ ΛΕΥΚΩ · {t("Invoice scan","Σάρωση τιμολογίου")}</strong>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className={btn} disabled={busy} onClick={()=>readStock()}>{t("Scan invoice","Σάρωση τιμολογίου")}</button>
+        <label className="cursor-pointer rounded-xl border border-teal-300 bg-white px-4 py-3 font-semibold text-teal-900 focus-within:ring-2">
+          {t("Choose PDF or image","Επιλογή PDF ή εικόνας")}
+          <input type="file" className="sr-only" disabled={busy} accept=".pdf,.jpg,.jpeg,.png" onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)readStock(f);}}/>
+        </label>
+        {busy&&<span role="status">{t("Processing…","Επεξεργασία…")}</span>}
+      </div>
+      {stockFile&&<div className="flex flex-wrap items-center gap-3">{stockFile.name}
+        <select className="rounded-lg border bg-white p-2" value={stockPage} disabled={busy} onChange={e=>setStockPage(Number(e.target.value))}>
+          {Array.from({length:pageCount},(_,i)=><option key={i} value={i+1}>{t("Page","Σελίδα")} {i+1}</option>)}
+        </select>
+        <button type="button" className={btn} disabled={busy} onClick={()=>readStock(stockFile)}>{t("Read selected page","Ανάγνωση σελίδας")}</button>
+        <button type="button" disabled={busy} onClick={()=>setStockFile(null)}>{t("Cancel","Ακύρωση")}</button>
+      </div>}
+      {scanInfo&&<div className="grid gap-2 text-sm text-teal-950">
+        <strong>#{scanInfo.number} · {rows.length} {t("rows","γραμμές")} · {t("Invoice total","Σύνολο τιμολογίου")} €{scanInfo.total}</strong>
+        <span>{t("Check the products and package sizes before saving. Prices include VAT.","Ελέγξτε τα είδη και τις συσκευασίες πριν την αποθήκευση. Οι τιμές περιλαμβάνουν ΦΠΑ.")}</span>
+        <button type="button" className="justify-self-start underline" disabled={busy} onClick={()=>{if(window.confirm(t("Discard scan?","Ακύρωση σάρωσης;"))){changeTab("Receive Stock");setSupplier("");}}}>{t("Discard scan","Ακύρωση σάρωσης")}</button>
+      </div>}
+    </div>
+    <div className="text-xs font-bold tracking-widest text-teal-800">{t('01 — DELIVERY INFORMATION','01 — ΣΤΟΙΧΕΙΑ ΠΑΡΑΛΑΒΗΣ')}</div><div className="grid gap-4 sm:grid-cols-2">{field(t('Supplier','Προμηθευτής'),select(supplier,setSupplier,data.suppliers.map(p=>[p.id,p.name]),'—'))}{field(t('Date','Ημερομηνία'),input(date,setDate,'date'))}</div></>}
   {tab==='Give Stock'&&<><div className="text-xs font-bold tracking-widest text-teal-800">{t('01 — DESTINATION','01 — ΠΡΟΟΡΙΣΜΟΣ')}</div><div className="grid gap-4 sm:grid-cols-2">{field(t('Employee','Εργαζόμενος'),select(employee,setEmployee,data.employees.map(p=>[p.id,displayName(p)]),'—'))}{field(t('Destination','Προορισμός'),select(house,setHouse,[['company',t('Company / Office','Εταιρεία / Γραφείο')],...data.villas.map(p=>[p.id,p.name])],'—','villas'))}{field(t('Date','Ημερομηνία'),<input className={control} lang="en-GB" type="date" max={today()} value={date} onChange={e=>setDate(e.target.value)}/>)}{field(t('Notes','Σημειώσεις'),input(notes,setNotes))}</div></>}
-  {['Receive Stock','Give Stock'].includes(tab)&&<><div className="border-t border-slate-200 pt-4 text-xs font-bold tracking-widest text-teal-800">{t('02 — PRODUCTS','02 — ΠΡΟΪΟΝΤΑ')}</div>{rows.map((r,i)=><div key={i} className="grid gap-4 rounded-xl border border-teal-100 bg-slate-50/60 p-4"><div className="text-xs font-semibold tracking-wider text-slate-500">{t('PRODUCT','ΠΡΟΪΟΝ')} {String(i+1).padStart(2,'0')}</div><div className="grid sm:grid-cols-2 gap-4">{field(t('Category','Κατηγορία'),select(r.category,v=>update(i,{category:v,product:''}),categories,'—'))}{field(t('Product','Προϊόν'),select(r.product,v=>update(i,{product:v,units:String(product(v)?.package_size||1)}),db.products.filter(p=>p.active&&p.category===r.category).map(p=>[p.id,p.name]),'—'))}{field(t('Quantity','Ποσότητα'),input(r.quantity,v=>update(i,{quantity:v}),'number'))}{r.product&&<div className="rounded-lg bg-teal-50 p-3 text-sm text-teal-900">{t('Available stock','Διαθέσιμο απόθεμα')}: {Number(product(r.product)?.stock)} {unitOptions.find(c=>c[0]===product(r.product)?.unit)?.[1]}{tab==='Receive Stock'&&<div>{t('Units entering storage','Μονάδες παραλαβής')}: {Number(r.quantity)*Number(r.units)}</div>}</div>}{tab==='Give Stock'&&<>{field(t('Selling price per unit (blank = purchase cost)','Τιμή πώλησης ανά μονάδα (κενό = κόστος αγοράς)'),input(r.selling_price,v=>update(i,{selling_price:v}),'number'))}{date===today()&&product(r.product)?.purchase_unit_cost!=null&&<div className="text-sm text-teal-900">{t('Purchase cost per unit','Κόστος αγοράς ανά μονάδα')}: €{Number(product(r.product).purchase_unit_cost).toFixed(4)}{effectivePrice(r)!=null&&<div>{t('Material profit','Κέρδος υλικών')}: €{(Number(r.quantity)*(effectivePrice(r)-Number(product(r.product).purchase_unit_cost))).toFixed(2)}</div>}</div>}{date!==today()&&<div className="text-sm text-slate-600">{t('Historical purchase cost calculated when saved.','Το ιστορικό κόστος αγοράς υπολογίζεται κατά την αποθήκευση.')}</div>}{effectivePrice(r)!=null&&<div>{r.selling_price===''&&<span>{t('Automatic price','Αυτόματη τιμή')}: €{effectivePrice(r).toFixed(4)} · </span>}{t('Total sale','Σύνολο πώλησης')}: €{(Number(r.quantity)*effectivePrice(r)).toFixed(2)}</div>}</>}{tab==='Receive Stock'&&<>{field(t('Final purchase price per package (VAT included)','Τελική τιμή αγοράς ανά συσκευασία (με ΦΠΑ)'),input(r.price,v=>update(i,{price:v}),'number'))}{field(t('Units per package','Τεμάχια ανά συσκευασία'),input(r.units,v=>update(i,{units:v}),'number'))}</>}</div>{rows.length>1&&<button type="button" onClick={()=>setRows(old=>old.filter((_,j)=>j!==i))}>{t('Remove row','Αφαίρεση')}</button>}</div>)}{tab==='Receive Stock'?<><button className="rounded-xl border border-dashed border-teal-400 p-3 font-semibold text-teal-800 hover:bg-teal-50" onClick={()=>setRows(old=>[...old,blank()])}>+ {t('Add another product','Προσθήκη προϊόντος')}</button><div className="rounded-xl bg-teal-50 text-teal-950 p-5 flex items-center justify-between gap-3"><div><div className="text-sm opacity-80">{t('Final delivery value (VAT included)','Τελική αξία παραλαβής (με ΦΠΑ)')}</div><div className="text-2xl font-bold tabular-nums">€{deliveryTotal.toFixed(2)}</div></div><ClipboardList size={28}/></div><button className={btn} disabled={busy||!supplier||!date||rows.some(r=>!r.product||Number(r.quantity)<=0||r.price==='' ||Number(r.units)<=0||Number(r.price)<0)} onClick={()=>save({action:'receive',supplier,date,rows:rows.map(r=>({...r,price:r.price||'0'}))})}>{busy?t('Saving...','Αποθήκευση...'):t('Save entire delivery','Αποθήκευση παραλαβής')}</button></>:<><button type="button" className="rounded-xl border border-dashed border-teal-400 p-3 font-semibold text-teal-800 hover:bg-teal-50" onClick={()=>setRows(old=>[...old,blank()])}>+ {t('Add another product','Προσθήκη προϊόντος')}</button><div className="rounded-xl bg-teal-50 text-teal-950 p-5"><div className="text-sm">{t('Estimated sales total','Εκτιμώμενο σύνολο πωλήσεων')}</div><div className="text-2xl font-bold">€{(rows.reduce((sum,r)=>sum+Math.round(Number(r.quantity||0)*(effectivePrice(r)??0)*100),0)/100).toFixed(2)}</div>{customerSale&&rows.some(r=>r.selling_price==='')&&<p className="text-sm">{t('Blank prices use purchase cost on the distribution date. Historical automatic prices are included after saving. If no cost is recorded, enter a price.','Οι κενές τιμές χρησιμοποιούν το κόστος αγοράς κατά την ημερομηνία χορήγησης. Οι ιστορικές αυτόματες τιμές προστίθενται μετά την αποθήκευση. Αν δεν υπάρχει κόστος, εισαγάγετε τιμή.')}</p>}</div><button className={btn} disabled={busy||!date||date>today()||!employee||!house||rows.some(r=>!r.product||!Number.isFinite(Number(r.quantity))||Number(r.quantity)<=0||(r.selling_price!==''&&(!Number.isFinite(Number(r.selling_price))||Number(r.selling_price)<0))||rows.filter(x=>x.product===r.product).reduce((sum,x)=>sum+Math.round(Number(x.quantity)*1000),0)>Math.round(Number(product(r.product)?.stock||0)*1000))} onClick={()=>save({action:'movement',date,employee,house:house==='company'?null:house,notes,rows:rows.map(r=>({product:r.product,quantity:r.quantity,selling_price:r.selling_price===''?null:r.selling_price}))})}>{busy?t('Saving...','Αποθήκευση...'):t('Save all stock distributions','Αποθήκευση όλων των χορηγήσεων')}</button></>}</>}
+  {tab==='Receive Stock'&&scanInfo&&<StockScanReview info={scanInfo} setInfo={setScanInfo} rows={rows} setRows={setRows} products={db.products} receipts={db.receipts} supplier={supplier} date={date} today={today()} save={save} disabled={busy||!!stockFile} t={t} blank={blank}/>}
+  {!scanInfo&&['Receive Stock','Give Stock'].includes(tab)&&<><div className="border-t border-slate-200 pt-4 text-xs font-bold tracking-widest text-teal-800">{t('02 — PRODUCTS','02 — ΠΡΟΪΟΝΤΑ')}</div>{rows.map((r,i)=><div key={i} className="grid gap-4 rounded-xl border border-teal-100 bg-slate-50/60 p-4"><div className="text-xs font-semibold tracking-wider text-slate-500">{t('PRODUCT','ΠΡΟΪΟΝ')} {String(i+1).padStart(2,'0')}</div>
+    <div className="grid sm:grid-cols-2 gap-4">{field(t('Category','Κατηγορία'),select(r.category,v=>update(i,{category:v,product:''}),categories,'—'))}{field(t('Product','Προϊόν'),select(r.product,v=>update(i,{product:v,units:String(product(v)?.package_size||1)}),db.products.filter(p=>p.active&&p.category===r.category).map(p=>[p.id,p.name]),'—'))}{field(t('Quantity','Ποσότητα'),input(r.quantity,v=>update(i,{quantity:v}),'number'))}{r.product&&<div className="rounded-lg bg-teal-50 p-3 text-sm text-teal-900">{t('Available stock','Διαθέσιμο απόθεμα')}: {Number(product(r.product)?.stock)} {unitOptions.find(c=>c[0]===product(r.product)?.unit)?.[1]}{tab==='Receive Stock'&&<div>{t('Units entering storage','Μονάδες παραλαβής')}: {Number(r.quantity)*Number(r.units)}</div>}</div>}{tab==='Give Stock'&&<>{field(t('Selling price per unit (blank = purchase cost)','Τιμή πώλησης ανά μονάδα (κενό = κόστος αγοράς)'),input(r.selling_price,v=>update(i,{selling_price:v}),'number'))}{date===today()&&product(r.product)?.purchase_unit_cost!=null&&<div className="text-sm text-teal-900"><div>{t("Median / unit","Διάμεσος / μον.")} · {stockEuro(stockStats.get(String(r.product))?.median)}</div>{t('Purchase cost per unit','Κόστος αγοράς ανά μονάδα')}: €{Number(product(r.product).purchase_unit_cost).toFixed(4)}{effectivePrice(r)!=null&&<div>{t('Material profit','Κέρδος υλικών')}: €{(Number(r.quantity)*(effectivePrice(r)-Number(product(r.product).purchase_unit_cost))).toFixed(2)}</div>}</div>}{date!==today()&&<div className="text-sm text-slate-600">{t('Historical purchase cost calculated when saved.','Το ιστορικό κόστος αγοράς υπολογίζεται κατά την αποθήκευση.')}</div>}{effectivePrice(r)!=null&&<div>{r.selling_price===''&&<span>{t('Automatic price','Αυτόματη τιμή')}: €{effectivePrice(r).toFixed(4)} · </span>}{t('Total sale','Σύνολο πώλησης')}: €{(Number(r.quantity)*effectivePrice(r)).toFixed(2)}</div>}</>}{tab==='Receive Stock'&&<>{field(t('Final purchase price per package (VAT included)','Τελική τιμή αγοράς ανά συσκευασία (με ΦΠΑ)'),input(r.price,v=>update(i,{price:v}),'number'))}{field(t('Units per package','Τεμάχια ανά συσκευασία'),input(r.units,v=>update(i,{units:v}),'number'))}</>}</div>{rows.length>1&&<button type="button" onClick={()=>setRows(old=>old.filter((_,j)=>j!==i))}>{t('Remove row','Αφαίρεση')}</button>}</div>)}{tab==='Receive Stock'?<><button className="rounded-xl border border-dashed border-teal-400 p-3 font-semibold text-teal-800 hover:bg-teal-50" onClick={()=>setRows(old=>[...old,blank()])}>+ {t('Add another product','Προσθήκη προϊόντος')}</button><div className="rounded-xl bg-teal-50 text-teal-950 p-5 flex items-center justify-between gap-3"><div><div className="text-sm opacity-80">{t('Final delivery value (VAT included)','Τελική αξία παραλαβής (με ΦΠΑ)')}</div><div className="text-2xl font-bold tabular-nums">€{deliveryTotal.toFixed(2)}</div></div><ClipboardList size={28}/></div><button className={btn} disabled={busy||!!stockFile||!supplier||!date||rows.some(r=>!r.product||Number(r.quantity)<=0||r.price==='' ||Number(r.units)<=0||Number(r.price)<0)} onClick={()=>save({action:'receive',supplier,date,rows})}>{busy?t('Saving...','Αποθήκευση...'):t('Save entire delivery','Αποθήκευση παραλαβής')}</button></>:<><button type="button" className="rounded-xl border border-dashed border-teal-400 p-3 font-semibold text-teal-800 hover:bg-teal-50" onClick={()=>setRows(old=>[...old,blank()])}>+ {t('Add another product','Προσθήκη προϊόντος')}</button><div className="rounded-xl bg-teal-50 text-teal-950 p-5"><div className="text-sm">{t('Estimated sales total','Εκτιμώμενο σύνολο πωλήσεων')}</div><div className="text-2xl font-bold">€{(rows.reduce((sum,r)=>sum+Math.round(Number(r.quantity||0)*(effectivePrice(r)??0)*100),0)/100).toFixed(2)}</div>{customerSale&&rows.some(r=>r.selling_price==='')&&<p className="text-sm">{t('Blank prices use purchase cost on the distribution date. Historical automatic prices are included after saving. If no cost is recorded, enter a price.','Οι κενές τιμές χρησιμοποιούν το κόστος αγοράς κατά την ημερομηνία χορήγησης. Οι ιστορικές αυτόματες τιμές προστίθενται μετά την αποθήκευση. Αν δεν υπάρχει κόστος, εισαγάγετε τιμή.')}</p>}</div><button className={btn} disabled={busy||!date||date>today()||!employee||!house||rows.some(r=>!r.product||!Number.isFinite(Number(r.quantity))||Number(r.quantity)<=0||(r.selling_price!==''&&(!Number.isFinite(Number(r.selling_price))||Number(r.selling_price)<0))||rows.filter(x=>x.product===r.product).reduce((sum,x)=>sum+Math.round(Number(x.quantity)*1000),0)>Math.round(Number(product(r.product)?.stock||0)*1000))} onClick={()=>save({action:'movement',date,employee,house:house==='company'?null:house,notes,rows:rows.map(r=>({product:r.product,quantity:r.quantity,selling_price:r.selling_price===''?null:r.selling_price}))})}>{busy?t('Saving...','Αποθήκευση...'):t('Save all stock distributions','Αποθήκευση όλων των χορηγήσεων')}</button></>}</>}
   {tab==='History'&&<>{historyTable('give')}{historyTable('receive')}{db.movements.some(r=>r.kind!=='issue')&&historyTable('other')}</>}
   {tab==='Storage Overview'&&<><h2 className="font-bold">{t('Net issued quantities by villa and product','Καθαρή χορήγηση ανά κατοικία και προϊόν')}</h2>{Object.entries(history.filter(r=>['issue','return'].includes(r.type)).reduce((acc,r)=>{const k=(r.house?lookup(data.villas,r.house):t('Company','Εταιρεία'))+' — '+product(r.product)?.name;acc[k]=(acc[k]||0)+(r.type==='issue'?1:-1)*Number(r.qty);return acc},{})).map(([k,v])=><div key={k} className="flex justify-between border-b p-2"><span>{k}</span><strong>{v}</strong></div>)}</>}
   {entry&&<button type="button" disabled={busy} onClick={()=>changeTab('Storage Overview')} className="text-sm font-medium text-slate-600 hover:text-teal-800 py-2">{t('Cancel and return to overview','Ακύρωση και επιστροφή στην επισκόπηση')}</button>}</fieldset></div></div>;
@@ -4818,7 +4995,35 @@ async function scanSheets(pairing,resume,setScanProgress,onStart,resetToken){
   }
   return {files,read};
 }
-function PlotUtilityBills({group,month,bills,apiRequest,onSaved}) {
+function VillaUtilityPanel({data,apiRequest}){
+  const [id,setId]=useState("");
+  const [bills,setBills]=useState([]);
+  const [revision,refresh]=useState(0);
+  const [error,setError]=useState("");
+  const t=(en,el)=>uiLanguage==="el"?el:en;
+  const villas=data.villas.filter(v=>!v.is_company_property&&v.customer);
+  const villa=villas.find(v=>String(v.id)===id);
+  useEffect(()=>{
+    let current=true;
+    setError("");
+    if(id)apiRequest(`/villas/${id}/utility-bills/`).then(rows=>{if(current)setBills(rows);}).catch(e=>{if(current)setError(e.message);});
+    return ()=>{current=false;};
+  },[id,revision]);
+  return <section className="my-4 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm">
+    <h2 className="mb-3 text-lg font-bold text-teal-950">{t("Villa bills","Λογαριασμοί κατοικίας")} · ΔΕΗ / ΔΕΥΑΠ</h2>
+    <SearchableSelect className="w-full rounded-xl border border-teal-200 bg-white p-3" value={id}
+      searchText={key=>villaSearchText(villas.find(v=>String(v.id)===String(key)),data)}
+      onChange={e=>{setBills([]);setId(String(e.target.value));}}>
+      <option value="">{t("Select a villa","Επιλέξτε κατοικία")}</option>
+      {villas.map(v=><option key={v.id} value={String(v.id)}>{v.name} · {v.customer_name||resolveName(relationId(v.customer),data.customers)}</option>)}
+    </SearchableSelect>
+    {error&&<p role="alert">{error}</p>}
+    {villa&&<PlotUtilityBills key={id} villa={villa} month={getTodayLocalDate().slice(0,7)} bills={bills} apiRequest={apiRequest}
+      onSaved={()=>{refresh(v=>v+1);toast.success(t("Bill saved","Ο λογαριασμός αποθηκεύτηκε"));}}/>}
+  </section>;
+}
+
+function PlotUtilityBills({group,villa,month,bills,apiRequest,onSaved}) {
   const t=(en,el)=>uiLanguage==="el"?el:en;
   const openEntry=useContext(EntryContext);
   const [form,setForm]=useState(null);
@@ -4827,44 +5032,88 @@ function PlotUtilityBills({group,month,bills,apiRequest,onSaved}) {
   const [error,setError]=useState("");
   const input="block w-full min-w-0 rounded-lg border border-teal-200 bg-white px-3 py-2 text-sm text-slate-800";
   const label="grid gap-1 text-sm font-medium text-slate-700";
-  const base=`/grouped-villas/${group.id}/utility-bills/`;
-  async function scanBill(){
-    const token=localStorage.getItem("pk.scanner.pairing")||window.prompt(t("Scanner pairing token","Κωδικός σαρωτή"));
-    if(!token?.trim()||busy)return;
-    setBusy(true);setError("");
+  const owner=villa?`/villas/${villa.id}`:`/grouped-villas/${group.id}`;
+  const base=owner+"/utility-bills/";
+  const [progress,setProgress]=useState("");
+  const [previewUrl,setPreviewUrl]=useState("");
+  useEffect(()=>{
+    if(!file){setPreviewUrl("");return;}
+    const url=URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return ()=>URL.revokeObjectURL(url);
+  },[file]);
+  const [scanOptions,setScanOptions]=useState(!!villa);
+  async function scanBill(pdf=null){
+    if(busy)return;
+    const token=pdf?null:localStorage.getItem("pk.scanner.pairing")||window.prompt(t("Scanner pairing token","Κωδικός σαρωτή"));
+    if(!pdf&&!token?.trim())return;
+    setScanOptions(false);setBusy(true);setError("");setProgress(t("Scanning…","Σάρωση…"));
     try{
-      const {files,read}=await scanSheets(token,false,()=>{},()=>{},()=>{});
-      if(!files.length)throw Error(t("No pages found","Δεν βρέθηκαν σελίδες"));
-      const pages=[],w=1654,h=2339;
-      for(const f of files){
-        const bitmap=await createImageBitmap(await read(f));
-        const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
-        const ctx=canvas.getContext("2d");ctx.fillStyle="white";ctx.fillRect(0,0,w,h);
-        const scale=Math.min(w/bitmap.width,h/bitmap.height);
-        ctx.drawImage(bitmap,(w-bitmap.width*scale)/2,(h-bitmap.height*scale)/2,bitmap.width*scale,bitmap.height*scale);
-        bitmap.close();pages.push(canvas);
+      if(pdf){
+        if(pdf.size>20*1024*1024)throw Error(t("PDF exceeds 20 MB.","Το PDF ξεπερνά τα 20 MB."));
+        const task=getDocument({data:await pdf.arrayBuffer()});
+        try{
+          const doc=await task.promise;
+          if(doc.numPages>1&&!window.confirm(t("Multiple pages. Confirm this is ONE bill. OCR reads page one and attaches the entire PDF.","Πολλές σελίδες. Επιβεβαιώστε ότι πρόκειται για ΕΝΑΝ λογαριασμό. Θα διαβαστεί η πρώτη σελίδα και θα επισυναφθεί όλο το PDF.")))return;
+        }finally{await task.destroy();}
       }
-      setFile(canvasPdf(pages,w,h,"bill-"+month+"-"+pages.length+"p.pdf"));
-    }catch(err){setError(err.message);}finally{setBusy(false);}
+      const {files,read}=pdf?{files:[pdf],read:async f=>f}:await scanSheets(token,false,()=>{},()=>{},()=>{});
+      if(!files.length)throw Error(t("No pages found","Δεν βρέθηκαν σελίδες"));
+      const pages=[],w=1654,h=2339, found={};
+      let failed=false;
+      for(const f of files){
+        const blob=await read(f);
+        if(!pdf){
+          const bitmap=await createImageBitmap(blob);
+          const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
+          const ctx=canvas.getContext("2d");ctx.fillStyle="white";ctx.fillRect(0,0,w,h);
+          const scale=Math.min(w/bitmap.width,h/bitmap.height);
+          ctx.drawImage(bitmap,(w-bitmap.width*scale)/2,(h-bitmap.height*scale)/2,bitmap.width*scale,bitmap.height*scale);
+          bitmap.close();pages.push(canvas);
+        }
+        setProgress(t("Reading page ","Ανάγνωση σελίδας ")+(pdf?1:pages.length)+" / "+files.length);
+        const body=new FormData();body.append("page",blob,f.name);
+        try{
+          const values=await apiRequest(owner+"/utility-scan/",{method:"POST",body});
+          for(const [key,items] of Object.entries(values)){
+            found[key]??=new Set();
+            for(const item of items)found[key].add(item);
+          }
+        }catch{failed=true;}
+      }
+      if(found.invoice_number?.size>1||found.bill_type?.size>1||found.billing_from?.size>1||found.billing_to?.size>1||found.total_amount?.size>1){
+        throw Error(t("Different bills or conflicting values detected. Scan one bill at a time.","Βρέθηκαν διαφορετικοί λογαριασμοί ή αντικρουόμενα στοιχεία. Σαρώστε έναν λογαριασμό κάθε φορά."));
+      }
+      const one=key=>found[key]?.size===1?[...found[key]][0]:"";
+      const kind=one("bill_type");
+      setFile(pdf||canvasPdf(pages,w,h,"bill-"+month+"-"+pages.length+"p.pdf"));
+      setForm({bill_type:kind,provider_name:kind==="water"?"ΔΕΥΑΠ":kind==="electricity"?"ΔΕΗ":"",
+        invoice_date:one("invoice_date"),billing_from:one("billing_from"),billing_to:one("billing_to"),
+        consumption:kind?one("consumption"):"",total_amount:one("total_amount"),
+        invoice_number:one("invoice_number"),meter_number:one("meter_number"),supply_number:one("supply_number"),
+        due_date:one("due_date"),notes:"",
+        startM3:one("meter_start_litres")!==""?String(Number(one("meter_start_litres"))/1000):"",
+        endM3:one("meter_end_litres")!==""?String(Number(one("meter_end_litres"))/1000):""});
+      if(failed||!kind)setError(t("Check the PDF and fill in missing details.","Ελέγξτε το PDF και συμπληρώστε τα στοιχεία που λείπουν."));
+    }catch(err){setError(err.message);}finally{setBusy(false);setProgress("");}
   }
   const kindLabel=kind=>kind==="water"?t("Water bill","Λογαριασμός νερού"):kind==="electricity"?t("Electricity bill","Λογαριασμός ρεύματος"):t("Add utility bill","Προσθήκη λογαριασμού");
-  function start(kind,bill=null){
-    const today=getTodayLocalDate();
-    const day=today.slice(0,7)===month?today:month+"-01";
+  function editBill(bill){
     setError("");setFile(null);
-    setForm(bill?{...bill,consumption:bill.consumption??""}:{
-      bill_type:kind,provider_name:kind==="water"?"ΔΕΥΑΠ":"",invoice_date:day,
-      invoice_number:"",billing_from:month+"-01",billing_to:day,meter_number:"",
-      supply_number:"",consumption:"",total_amount:"",notes:""
-    });
+    setScanOptions(false);setForm({...bill,consumption:bill.consumption??""});
   }
-  function change(key,value){setForm(old=>({...old,[key]:value,...(key==="bill_type"?{provider_name:value==="water"?"ΔΕΥΑΠ":"",consumption:""}:{})}));}
+  function change(key,value){setForm(old=>({...old,[key]:value,...(key==="bill_type"?{provider_name:value==="water"?"ΔΕΥΑΠ":"ΔΕΗ",consumption:"",startM3:"",endM3:"",supply_number:"",meter_number:""}:{})}));}
   async function save(e){
     e.preventDefault();if(busy||!form.bill_type)return;
     setBusy(true);setError("");
     try{
       const payload=new FormData();
       for(const key of ["bill_type","provider_name","invoice_date","invoice_number","billing_from","billing_to","meter_number","supply_number","consumption","total_amount","notes"])payload.append(key,form[key]??"");
+      if(villa&&form.bill_type==="water"){
+        for(const [key,value] of [["meter_start_litres",form.startM3],["meter_end_litres",form.endM3]]){
+          if(value!==""&&value!=null)payload.append(key,(Number(value)*1000).toFixed(2));
+        }
+      }
       if(file)payload.append("invoice_pdf",file);
       await apiRequest(base+(form.id?form.id+"/":""),{method:form.id?"PUT":"POST",body:payload});
       setForm(null);setFile(null);onSaved();
@@ -4879,7 +5128,7 @@ function PlotUtilityBills({group,month,bills,apiRequest,onSaved}) {
   async function download(bill){
     setError("");
     try{
-      const blob=await apiRequest(base+bill.id+"/attachment/",{responseType:"blob"});
+      const blob=await apiRequest(base+(villa?bill.bill_type+"/":"")+bill.id+"/attachment/",{responseType:"blob"});
       const url=URL.createObjectURL(blob);
       const link=document.createElement("a");link.href=url;link.download=`utility-bill-${bill.id}.pdf`;link.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -4890,45 +5139,66 @@ function PlotUtilityBills({group,month,bills,apiRequest,onSaved}) {
   }
   return <section className="my-4 space-y-3 rounded-xl border border-teal-200 bg-slate-50 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h3 className="font-bold text-slate-800">{t("Shared utility bills","Κοινόχρηστοι λογαριασμοί νερού και ρεύματος")}</h3>
+      <h3 className="font-bold text-slate-800">{villa?villa.name:t("Communal entries","Κοινόχρηστες εγγραφές")}</h3>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="primary-button" disabled={busy||!!form} onClick={()=>start("")}>+ {t("Add utility bill","Προσθήκη λογαριασμού")}</button>
-        {openEntry&&<>
-          <button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>{openEntry({kind:"communalWork",group:{id:group.id,name:group.name,month}});window.scrollTo(0,0);}}>+ {t("Add communal work","Προσθήκη κοινόχρηστης εργασίας")}</button>
-          <button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>{openEntry({kind:"communalInvoice",group:{id:group.id,name:group.name,month}});window.scrollTo(0,0);}}>+ {t("Add communal invoice","Προσθήκη κοινόχρηστου τιμολογίου")}</button>
-          <button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>{openEntry({kind:"communalScan",group:{id:group.id,name:group.name,month}});window.scrollTo(0,0);}}>+ {t("Scan invoices","Σάρωση τιμολογίων")}</button>
+        <button type="button" className="primary-button" disabled={busy||!!form} aria-expanded={scanOptions} onClick={()=>setScanOptions(v=>!v)}>{progress||t("Scan bill","Σάρωση λογαριασμού")}</button>
+        {scanOptions&&<div className="flex items-center gap-2 rounded-lg border border-teal-200 bg-white p-2">
+          <button type="button" className="refresh-button" onClick={()=>scanBill()}>{t("Scanner","Σαρωτής")}</button>
+          <label className="cursor-pointer rounded-lg bg-teal-50 px-3 py-2 text-sm font-bold text-teal-900 focus-within:ring-2">{t("Select PDF","Επιλογή PDF")}
+            <input type="file" className="sr-only" accept="application/pdf,.pdf" onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)scanBill(f);}}/>
+          </label>
+        </div>}
+        {!villa&&openEntry&&<>
+          <button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>{setScanOptions(false);openEntry({kind:"communalWork",group:{id:group.id,name:group.name,month}});window.scrollTo(0,0);}}>+ {t("Add communal work","Προσθήκη κοινόχρηστης εργασίας")}</button>
+          <button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>{openEntry({kind:"communalScan",group:{id:group.id,name:group.name,month}});window.scrollTo(0,0);}}>{t("Scan invoices","Σάρωση τιμολογίων")}</button>
         </>}
       </div>
     </div>
+    <p className="text-xs text-slate-600">{t("Scan one utility bill at a time, including all its pages.","Σαρώστε έναν λογαριασμό κάθε φορά, με όλες τις σελίδες του.")}</p>
     {error&&<p role="alert" className="error-banner">{error}</p>}
     {form&&<form onSubmit={save} className="space-y-4 rounded-xl border border-teal-100 bg-white p-4">
+      {previewUrl&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-teal-50 p-3 text-sm text-teal-900">
+        <span>{t("Check the dates, consumption and amount before saving.","Ελέγξτε τις ημερομηνίες, την κατανάλωση και το ποσό πριν την αποθήκευση.")}</span>
+        <a className="font-bold underline" href={previewUrl} target="_blank" rel="noopener noreferrer">{t("View scan","Προβολή σάρωσης")}</a>
+      </div>}
       <h4 className="font-bold text-teal-900">{kindLabel(form.bill_type)}</h4>
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className={label}>{t("Bill type","Τύπος λογαριασμού")}<select className={input} required value={form.bill_type} onChange={e=>change("bill_type",e.target.value)}><option value="">{t("Select","Επιλέξτε")}</option><option value="water">{t("Water","Νερό")}</option><option value="electricity">{t("Electricity","Ρεύμα")}</option></select></label>
         {form.bill_type&&<>
-        {field("provider_name",t("Provider","Πάροχος"),{maxLength:200})}
-        {field("invoice_number",t("Bill number","Αριθμός λογαριασμού"),{maxLength:100})}
+        {(!villa||form.bill_type==="electricity")&&field("provider_name",t("Provider","Πάροχος"),{maxLength:200})}
+        {field("invoice_number",t("Bill number","Αριθμός λογαριασμού"),{maxLength:100,required:!!villa})}
         {field("invoice_date",t("Invoice date","Ημερομηνία λογαριασμού"),{type:"date",required:true,max:getTodayLocalDate()})}
         {field("billing_from",t("Billing period from","Περίοδος από"),{type:"date",required:true})}
         {field("billing_to",t("Billing period to","Περίοδος έως"),{type:"date",required:true,min:form.billing_from})}
         {field("total_amount",t("Total amount including VAT (€)","Συνολικό ποσό με ΦΠΑ (€)"),{type:"number",required:true,min:0,step:"0.01",max:"9999999999.99"})}
         {field("meter_number",t("Meter number","Αριθμός ρολογιού"),{maxLength:100})}
         {field("supply_number",t("Supply number","Αριθμός παροχής"),{maxLength:100})}
-        {field("consumption",form.bill_type==="water"?t("Consumption (litres)","Κατανάλωση (λίτρα)"):t("Consumption (kWh)","Κατανάλωση (kWh)"),{type:"number",min:0,step:"0.01"})}
-        <div><button type="button" className="refresh-button" onClick={scanBill}>{busy?tr("Processing…"):t("Scan bill","Σάρωση λογαριασμού")}</button>
-          {file&&<p className="text-xs break-all">{file.name}</p>}</div>
-        <label className={label}>{t("Bill PDF (optional)","PDF λογαριασμού (προαιρετικό)")}<input type="file" accept=".pdf,application/pdf" className={input} onChange={e=>setFile(e.target.files[0]||null)}/>{form.has_attachment&&!file&&<span className="text-xs text-slate-500">{t("Existing PDF retained","Διατηρείται το υπάρχον PDF")}</span>}</label>
+        {form.bill_type==="water"&&villa&&<>
+          {field("startM3",t("Previous reading (m³)","Προηγούμενη ένδειξη (m³)"),{type:"number",min:0,step:"0.001"})}
+          {field("endM3",t("New reading (m³)","Νέα ένδειξη (m³)"),{type:"number",min:0,step:"0.001"})}
+        </>}
+        {field("consumption",form.bill_type==="water"?t("Consumption (litres)","Κατανάλωση (λίτρα)"):t("Consumption (kWh)","Κατανάλωση (kWh)"),{type:"number",required:!!villa,min:0,step:"0.01"})}
+        <div className="col-span-full grid gap-3 rounded-xl bg-teal-50 p-4 text-sm text-teal-950 sm:grid-cols-3">
+          <div>{t("Consumption period","Περίοδος κατανάλωσης")}<strong className="block">{form.billing_from&&form.billing_to?dateLabel(form.billing_from)+" – "+dateLabel(form.billing_to):"—"}</strong></div>
+          <div>{t("Consumption","Κατανάλωση")}<strong className="block">{form.consumption===""||form.consumption==null?"—":form.bill_type==="water"?Number(form.consumption)/1000+" m³":form.consumption+" kWh"}</strong></div>
+          <div>{t("Payment deadline (preview)","Λήξη πληρωμής (προβολή)")}<strong className="block">{form.due_date?dateLabel(form.due_date):"—"}</strong></div>
+          {form.bill_type==="water"&&form.startM3!==""&&form.endM3!==""&&form.startM3!=null&&form.endM3!=null&&<>
+            {!villa&&<div className="col-span-full">{t("Meter readings","Ενδείξεις μετρητή")} · {form.startM3} → {form.endM3} m³</div>}
+            {Math.abs((Number(form.endM3)-Number(form.startM3))*1000-Number(form.consumption))>0.005&&<strong className="col-span-full text-amber-900">{t("Check consumption against the readings.","Ελέγξτε την κατανάλωση με βάση τις ενδείξεις.")}</strong>}
+          </>}
+        </div>
         <label className={label+" sm:col-span-2"}>{t("Notes","Σημειώσεις")}<textarea className={input} value={form.notes||""} onChange={e=>change("notes",e.target.value)}/></label>
         </>}
       </fieldset>
-      <p className="text-xs text-slate-600">{t("The bill is charged once in its invoice month and allocated using the plot shares at registration, without extra VAT.","Ο λογαριασμός χρεώνεται μία φορά στον μήνα έκδοσης και επιμερίζεται βάσει των χιλιοστών κατά την καταχώριση, χωρίς επιπλέον ΦΠΑ.")}</p>
+      <p className="text-xs text-slate-600">{villa?t("Saved to this villa without adding a separate customer charge.","Αποθήκευση στην κατοικία χωρίς επιπλέον χρέωση πελάτη."):t("The bill is charged once in its invoice month and allocated using the plot shares at registration, without extra VAT.","Ο λογαριασμός χρεώνεται μία φορά στον μήνα έκδοσης και επιμερίζεται βάσει των χιλιοστών κατά την καταχώριση, χωρίς επιπλέον ΦΠΑ.")}</p>
       <div className="flex flex-wrap gap-2"><button type="submit" className="primary-button" disabled={busy||!form.bill_type}>{tr(busy?"Saving...":"Save record")}</button><button type="button" className="refresh-button" disabled={busy} onClick={()=>{setForm(null);setFile(null);setError("");}}>{tr("Cancel")}</button></div>
     </form>}
+    {villa&&bills.length>0&&<h4 className="font-semibold">{t("Latest bills","Πρόσφατοι λογαριασμοί")}</h4>}
     {bills.map(bill=><div key={bill.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
-      <div><strong className="text-sm text-slate-800">{kindLabel(bill.bill_type)}{bill.provider_name?" · "+bill.provider_name:""}</strong><p className="text-xs text-slate-500">{dateLabel(bill.invoice_date)}{bill.invoice_number?" · "+bill.invoice_number:""}</p></div>
-      <div className="flex flex-wrap items-center gap-2"><strong className="tabular-nums text-teal-900">{money(bill.total_amount)}</strong>{bill.has_attachment&&<button type="button" className="refresh-button" disabled={busy} onClick={()=>download(bill)}>PDF</button>}<button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>start(bill.bill_type,bill)}>{tr("Edit")}</button><button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>remove(bill)}>{tr("Delete")}</button></div>
+      <div><strong className="text-sm text-slate-800">{kindLabel(bill.bill_type)}{bill.provider_name?" · "+bill.provider_name:""}</strong><p className="text-xs text-slate-500">{dateLabel(bill.invoice_date)}{bill.invoice_number?" · "+bill.invoice_number:""}</p>{villa&&<p className="text-sm text-teal-800">{dateLabel(bill.billing_from)} – {dateLabel(bill.billing_to)} · {bill.bill_type==="water"?Number(bill.consumption)/1000+" m³":Number(bill.consumption)+" kWh"}</p>}</div>
+      <div className="flex flex-wrap items-center gap-2"><strong className="tabular-nums text-teal-900">{money(bill.total_amount)}</strong>{bill.has_attachment&&<button type="button" className="refresh-button" disabled={busy} onClick={()=>download(bill)}>PDF</button>}{!villa&&<><button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>editBill(bill)}>{tr("Edit")}</button><button type="button" className="refresh-button" disabled={busy||!!form} onClick={()=>remove(bill)}>{tr("Delete")}</button></>}</div>
     </div>)}
-    {!bills.length&&!form&&<p className="text-sm text-slate-500">{t("No utility bills for this month.","Δεν υπάρχουν λογαριασμοί νερού ή ρεύματος για αυτόν τον μήνα.")}</p>}
+    {!bills.length&&!form&&<p className="text-sm text-slate-500">{villa?t("No saved bills.","Δεν υπάρχουν λογαριασμοί."):t("No utility bills for this month.","Δεν υπάρχουν λογαριασμοί νερού ή ρεύματος για αυτόν τον μήνα.")}</p>}
   </section>;
 }
 
@@ -5003,7 +5273,7 @@ function CommunalPlotExpenses({group,month,refresh,apiRequest,initiallyOpen,onSa
     <div id={"communal-plot-"+groupId} hidden={!open} className="p-4 sm:p-5">
       {loading?<p className="muted">{tr("Loading records from Django...")}</p>:ready&&<>
         {Array.isArray(result.programs)?<PlotPrograms group={group} programs={result.programs} apiRequest={apiRequest} onSaved={onSaved}/>:<p className="muted">{t("Update the backend to manage plot programs.","Ενημερώστε τον διακομιστή για τα προγράμματα οικοπέδου.")}</p>}
-        {Array.isArray(result.utility_bills)&&<PlotUtilityBills group={group} month={month} bills={result.utility_bills} apiRequest={apiRequest} onSaved={onSaved}/>}
+        {Array.isArray(result.utility_bills)&&<PlotUtilityBills key={group.id+"-"+month} group={group} month={month} bills={result.utility_bills} apiRequest={apiRequest} onSaved={onSaved}/>}
         {result.restricted&&<p role="alert" className="warning-banner">{t("Some linked charges are hidden by the confidentiality rules. The totals only include accessible entries.","Ορισμένες συνδεδεμένες χρεώσεις αποκρύπτονται λόγω εμπιστευτικότητας. Τα σύνολα αφορούν μόνο τις προσβάσιμες εγγραφές.")}</p>}
         <div className="my-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           {[
@@ -7461,7 +7731,15 @@ function PendingInvoiceWorkspace({data, apiRequest, loadAll, token, onRefresh, o
   }
   const t=(en,el)=>uiLanguage==='el'?el:en;
   async function reload(){const list=await loadAll('/pending-invoices/');setRows(list);return list;}
-  useEffect(()=>{reload().then(list=>choose(communalGroup?null:list[0]||null)).catch(e=>setError(e.message));if(!communalGroup)loadAll('/special-projects/').then(setProjects).catch(e=>setError(e.message));},[]);
+  const autoStarted=useRef(false);
+  useEffect(()=>{
+    if(communalGroup){
+      if(!autoStarted.current){autoStarted.current=true;scanInvoices();}
+      return;
+    }
+    reload().then(list=>choose(list[0]||null)).catch(e=>setError(e.message));
+    loadAll('/special-projects/').then(setProjects).catch(e=>setError(e.message));
+  },[]);
   function choose(row){if(row?.id!==selected?.id){previewId.current=null;setPreview('');}setOcrRetry(0);setSelected(row);setZoom(75);setRotation(0);setForm(row?{supplier:row.suggested_supplier||'',invoice_number:row.suggested_invoice_number||'',invoice_date:row.suggested_invoice_date||'',amount:row.suggested_amount??'',department:'',ownership:communalGroup?'customer':'',company_fuel:false,fuel_employee:'',gas_type:'',house:'',grouped_villa:communalGroup?String(communalGroup.id):'',grouped_as_normal:false,special_project:'',project_cost_type:'materials',description:''}:{});}
   useEffect(()=>{setPreview('');if(!selected)return;let cancelled=false,url='';const controller=new AbortController();apiFetch(`${API_URL}/pending-invoices/${selected.id}/preview/`,{headers:{Authorization:`Bearer ${token}`},signal:controller.signal}).then(r=>{if(!r.ok)throw Error(`Preview failed (${r.status})`);return r.blob();}).then(blob=>{if(!cancelled){url=URL.createObjectURL(blob);previewId.current=selected.id;setPreview(url);}}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;controller.abort();if(url)URL.revokeObjectURL(url);};},[selected?.id,token]);
   useEffect(()=>{
@@ -7481,7 +7759,7 @@ function PendingInvoiceWorkspace({data, apiRequest, loadAll, token, onRefresh, o
   async function upload(files){if(!files.length||busy)return;setBusy(true);setError('');setOpen(true);const failures=[];let first=null;try{for(const file of files){try{const body=new FormData();body.append('attachment',file);const row=await apiRequest('/pending-invoices/',{method:'POST',body});first=first||row;}catch(e){failures.push(`${file.name}: ${e.message}`);}}const list=await reload();if(!selected||communalGroup)choose(first||(communalGroup?null:list[0])||null);}catch(e){failures.push(e.message);}finally{setBusy(false);setError(failures.join('\n'));}}
   function change(key,value){setForm(old=>({...old,[key]:value,...(key==='ownership'?{house:'',grouped_villa:'',company_fuel:false,fuel_employee:'',gas_type:''}:key==='grouped_villa'?{house:'',grouped_as_normal:false}:{})}));}
   function projectChange(value){const p=projects.find(x=>String(x.id)===value);setForm(old=>({...old,special_project:value,grouped_villa:'',company_fuel:false,fuel_employee:'',gas_type:'',...(p?{ownership:p.billing_method==='fixed'?'company':'customer',house:p.billing_method==='fixed'?'':String(p.house)}:{})}));}
-  async function confirm(e){e.preventDefault();if(busy||recognizing||!selected)return;if(!window.confirm((communalGroup?communalGroup.name+' · '+form.invoice_number+' · '+form.amount+' €\n':'')+t('Have you verified all invoice details?','Ελέγξατε όλα τα στοιχεία του τιμολογίου;')))return;setBusy(true);setError('');try{await apiRequest(`/pending-invoices/${selected.id}/confirm/`,{method:'POST',body:JSON.stringify({...form,house:form.house||null,special_project:form.special_project||null,project_cost_type:form.special_project?form.project_cost_type:'',confirmed:true})});const remaining=rows.filter(r=>r.id!==selected.id);setRows(remaining);choose(remaining[0]||null);toast.success(t('Invoice registered','Το τιμολόγιο καταχωρίστηκε'));await onRefresh();}catch(e){setError(e.message);}finally{setBusy(false);}}
+  async function confirm(e){e.preventDefault();if(busy||recognizing||!selected)return;if(!window.confirm((communalGroup?communalGroup.name+' · '+form.invoice_number+' · '+form.amount+' €\n':'')+t('Have you verified all invoice details?','Ελέγξατε όλα τα στοιχεία του τιμολογίου;')))return;setBusy(true);setError('');try{await apiRequest(`/pending-invoices/${selected.id}/confirm/`,{method:'POST',body:JSON.stringify({...form,grouped_villa:communalGroup?.id||"",grouped_as_normal:false,house:form.house||null,special_project:form.special_project||null,project_cost_type:form.special_project?form.project_cost_type:'',confirmed:true})});const remaining=rows.filter(r=>r.id!==selected.id);setRows(remaining);choose(remaining[0]||null);toast.success(t('Invoice registered','Το τιμολόγιο καταχωρίστηκε'));await onRefresh();}catch(e){setError(e.message);}finally{setBusy(false);}}
   const field=(key,label,type='text')=><label className={key==='description'?'col-span-full':''}>{label}<input className="rounded-lg border border-teal-200 bg-white px-3 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30" required={key!=='description'&&!(form.company_fuel&&key==='invoice_number')} type={type} step={type==='number'?'0.01':undefined} min={type==='number'?'0':undefined} value={form[key]??''} onChange={e=>change(key,e.target.value)}/></label>;
   const select=(key,label,options,required=true,disabled=false)=><label className={key==='supplier'?'col-span-full':''}>{label}<SearchableSelect exactKind={key==='house'?'villas':undefined} className="rounded-lg border border-teal-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30" required={required} disabled={disabled} value={form[key]??''} onChange={e=>key==='special_project'?projectChange(e.target.value):change(key,e.target.value)}><option value="">{tr('Select')}</option>{options.map(([id,name])=><option key={id} value={id}>{name}</option>)}</SearchableSelect></label>;
   const picker=(multiple,label)=><label className="primary-button pk-invoice-picker">{label}<input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple={multiple} disabled={busy||recognizing} onChange={e=>{const files=Array.from(e.target.files);e.target.value='';upload(files);}}/></label>;
@@ -7504,8 +7782,6 @@ function PendingInvoiceWorkspace({data, apiRequest, loadAll, token, onRefresh, o
   {field('amount',tr('Amount')+' (€)','number')}
   {select('department',tr('Department'),data.departments.map(d=>[d.id,d.name]))}
   {!communalGroup&&select('special_project',t('Construction work','Κατασκευαστική εργασία'),projects.map(p=>[p.id,`${p.title} · ${p.house_name}`]),false)}
-  {!communalGroup&&form.ownership==='customer'&&!form.special_project&&select('grouped_villa',t('Grouped Villas','Ομάδες Βιλών'),(data.groupedVillas||[]).map(g=>[g.id,g.name]),false)}
-  {!communalGroup&&form.grouped_villa&&<GroupedBillingChoice normal={!!form.grouped_as_normal} onChange={value=>change("grouped_as_normal",value)}/>}
   {form.grouped_villa&&<p className="muted">{t('The invoice amount will be split by xiliosta with letter suffixes.','Το ποσό θα επιμεριστεί βάσει χιλιοστών με γράμματα στον αριθμό τιμολογίου.')}</p>}
   {form.ownership==='customer'&&!form.grouped_villa&&select('house',tr('Villa'),data.villas.filter(v=>!v.is_company_property&&v.customer).map(v=>[v.id,v.name]),true,!!form.special_project)}
   {form.special_project&&select('project_cost_type',t('Cost type','Τύπος κόστους'),[['materials',t('Materials','Υλικά')],['subcontractor',t('Subcontractor','Υπεργολάβος')],['other',tr('Other')]])}
