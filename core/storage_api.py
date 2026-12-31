@@ -16,6 +16,16 @@ def _tax_digits(value):
     return re.sub(r"\D", "", str(value or ""))
 
 
+def _supplier_name(value):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", str(value or "").casefold()) if c.isalnum()).replace("ς", "σ")
+
+
+def _supplier_matches_name(stored, scanned):
+    a, b = _supplier_name(stored), _supplier_name(scanned)
+    return bool(a and b and (a == b or (min(len(a), len(b)) >= 6 and (a in b or b in a))))
+
+
 def _stock_code(product):
     raw = product.supplier_code.strip().upper().removeprefix("ΕΙΔΗ-")
     return raw.zfill(8) if raw.isdecimal() else ""
@@ -125,9 +135,20 @@ class StorageManagerView(APIView):
             result = scan_stock(upload.read(), int(request.data.get("page", 1)))
         except (OSError, RuntimeError) as exc:
             raise ValidationError("Unreadable invoice. Try another scan or enter manually.") from exc
-        suppliers = [s for s in Supplier.objects.all() if _tax_digits(s.tax_number) == result["tax"]]
+        catalog = list(Supplier.objects.all())
+        tax = _tax_digits(result["tax"])
+        suppliers = [s for s in catalog if tax and _tax_digits(s.tax_number) == tax]
+        match_method = "tax" if suppliers else "name"
+        if not suppliers:
+            suppliers = [s for s in catalog if _supplier_matches_name(s.name, result.get("supplier_name"))]
         supplier = suppliers[0] if len(suppliers)==1 else None
         result["supplier"] = supplier.pk if supplier else None
+        result["supplier_match_method"] = match_method
+        result["supplier_tax_missing"] = bool(supplier and not _tax_digits(supplier.tax_number))
+        result["supplier_tax_conflict"] = bool(supplier and _tax_digits(supplier.tax_number) and _tax_digits(supplier.tax_number) != tax)
+        if result["supplier_tax_conflict"]:
+            result["supplier"] = None
+        result["scanned_supplier_name"] = result.get("supplier_name", "")
         result["supplier_name"] = supplier.name if supplier else result.get("supplier_name", "")
         result["supplier_match_count"] = len(suppliers)
         by_code = {}
@@ -160,8 +181,20 @@ class StorageManagerView(APIView):
                     marker = ""
                     if d.get("scan_number"):
                         number = str(d["scan_number"])
-                        if not number.isdecimal() or _tax_digits(supplier.tax_number) != "802329269":
+                        tax = _tax_digits(d.get("scan_tax"))
+                        stored_tax = _tax_digits(supplier.tax_number)
+                        if not number.isdecimal() or tax != "802329269":
                             raise ValidationError("Verify the scanned supplier and number.")
+                        if stored_tax and stored_tax != tax:
+                            raise ValidationError("Supplier VAT number conflicts with the scanned invoice.")
+                        if not stored_tax:
+                            if not _supplier_matches_name(supplier.name, d.get("scan_supplier_name")):
+                                raise ValidationError("Verify the scanned supplier name.")
+                            if d.get("update_supplier_tax") is True:
+                                if any(_tax_digits(s.tax_number) == tax for s in Supplier.objects.exclude(pk=supplier.pk)):
+                                    raise ValidationError("This VAT number already belongs to another supplier.")
+                                supplier.tax_number = tax
+                                supplier.save(update_fields=["tax_number"])
                         year = date.fromisoformat(d["date"]).year
                         marker = f"Stock OCR · {year} · {number}"
                         if StorageReceipt.objects.filter(supplier=supplier, notes=marker).exists():
