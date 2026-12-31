@@ -4217,6 +4217,7 @@ function stockEuro(value){
 
 function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOptions,receipts,supplier,date,today,save,disabled,t,blank}){
   const [markup,setMarkup]=useState('');
+  const [zoom,setZoom]=useState(100);
   const [accepted,setAccepted]=useState(false);
   const [override,setOverride]=useState(false);
   useEffect(()=>{setAccepted(false);setOverride(false)},[rows,info,supplier,date]);
@@ -4241,21 +4242,31 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
       const next={...r,...patch};
       if('code' in patch&&patch.code!==r.code)next.product='';
       if('product' in patch)next.units=String(available.find(p=>String(p.id)===next.product)?.package_size||1);
-      if('net' in patch||'vat' in patch||('quantity' in patch&&next.net!=='')){
+      if ('line_net' in patch) {
+        const q=Number(next.quantity);
+        next.net=q>0&&next.line_net!==''&&Number(next.line_net)>=0?String(Number(next.line_net)/q):'';
+      }
+      if ('net' in patch || 'quantity' in patch) next.line_net=next.net!==''&&Number(next.quantity)>0?(Number(next.net)*Number(next.quantity)).toFixed(2):'';
+      if('line_net' in patch||'net' in patch||'vat' in patch||('quantity' in patch&&next.net!=='')){
         const q=Number(next.quantity);
         next.price=q>0&&next.net!==''&&next.vat!==''&&Number(next.net)>=0?
           (Math.round(q*Number(next.net)*100+1e-7)*(100+Number(next.vat))/10000/q).toFixed(4):'';
       }
-      if('price' in patch)next.net='';
+      if('price' in patch){next.net='';next.line_net='';}
       return next;
     }));
   }
   function num(i,r,key,label,step){
     return <label className="min-w-0 text-xs font-semibold text-slate-600">{label}
-      <input className={control} type="number" step={step} min="0" value={r[key]??''} onChange={e=>change(i,{[key]:e.target.value})}/>
+      <input className={control+((r[key]===''||r[key]==null||!Number.isFinite(Number(r[key]))||((key==='quantity'||key==='units')&&Number(r[key])<=0))?' !border-red-500 !bg-red-50':'')} type="number" step={step} min="0" value={r[key]??''} onChange={e=>change(i,{[key]:e.target.value})}/>
     </label>;
   }
-  return <section className="grid min-w-0 gap-4">
+  return <div className="grid min-w-0 gap-4 xl:grid-cols-2 xl:items-start">
+    {info.preview&&<aside className="min-w-0 rounded-xl border bg-slate-50 p-3 xl:sticky xl:top-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><strong>{t("Original invoice","Αρχικό τιμολόγιο")}</strong><div className="flex items-center gap-3"><button type="button" onClick={()=>setZoom(z=>Math.max(75,z-25))}>−</button><span>{zoom}%</span><button type="button" onClick={()=>setZoom(z=>Math.min(250,z+25))}>+</button></div></div>
+      <div className="max-h-[75vh] overflow-auto bg-white"><img alt={t("Original invoice","Αρχικό τιμολόγιο")} src={"data:image/jpeg;base64,"+info.preview} style={{width:zoom+"%",maxWidth:"none"}}/></div>
+    </aside>}
+    <section className="grid min-w-0 gap-4">
     <div className="grid items-end gap-3 rounded-xl bg-slate-100 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
       <label>{t("Invoice number","Αριθμός τιμολογίου")}<input className={control} value={info.number} onChange={e=>setInfo({...info,number:e.target.value})}/></label>
       {info.manualTotal?<label>{t("Enter invoice total","Συμπληρώστε το σύνολο τιμολογίου")}<input type="number" step="0.01" min="0" className={control} value={info.total} onChange={e=>setInfo({...info,total:e.target.value})}/></label>:<div>{t("Scanned total","Σύνολο τιμολογίου")}<strong className="block text-lg">{info.total===""?"—":stockEuro(Number(info.total))}</strong></div>}
@@ -4272,8 +4283,8 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
           <span>{i+1} · {r.source?.code||t("Manual row","Νέα γραμμή")} · {stockEuro(stockLineTotal(r))}</span>
           <button type="button" className="text-rose-700" disabled={rows.length===1} onClick={()=>setRows(old=>old.filter((_,j)=>j!==i))}>{t("Remove","Αφαίρεση")}</button>
         </div>
-        {!!r.source?.issues?.length&&<div className="min-w-0 rounded-lg border border-amber-300 bg-amber-50 p-3">
-          <strong className="text-sm text-amber-950">{t("Check row","Έλεγχος γραμμής")} {i+1} · {r.source.issues.map(key=>reviewLabels[key]).join(" · ")}</strong>
+        {!!r.source?.issues?.length&&<div className="min-w-0 rounded-lg border border-red-300 bg-red-50 p-3">
+          <strong className="text-sm text-red-800">{t("Check row","Έλεγχος γραμμής")} {i+1} · {r.source.issues.map(key=>reviewLabels[key]).join(" · ")}</strong>
           <div className="mt-2 overflow-auto rounded bg-white"><img src={"data:image/png;base64,"+r.source.line_preview} className="w-full min-w-[980px] max-w-none" alt={t("Original invoice row","Αρχική γραμμή τιμολογίου")}/></div>
         </div>}
         <div className="grid min-w-0 items-center gap-3 md:grid-cols-2">
@@ -4284,7 +4295,7 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
           </label>
         </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          {r.source&&<label className="text-xs font-semibold text-slate-600">{t("Supplier code","Κωδικός είδους")}<input className={control} inputMode="numeric" maxLength={8} value={r.code} onChange={e=>change(i,{code:e.target.value.replace(/\D/g,"")})}/></label>}
+          {r.source&&<label className="text-xs font-semibold text-slate-600">{t("Supplier code","Κωδικός είδους")}<input className={control+(!/^\d{8}$/.test(r.code)?" !border-red-500 !bg-red-50":"")} inputMode="numeric" maxLength={8} value={r.code} onChange={e=>change(i,{code:e.target.value.replace(/\D/g,"")})}/></label>}
           {r.product==="new"&&<div className="col-span-full grid gap-3 rounded-lg bg-amber-50 p-3 sm:grid-cols-2">
             <label className="col-span-full text-sm font-bold text-amber-900">{t("New product · verify the name or select an existing product above","Νέο είδος · ελέγξτε την ονομασία ή επιλέξτε υπάρχον προϊόν παραπάνω")}
               <input className={control} maxLength={200} value={r.name} onChange={e=>change(i,{name:e.target.value})}/>
@@ -4296,7 +4307,8 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
           {num(i,r,'quantity',t("Packages","Συσκευασίες"),'.001')}
           {num(i,r,'units',t("Units / pack","Τεμάχια / συσκ."),'.001')}
           {num(i,r,'net',t("Net / pack","Καθαρή τιμή / συσκ."),'.0001')}
-          <label className="text-xs font-semibold text-slate-600">{t("VAT","ΦΠΑ")}<select className={control} value={r.vat} onChange={e=>change(i,{vat:e.target.value})}>{r.vat===""&&<option value="">—</option>}{[0,6,13,24].map(v=><option key={v} value={v}>{v}%</option>)}</select></label>
+          {num(i,r,'line_net',t("Net line total (after discount)","Καθαρή αξία γραμμής μετά έκπτωση"),'.01')}
+          <label className="text-xs font-semibold text-slate-600">{t("VAT","ΦΠΑ")}<select className={control+(r.vat===""?" !border-red-500 !bg-red-50":"")} value={r.vat} onChange={e=>change(i,{vat:e.target.value})}>{r.vat===""&&<option value="">—</option>}{[0,6,13,24].map(v=><option key={v} value={v}>{v}%</option>)}</select></label>
           {num(i,r,'price',t("With VAT / pack","Με ΦΠΑ / συσκ."),'.0001')}
         </div>
         {p&&next&&<div className="grid grid-cols-2 gap-3 rounded-lg bg-teal-50 p-3 text-xs text-teal-900 lg:grid-cols-4">
@@ -4317,7 +4329,7 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
         {t("Confirm and update stock","Επιβεβαίωση και ενημέρωση αποθήκης")} · {stockEuro(total)}
       </button>
     </div>
-  </section>;
+  </section></div>;
 }
 
 function StorageManager({data, apiRequest, onRefresh}) {
@@ -4358,10 +4370,10 @@ function StorageManager({data, apiRequest, onRefresh}) {
         const match=product(item.product);
         return {...blank(),category:match?.category||(item.new_product?"other":""),product:match?String(match.id):item.new_product&&item.code?"new":"",
           code:item.code,name:item.name||"",unit:"piece",
-          units:String(match?.package_size||1),quantity:item.quantity,price:item.price,net:item.net_price,vat:item.vat,source:item};
+          units:String(match?.package_size||1),quantity:item.quantity,price:item.price,net:item.net_price,line_net:item.line_net??"",vat:item.vat,source:item};
       });
       setRows(draft);setSupplier(info.supplier?String(info.supplier):"");setDate(info.date);
-      setScanInfo({number:info.number,total:info.total,manualTotal:info.total==="",review:info.verified===false||info.items.some(item=>item.issues?.length)});setStockFile(null);
+      setScanInfo({preview:info.invoice_preview,number:info.number,total:info.total,manualTotal:info.total==="",review:info.verified===false||info.items.some(item=>item.issues?.length)});setStockFile(null);
     }catch(err){setError(err.message);}finally{setBusy(false);}
   }
   const [inventoryPage,setInventoryPage]=useState(1);
