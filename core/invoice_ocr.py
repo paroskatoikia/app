@@ -254,7 +254,7 @@ def scan_utility_page(data):
     return utility_suggestions(document_words(data))
 
 
-def _read_panel(image, digits=False):
+def _read_panel(image, digits=False, language="eng"):
     import subprocess
     from django.conf import settings
     stream = io.BytesIO()
@@ -262,7 +262,7 @@ def _read_panel(image, digits=False):
     try:
         return subprocess.check_output(
             [getattr(settings, "TESSERACT_CMD", "") or "tesseract", "stdin", "stdout",
-             "--psm", "6", "-l", "eng"] + (["-c", "tessedit_char_whitelist=0123456789/.,-"] if digits else []),
+             "--psm", "6", "-l", language] + (["-c", "tessedit_char_whitelist=0123456789/.,-"] if digits else []),
             input=stream.getvalue(), timeout=12, stderr=subprocess.DEVNULL
         ).decode().strip()
     except subprocess.SubprocessError as exc:
@@ -418,10 +418,63 @@ def scan_stock(data, page_number=1):
     return dict(_stock_table(image), pages=count, page=page_number)
 
 
+def _stock_grid(image):
+    """Match the supplier's grid even when a scan loses some vertical lines."""
+    from PIL import Image, ImageOps
+    # Follow the horizontal rule under the grey table header across the sheet.
+    def header(im):
+        points = []
+        for x in range(120,1510,120):
+            strip = im.crop((x-45,990,x+45,1120)).resize((1,130),Image.Resampling.BOX)
+            vals = list(strip.tobytes())
+            bottom = min(range(130),key=vals.__getitem__)
+            if vals[bottom]<105:
+                points.append((x,990+bottom))
+        return points
+    from statistics import median
+    points = header(image)
+    if len(points)>=7:
+        slope = median((v-y)/(u-x) for x,y in points for u,v in points if u-x>450)
+        if abs(slope+.004)>.002 and abs(slope)<.055:
+            import math
+            image=image.rotate(math.degrees(math.atan(slope)+.004),resample=Image.Resampling.BICUBIC,fillcolor=255)
+            points=header(image)
+        if len(points)>=7:
+            dy=round(median(y+.004*(x-816) for x,y in points)-1053)
+            if 5 < abs(dy) < 60:
+                image=image.crop((0,dy,1632,dy+2324))
+    if sum(image.histogram()[:85]) < 45000:
+        image=ImageOps.autocontrast(image,cutoff=1)
+    # Template fractions are measured from the two outer rules, not the page edges.
+    guide=(0,.120,.386,.426,.519,.612,.705,.772,.866,.960,1)
+    best=None
+    for threshold in (125,165,190):
+        mask=image.point(lambda p:255 if p<threshold else 0)
+        profile=mask.crop((0,1090,1632,1700)).resize((1632,1),Image.Resampling.BOX).tobytes()
+        for strength in (65,40):
+            peaks=[(a+b)//2 for a,b in _stock_bands(profile,strength,6) if b-a<=16]
+            for left in [v for v in peaks if 15<v<180]:
+                for right in [v for v in peaks if 1450<v<1620]:
+                    if not 1350<right-left<1570:
+                        continue
+                    target=[round(left+(right-left)*f) for f in guide]
+                    nearest=[min(peaks,key=lambda v:abs(v-t)) for t in target]
+                    fitted=[v if abs(v-t)<=10 else t for v,t in zip(nearest,target)]
+                    hits=sum(abs(v-t)<=10 for v,t in zip(nearest,target))
+                    if best is None or hits>best[0]:
+                        best=(hits,fitted)
+            if best and best[0]==11:
+                return image,best[1]
+    if best and best[0]>=7:
+        return image,best[1]
+    raise ValueError("Cannot align the invoice grid. Scan the entire page with both table edges visible.")
+
+
 def _stock_table(image):
     import base64
     from PIL import Image
     from decimal import ROUND_HALF_UP
+    image,xs = _stock_grid(image)
     tax = "802329269"
     if tax not in re.sub(r"\s+", "", _read_panel(image.crop((751,230,1100,335)))):
         raise ValueError("Could not verify the supplier ΑΦΜ. Use manual entry.")
@@ -435,9 +488,6 @@ def _stock_table(image):
     mask = image.point(lambda p:255 if p < 125 else 0)
     def density(bounds, size):
         return mask.crop(bounds).resize(size, Image.Resampling.BOX).tobytes()
-    xs = [(a+b)//2 for a,b in _stock_bands(density((0,1090,1632,1700),(1632,1)),65,6)]
-    if len(xs) != 11 or not 145 < xs[1]-xs[0] < 205:
-        raise ValueError("Could not locate the product columns.")
     ink = density((xs[0]+70,1061,xs[1]-10,1700),(1,639))
     ys = [1061+(a+b)//2 for a,b in _stock_bands(ink,22,4) if b-a>8]
     if not ys:
@@ -462,6 +512,14 @@ def _stock_table(image):
                 and vat in {"0","6","13","24"}):
             raise ValueError(f"Unclear values on product row {i+1}.")
         quantity, unit, value = map(money,(qty,price,net))
+        if (unit*quantity).quantize(Decimal(".01"),ROUND_HALF_UP) != value:
+            # Retry a blurred price on its own. Never derive a price from the total.
+            from PIL import ImageOps
+            mid = ys[i]+round((xs[4]-160)*-.004)
+            cell = image.crop((xs[4]+9,mid-12,xs[5]-5,mid+12))
+            retry = _read_panel(ImageOps.expand(cell.resize((cell.width*3,72)),16,255),True)
+            if re.fullmatch(r"\d+[.,]\d{3}",retry):
+                unit = money(retry)
         if quantity <= 0 or (unit*quantity).quantize(Decimal(".01"),ROUND_HALF_UP) != value:
             raise ValueError(f"Discount or inconsistent amount on row {i+1}. Review manually.")
         gross = value*(100+Decimal(vat))/100

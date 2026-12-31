@@ -4215,16 +4215,20 @@ function stockEuro(value){
   return value==null||!Number.isFinite(value)?'—':value.toLocaleString(uiLanguage==='el'?'el-GR':'en-IE',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:4});
 }
 
-function StockScanReview({info,setInfo,rows,setRows,products,receipts,supplier,date,today,save,disabled,t,blank}){
+function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOptions,receipts,supplier,date,today,save,disabled,t,blank}){
   const [markup,setMarkup]=useState('');
   const [accepted,setAccepted]=useState(false);
   const [override,setOverride]=useState(false);
   useEffect(()=>{setAccepted(false);setOverride(false)},[rows,info,supplier,date]);
   const available=products.filter(p=>p.active);
-  const before=stockPricing(receipts,[],today),after=stockPricing(receipts,rows,today);
+  const draftKey=r=>r.product==="new"?"new-"+r.code:r.product;
+  const before=stockPricing(receipts,[],today),after=stockPricing(receipts,rows.map(r=>({...r,product:draftKey(r)})),today);
   const total=rows.reduce((s,r)=>s+stockLineTotal(r),0);
   const different=Math.round(total*100)!==Math.round(Number(info.total)*100);
-  const invalid=rows.filter(r=>!r.product||!(Number(r.quantity)>0)||!(Number(r.units)>0)||r.price===''||!(Number(r.price)>=0)).length;
+  const keyOf=name=>String(name||"").normalize("NFKD").toLowerCase().replace(/ς/g,"σ").replace(/[^\p{L}\p{N}]/gu,"");
+  const duplicate=r=>r.product==="new"&&r.name&&products.find(p=>keyOf(p.name)===keyOf(r.name));
+  const invalid=rows.filter(r=>!r.product||(r.product==="new"&&(!keyOf(r.name)||!r.category||!r.unit||duplicate(r)))||
+    (r.source&&!/^\d{8}$/.test(r.code))||!(Number(r.quantity)>0)||!(Number(r.units)>0)||r.price===''||!(Number(r.price)>=0)).length;
   const ready=!disabled&&supplier&&date&&date<=today&&/^\d{4,8}$/.test(info.number)&&rows.length>0&&!invalid&&Number.isFinite(total)&&(!different||override)&&accepted;
   const control="mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-teal-500";
   function change(index,patch){
@@ -4255,8 +4259,8 @@ function StockScanReview({info,setInfo,rows,setRows,products,receipts,supplier,d
     </div>
     <p className="text-sm text-slate-600">{t("Compare unit costs including VAT. The median uses one price per purchase line. The sale estimate uses the weighted average and your markup. It is not saved.","Τιμές ανά μονάδα με ΦΠΑ. Η διάμεσος υπολογίζεται ανά γραμμή αγοράς. Η ενδεικτική τιμή πώλησης βασίζεται στο μέσο σταθμικό κόστος και την προσαύξηση. Δεν αποθηκεύεται.")}</p>
     {rows.map((r,i)=>{
-      const p=available.find(x=>String(x.id)===r.product);
-      const old=before.get(r.product),next=after.get(r.product);
+      const p=r.product==="new"?{stock:0}:available.find(x=>String(x.id)===r.product);
+      const old=before.get(r.product),next=after.get(draftKey(r));
       return <article key={i} className={'grid min-w-0 gap-3 rounded-xl border p-4 '+(p?'border-teal-200 bg-white':'border-amber-300 bg-amber-50')}>
         <div className="flex items-center justify-between gap-2 text-sm font-semibold">
           <span>{i+1} · {r.source?.code||t("Manual row","Νέα γραμμή")} · {stockEuro(stockLineTotal(r))}</span>
@@ -4266,10 +4270,19 @@ function StockScanReview({info,setInfo,rows,setRows,products,receipts,supplier,d
           <div>{r.source&&<><img className="w-full max-w-md rounded border bg-white" src={"data:image/png;base64,"+r.source.preview} alt={r.source.code}/>
           <div className="mt-1 text-xs text-slate-500">OCR · {r.source.quantity} × €{r.source.net_price} + {r.source.vat}%</div></>}</div>
           <label className="min-w-0 text-sm font-semibold">{p?t("Product","Προϊόν"):t("Select the matching product","Επιλέξτε το αντίστοιχο προϊόν")}
-            <SearchableSelect className={control} value={r.product} onChange={e=>change(i,{product:e.target.value})}><option value="">—</option>{available.map(x=><option key={x.id} value={String(x.id)}>{x.name}</option>)}</SearchableSelect>
+            <SearchableSelect className={control} value={r.product} onChange={e=>change(i,{product:e.target.value})}><option value="">—</option>{r.source&&<option value="new">{t("+ Create new product","+ Δημιουργία προϊόντος")}</option>}{available.map(x=><option key={x.id} value={String(x.id)}>{x.name}</option>)}</SearchableSelect>
           </label>
         </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          {r.source&&<label className="text-xs font-semibold text-slate-600">{t("Supplier code","Κωδικός είδους")}<input className={control} inputMode="numeric" maxLength={8} value={r.code} onChange={e=>change(i,{code:e.target.value.replace(/\D/g,"")})}/></label>}
+          {r.product==="new"&&<div className="col-span-full grid gap-3 rounded-lg bg-amber-50 p-3 sm:grid-cols-2">
+            <label className="col-span-full text-sm font-bold text-amber-900">{t("New product · verify the name or select an existing product above","Νέο είδος · ελέγξτε την ονομασία ή επιλέξτε υπάρχον προϊόν παραπάνω")}
+              <input className={control} maxLength={200} value={r.name} onChange={e=>change(i,{name:e.target.value})}/>
+            </label>
+            {duplicate(r)&&<span className="col-span-full text-sm font-semibold text-rose-800">{t("Already in stock. Select","Υπάρχει ήδη. Επιλέξτε")} {duplicate(r).name}</span>}
+            <label>{t("Category","Κατηγορία")}<select className={control} value={r.category} onChange={e=>change(i,{category:e.target.value})}>{categories.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+            <label>{t("Unit","Μονάδα")}<select className={control} value={r.unit} onChange={e=>change(i,{unit:e.target.value})}>{unitOptions.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+          </div>}
           {num(i,r,'quantity',t("Packages","Συσκευασίες"),'.001')}
           {num(i,r,'units',t("Units / pack","Τεμάχια / συσκ."),'.001')}
           {num(i,r,'net',t("Net / pack","Καθαρή τιμή / συσκ."),'.0001')}
@@ -4290,7 +4303,7 @@ function StockScanReview({info,setInfo,rows,setRows,products,receipts,supplier,d
       {!!invalid&&<strong className="text-amber-300">{t("Rows requiring review","Γραμμές για έλεγχο")} · {invalid}</strong>}
       {different&&<label className="text-amber-300"><input type="checkbox" checked={override} onChange={e=>setOverride(e.target.checked)}/> {t("I checked the difference from the invoice","Έλεγξα τη διαφορά από το τιμολόγιο")} ({stockEuro(total-Number(info.total))})</label>}
       <label><input type="checkbox" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/> {t("I checked products, quantities and prices.","Έλεγξα τα προϊόντα, τις ποσότητες και τις τιμές.")}</label>
-      <button type="button" className="rounded-lg bg-teal-600 p-3 font-bold text-white disabled:opacity-40" disabled={!ready} onClick={()=>save({action:'receive',supplier,date,scan_number:info.number,rows:rows.map(({product,quantity,units,price})=>({product,quantity,units,price}))})}>
+      <button type="button" className="rounded-lg bg-teal-600 p-3 font-bold text-white disabled:opacity-40" disabled={!ready} onClick={()=>save({action:'receive',supplier,date,scan_number:info.number,rows:rows.map(({product,quantity,units,price,code,name,category,unit})=>({product,quantity,units,price,code,...(product==="new"?{new_product:true,name,category,unit}:{})}))})}>
         {t("Confirm and update stock","Επιβεβαίωση και ενημέρωση αποθήκης")} · {stockEuro(total)}
       </button>
     </div>
@@ -4333,7 +4346,8 @@ function StorageManager({data, apiRequest, onRefresh}) {
       const info=await apiRequest("/storage/",{method:"POST",body});
       const draft=info.items.map(item=>{
         const match=product(item.product);
-        return {...blank(),category:match?.category||"",product:match?String(match.id):"",
+        return {...blank(),category:match?.category||(item.new_product?"other":""),product:match?String(match.id):item.new_product?"new":"",
+          code:item.code,name:item.name||"",unit:"piece",
           units:String(match?.package_size||1),quantity:item.quantity,price:item.price,net:item.net_price,vat:item.vat,source:item};
       });
       setRows(draft);setSupplier(info.supplier?String(info.supplier):"");setDate(info.date);
@@ -4469,7 +4483,7 @@ function StorageManager({data, apiRequest, onRefresh}) {
     </div>
     <div className="text-xs font-bold tracking-widest text-teal-800">{t('01 — DELIVERY INFORMATION','01 — ΣΤΟΙΧΕΙΑ ΠΑΡΑΛΑΒΗΣ')}</div><div className="grid gap-4 sm:grid-cols-2">{field(t('Supplier','Προμηθευτής'),select(supplier,setSupplier,data.suppliers.map(p=>[p.id,p.name]),'—'))}{field(t('Date','Ημερομηνία'),input(date,setDate,'date'))}</div></>}
   {tab==='Give Stock'&&<><div className="text-xs font-bold tracking-widest text-teal-800">{t('01 — DESTINATION','01 — ΠΡΟΟΡΙΣΜΟΣ')}</div><div className="grid gap-4 sm:grid-cols-2">{field(t('Employee','Εργαζόμενος'),select(employee,setEmployee,data.employees.map(p=>[p.id,displayName(p)]),'—'))}{field(t('Destination','Προορισμός'),select(house,setHouse,[['company',t('Company / Office','Εταιρεία / Γραφείο')],...data.villas.map(p=>[p.id,p.name])],'—','villas'))}{field(t('Date','Ημερομηνία'),<input className={control} lang="en-GB" type="date" max={today()} value={date} onChange={e=>setDate(e.target.value)}/>)}{field(t('Notes','Σημειώσεις'),input(notes,setNotes))}</div></>}
-  {tab==='Receive Stock'&&scanInfo&&<StockScanReview info={scanInfo} setInfo={setScanInfo} rows={rows} setRows={setRows} products={db.products} receipts={db.receipts} supplier={supplier} date={date} today={today()} save={save} disabled={busy||!!stockFile} t={t} blank={blank}/>}
+  {tab==='Receive Stock'&&scanInfo&&<StockScanReview info={scanInfo} setInfo={setScanInfo} rows={rows} setRows={setRows} products={db.products} categories={categories} unitOptions={unitOptions} receipts={db.receipts} supplier={supplier} date={date} today={today()} save={save} disabled={busy||!!stockFile} t={t} blank={blank}/>}
   {!scanInfo&&['Receive Stock','Give Stock'].includes(tab)&&<><div className="border-t border-slate-200 pt-4 text-xs font-bold tracking-widest text-teal-800">{t('02 — PRODUCTS','02 — ΠΡΟΪΟΝΤΑ')}</div>{rows.map((r,i)=><div key={i} className="grid gap-4 rounded-xl border border-teal-100 bg-slate-50/60 p-4"><div className="text-xs font-semibold tracking-wider text-slate-500">{t('PRODUCT','ΠΡΟΪΟΝ')} {String(i+1).padStart(2,'0')}</div>
     <div className="grid sm:grid-cols-2 gap-4">{field(t('Category','Κατηγορία'),select(r.category,v=>update(i,{category:v,product:''}),categories,'—'))}{field(t('Product','Προϊόν'),select(r.product,v=>update(i,{product:v,units:String(product(v)?.package_size||1)}),db.products.filter(p=>p.active&&p.category===r.category).map(p=>[p.id,p.name]),'—'))}{field(t('Quantity','Ποσότητα'),input(r.quantity,v=>update(i,{quantity:v}),'number'))}{r.product&&<div className="rounded-lg bg-teal-50 p-3 text-sm text-teal-900">{t('Available stock','Διαθέσιμο απόθεμα')}: {Number(product(r.product)?.stock)} {unitOptions.find(c=>c[0]===product(r.product)?.unit)?.[1]}{tab==='Receive Stock'&&<div>{t('Units entering storage','Μονάδες παραλαβής')}: {Number(r.quantity)*Number(r.units)}</div>}</div>}{tab==='Give Stock'&&<>{field(t('Selling price per unit (blank = purchase cost)','Τιμή πώλησης ανά μονάδα (κενό = κόστος αγοράς)'),input(r.selling_price,v=>update(i,{selling_price:v}),'number'))}{date===today()&&product(r.product)?.purchase_unit_cost!=null&&<div className="text-sm text-teal-900"><div>{t("Median / unit","Διάμεσος / μον.")} · {stockEuro(stockStats.get(String(r.product))?.median)}</div>{t('Purchase cost per unit','Κόστος αγοράς ανά μονάδα')}: €{Number(product(r.product).purchase_unit_cost).toFixed(4)}{effectivePrice(r)!=null&&<div>{t('Material profit','Κέρδος υλικών')}: €{(Number(r.quantity)*(effectivePrice(r)-Number(product(r.product).purchase_unit_cost))).toFixed(2)}</div>}</div>}{date!==today()&&<div className="text-sm text-slate-600">{t('Historical purchase cost calculated when saved.','Το ιστορικό κόστος αγοράς υπολογίζεται κατά την αποθήκευση.')}</div>}{effectivePrice(r)!=null&&<div>{r.selling_price===''&&<span>{t('Automatic price','Αυτόματη τιμή')}: €{effectivePrice(r).toFixed(4)} · </span>}{t('Total sale','Σύνολο πώλησης')}: €{(Number(r.quantity)*effectivePrice(r)).toFixed(2)}</div>}</>}{tab==='Receive Stock'&&<>{field(t('Final purchase price per package (VAT included)','Τελική τιμή αγοράς ανά συσκευασία (με ΦΠΑ)'),input(r.price,v=>update(i,{price:v}),'number'))}{field(t('Units per package','Τεμάχια ανά συσκευασία'),input(r.units,v=>update(i,{units:v}),'number'))}</>}</div>{rows.length>1&&<button type="button" onClick={()=>setRows(old=>old.filter((_,j)=>j!==i))}>{t('Remove row','Αφαίρεση')}</button>}</div>)}{tab==='Receive Stock'?<><button className="rounded-xl border border-dashed border-teal-400 p-3 font-semibold text-teal-800 hover:bg-teal-50" onClick={()=>setRows(old=>[...old,blank()])}>+ {t('Add another product','Προσθήκη προϊόντος')}</button><div className="rounded-xl bg-teal-50 text-teal-950 p-5 flex items-center justify-between gap-3"><div><div className="text-sm opacity-80">{t('Final delivery value (VAT included)','Τελική αξία παραλαβής (με ΦΠΑ)')}</div><div className="text-2xl font-bold tabular-nums">€{deliveryTotal.toFixed(2)}</div></div><ClipboardList size={28}/></div><button className={btn} disabled={busy||!!stockFile||!supplier||!date||rows.some(r=>!r.product||Number(r.quantity)<=0||r.price==='' ||Number(r.units)<=0||Number(r.price)<0)} onClick={()=>save({action:'receive',supplier,date,rows})}>{busy?t('Saving...','Αποθήκευση...'):t('Save entire delivery','Αποθήκευση παραλαβής')}</button></>:<><button type="button" className="rounded-xl border border-dashed border-teal-400 p-3 font-semibold text-teal-800 hover:bg-teal-50" onClick={()=>setRows(old=>[...old,blank()])}>+ {t('Add another product','Προσθήκη προϊόντος')}</button><div className="rounded-xl bg-teal-50 text-teal-950 p-5"><div className="text-sm">{t('Estimated sales total','Εκτιμώμενο σύνολο πωλήσεων')}</div><div className="text-2xl font-bold">€{(rows.reduce((sum,r)=>sum+Math.round(Number(r.quantity||0)*(effectivePrice(r)??0)*100),0)/100).toFixed(2)}</div>{customerSale&&rows.some(r=>r.selling_price==='')&&<p className="text-sm">{t('Blank prices use purchase cost on the distribution date. Historical automatic prices are included after saving. If no cost is recorded, enter a price.','Οι κενές τιμές χρησιμοποιούν το κόστος αγοράς κατά την ημερομηνία χορήγησης. Οι ιστορικές αυτόματες τιμές προστίθενται μετά την αποθήκευση. Αν δεν υπάρχει κόστος, εισαγάγετε τιμή.')}</p>}</div><button className={btn} disabled={busy||!date||date>today()||!employee||!house||rows.some(r=>!r.product||!Number.isFinite(Number(r.quantity))||Number(r.quantity)<=0||(r.selling_price!==''&&(!Number.isFinite(Number(r.selling_price))||Number(r.selling_price)<0))||rows.filter(x=>x.product===r.product).reduce((sum,x)=>sum+Math.round(Number(x.quantity)*1000),0)>Math.round(Number(product(r.product)?.stock||0)*1000))} onClick={()=>save({action:'movement',date,employee,house:house==='company'?null:house,notes,rows:rows.map(r=>({product:r.product,quantity:r.quantity,selling_price:r.selling_price===''?null:r.selling_price}))})}>{busy?t('Saving...','Αποθήκευση...'):t('Save all stock distributions','Αποθήκευση όλων των χορηγήσεων')}</button></>}</>}
   {tab==='History'&&<>{historyTable('give')}{historyTable('receive')}{db.movements.some(r=>r.kind!=='issue')&&historyTable('other')}</>}
@@ -5023,6 +5037,45 @@ function VillaUtilityPanel({data,apiRequest}){
   </section>;
 }
 
+function UtilityReview({url,title,busy,onCancel,children}){
+  const dialog=useRef(null);
+  const [zoom,setZoom]=useState(100);
+  const [rotation,setRotation]=useState(0);
+  const t=(en,el)=>uiLanguage==="el"?el:en;
+  useEffect(()=>{
+    const node=dialog.current;
+    const previous=document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    node.showModal();
+    return ()=>{node.close();document.body.style.overflow=previous;};
+  },[]);
+  return createPortal(<dialog ref={dialog} aria-label={title} onCancel={e=>{e.preventDefault();if(!busy)onCancel();}}
+    className="m-auto overflow-hidden rounded-2xl bg-slate-100 p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/60"
+    style={{width:"97vw",maxWidth:"97vw",height:"94dvh",maxHeight:"94dvh"}}>
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="flex shrink-0 items-center justify-between gap-3 bg-teal-950 px-5 py-3 text-white">
+        <strong className="truncate">{title}</strong>
+        <button type="button" className="rounded-lg border border-white/40 px-3 py-1 text-sm" disabled={busy} onClick={onCancel}>{t("Cancel","Ακύρωση")} ×</button>
+      </header>
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 gap-3 p-3 lg:grid-cols-2 lg:grid-rows-1">
+        <section className="flex min-h-0 min-w-0 flex-col gap-2 rounded-xl border border-slate-200 bg-white p-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 text-sm text-teal-900">
+            <button type="button" className="rounded-lg bg-teal-50 px-3 py-1" aria-label={t("Zoom out","Σμίκρυνση")} disabled={zoom<=50} onClick={()=>setZoom(z=>z-25)}>−</button>
+            <button type="button" className="rounded-lg bg-teal-50 px-3 py-1" onClick={()=>setZoom(100)}>{zoom===100?t("Fit","Προσαρμογή"):zoom+"%"}</button>
+            <button type="button" className="rounded-lg bg-teal-50 px-3 py-1" aria-label={t("Zoom in","Μεγέθυνση")} disabled={zoom>=300} onClick={()=>setZoom(z=>z+25)}>+</button>
+            <button type="button" className="rounded-lg bg-teal-50 px-3 py-1" onClick={()=>setRotation(r=>(r+90)%360)}>↻ {t("Rotate","Περιστροφή")}</button>
+            {url&&<a href={url} target="_blank" rel="noopener noreferrer" className="underline">PDF ↗</a>}
+          </div>
+          <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-slate-100 p-1">
+            {url&&<InvoicePdfPreview url={url} zoom={zoom} rotation={rotation}/>}
+          </div>
+        </section>
+        <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain rounded-xl bg-white">{children}</div>
+      </div>
+    </div>
+  </dialog>,document.body);
+}
+
 function PlotUtilityBills({group,villa,month,bills,apiRequest,onSaved}) {
   const t=(en,el)=>uiLanguage==="el"?el:en;
   const openEntry=useContext(EntryContext);
@@ -5137,6 +5190,44 @@ function PlotUtilityBills({group,villa,month,bills,apiRequest,onSaved}) {
   function field(key,title,props={}){
     return <label className={label}>{title}<input {...props} className={input} value={form[key]??""} onChange={e=>change(key,e.target.value)}/></label>;
   }
+  function cancelReview(){setForm(null);setFile(null);setError("");}
+  const reviewForm=form&&(
+    <form onSubmit={save} className="space-y-4 rounded-xl border border-teal-100 bg-white p-4">
+      {error&&<p role="alert" className="error-banner">{error}</p>}
+      <p className="rounded-lg bg-teal-50 p-3 text-sm text-teal-900">{t("Compare the fields with the original. Complete the missing values before saving.","Ελέγξτε τα στοιχεία με βάση τον λογαριασμό και συμπληρώστε όσα λείπουν.")}</p>
+      <h4 className="font-bold text-teal-900">{kindLabel(form.bill_type)}</h4>
+      <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+        <label className={label}>{t("Bill type","Τύπος λογαριασμού")}<select className={input} required value={form.bill_type} onChange={e=>change("bill_type",e.target.value)}><option value="">{t("Select","Επιλέξτε")}</option><option value="water">{t("Water","Νερό")}</option><option value="electricity">{t("Electricity","Ρεύμα")}</option></select></label>
+        {form.bill_type&&<>
+        {(!villa||form.bill_type==="electricity")&&field("provider_name",t("Provider","Πάροχος"),{maxLength:200})}
+        {field("invoice_number",t("Bill number","Αριθμός λογαριασμού"),{maxLength:100,required:!!villa})}
+        {field("invoice_date",t("Invoice date","Ημερομηνία λογαριασμού"),{type:"date",required:true,max:getTodayLocalDate()})}
+        {field("billing_from",t("Billing period from","Περίοδος από"),{type:"date",required:true})}
+        {field("billing_to",t("Billing period to","Περίοδος έως"),{type:"date",required:true,min:form.billing_from})}
+        {field("total_amount",t("Total amount including VAT (€)","Συνολικό ποσό με ΦΠΑ (€)"),{type:"number",required:true,min:0,step:"0.01",max:"9999999999.99"})}
+        {field("meter_number",t("Meter number","Αριθμός ρολογιού"),{maxLength:100})}
+        {field("supply_number",t("Supply number","Αριθμός παροχής"),{maxLength:100})}
+        {form.bill_type==="water"&&villa&&<>
+          {field("startM3",t("Previous reading (m³)","Προηγούμενη ένδειξη (m³)"),{type:"number",min:0,step:"0.001"})}
+          {field("endM3",t("New reading (m³)","Νέα ένδειξη (m³)"),{type:"number",min:0,step:"0.001"})}
+        </>}
+        {field("consumption",form.bill_type==="water"?t("Consumption (litres)","Κατανάλωση (λίτρα)"):t("Consumption (kWh)","Κατανάλωση (kWh)"),{type:"number",required:!!villa,min:0,step:"0.01"})}
+        <div className="col-span-full grid gap-3 rounded-xl bg-teal-50 p-4 text-sm text-teal-950 sm:grid-cols-2">
+          <div>{t("Consumption period","Περίοδος κατανάλωσης")}<strong className="block">{form.billing_from&&form.billing_to?dateLabel(form.billing_from)+" – "+dateLabel(form.billing_to):"—"}</strong></div>
+          <div>{t("Consumption","Κατανάλωση")}<strong className="block">{form.consumption===""||form.consumption==null?"—":form.bill_type==="water"?Number(form.consumption)/1000+" m³":form.consumption+" kWh"}</strong></div>
+          <div>{t("Payment deadline (preview)","Λήξη πληρωμής (προβολή)")}<strong className="block">{form.due_date?dateLabel(form.due_date):"—"}</strong></div>
+          {form.bill_type==="water"&&form.startM3!==""&&form.endM3!==""&&form.startM3!=null&&form.endM3!=null&&<>
+            {!villa&&<div className="col-span-full">{t("Meter readings","Ενδείξεις μετρητή")} · {form.startM3} → {form.endM3} m³</div>}
+            {Math.abs((Number(form.endM3)-Number(form.startM3))*1000-Number(form.consumption))>0.005&&<strong className="col-span-full text-amber-900">{t("Check consumption against the readings.","Ελέγξτε την κατανάλωση με βάση τις ενδείξεις.")}</strong>}
+          </>}
+        </div>
+        <label className={label+" sm:col-span-2"}>{t("Notes","Σημειώσεις")}<textarea className={input} value={form.notes||""} onChange={e=>change("notes",e.target.value)}/></label>
+        </>}
+      </fieldset>
+      <p className="text-xs text-slate-600">{villa?t("Saved to this villa without adding a separate customer charge.","Αποθήκευση στην κατοικία χωρίς επιπλέον χρέωση πελάτη."):t("The bill is charged once in its invoice month and allocated using the plot shares at registration, without extra VAT.","Ο λογαριασμός χρεώνεται μία φορά στον μήνα έκδοσης και επιμερίζεται βάσει των χιλιοστών κατά την καταχώριση, χωρίς επιπλέον ΦΠΑ.")}</p>
+      <div className="sticky bottom-0 flex flex-wrap gap-2 border-t border-slate-100 bg-white py-3"><button type="submit" className="primary-button" disabled={busy||!form.bill_type}>{tr(busy?"Saving...":"Save record")}</button><button type="button" className="refresh-button" disabled={busy} onClick={cancelReview}>{tr("Cancel")}</button></div>
+    </form>
+  );
   return <section className="my-4 space-y-3 rounded-xl border border-teal-200 bg-slate-50 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3 className="font-bold text-slate-800">{villa?villa.name:t("Communal entries","Κοινόχρηστες εγγραφές")}</h3>
@@ -5156,43 +5247,8 @@ function PlotUtilityBills({group,villa,month,bills,apiRequest,onSaved}) {
     </div>
     <p className="text-xs text-slate-600">{t("Scan one utility bill at a time, including all its pages.","Σαρώστε έναν λογαριασμό κάθε φορά, με όλες τις σελίδες του.")}</p>
     {error&&<p role="alert" className="error-banner">{error}</p>}
-    {form&&<form onSubmit={save} className="space-y-4 rounded-xl border border-teal-100 bg-white p-4">
-      {previewUrl&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-teal-50 p-3 text-sm text-teal-900">
-        <span>{t("Check the dates, consumption and amount before saving.","Ελέγξτε τις ημερομηνίες, την κατανάλωση και το ποσό πριν την αποθήκευση.")}</span>
-        <a className="font-bold underline" href={previewUrl} target="_blank" rel="noopener noreferrer">{t("View scan","Προβολή σάρωσης")}</a>
-      </div>}
-      <h4 className="font-bold text-teal-900">{kindLabel(form.bill_type)}</h4>
-      <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <label className={label}>{t("Bill type","Τύπος λογαριασμού")}<select className={input} required value={form.bill_type} onChange={e=>change("bill_type",e.target.value)}><option value="">{t("Select","Επιλέξτε")}</option><option value="water">{t("Water","Νερό")}</option><option value="electricity">{t("Electricity","Ρεύμα")}</option></select></label>
-        {form.bill_type&&<>
-        {(!villa||form.bill_type==="electricity")&&field("provider_name",t("Provider","Πάροχος"),{maxLength:200})}
-        {field("invoice_number",t("Bill number","Αριθμός λογαριασμού"),{maxLength:100,required:!!villa})}
-        {field("invoice_date",t("Invoice date","Ημερομηνία λογαριασμού"),{type:"date",required:true,max:getTodayLocalDate()})}
-        {field("billing_from",t("Billing period from","Περίοδος από"),{type:"date",required:true})}
-        {field("billing_to",t("Billing period to","Περίοδος έως"),{type:"date",required:true,min:form.billing_from})}
-        {field("total_amount",t("Total amount including VAT (€)","Συνολικό ποσό με ΦΠΑ (€)"),{type:"number",required:true,min:0,step:"0.01",max:"9999999999.99"})}
-        {field("meter_number",t("Meter number","Αριθμός ρολογιού"),{maxLength:100})}
-        {field("supply_number",t("Supply number","Αριθμός παροχής"),{maxLength:100})}
-        {form.bill_type==="water"&&villa&&<>
-          {field("startM3",t("Previous reading (m³)","Προηγούμενη ένδειξη (m³)"),{type:"number",min:0,step:"0.001"})}
-          {field("endM3",t("New reading (m³)","Νέα ένδειξη (m³)"),{type:"number",min:0,step:"0.001"})}
-        </>}
-        {field("consumption",form.bill_type==="water"?t("Consumption (litres)","Κατανάλωση (λίτρα)"):t("Consumption (kWh)","Κατανάλωση (kWh)"),{type:"number",required:!!villa,min:0,step:"0.01"})}
-        <div className="col-span-full grid gap-3 rounded-xl bg-teal-50 p-4 text-sm text-teal-950 sm:grid-cols-3">
-          <div>{t("Consumption period","Περίοδος κατανάλωσης")}<strong className="block">{form.billing_from&&form.billing_to?dateLabel(form.billing_from)+" – "+dateLabel(form.billing_to):"—"}</strong></div>
-          <div>{t("Consumption","Κατανάλωση")}<strong className="block">{form.consumption===""||form.consumption==null?"—":form.bill_type==="water"?Number(form.consumption)/1000+" m³":form.consumption+" kWh"}</strong></div>
-          <div>{t("Payment deadline (preview)","Λήξη πληρωμής (προβολή)")}<strong className="block">{form.due_date?dateLabel(form.due_date):"—"}</strong></div>
-          {form.bill_type==="water"&&form.startM3!==""&&form.endM3!==""&&form.startM3!=null&&form.endM3!=null&&<>
-            {!villa&&<div className="col-span-full">{t("Meter readings","Ενδείξεις μετρητή")} · {form.startM3} → {form.endM3} m³</div>}
-            {Math.abs((Number(form.endM3)-Number(form.startM3))*1000-Number(form.consumption))>0.005&&<strong className="col-span-full text-amber-900">{t("Check consumption against the readings.","Ελέγξτε την κατανάλωση με βάση τις ενδείξεις.")}</strong>}
-          </>}
-        </div>
-        <label className={label+" sm:col-span-2"}>{t("Notes","Σημειώσεις")}<textarea className={input} value={form.notes||""} onChange={e=>change("notes",e.target.value)}/></label>
-        </>}
-      </fieldset>
-      <p className="text-xs text-slate-600">{villa?t("Saved to this villa without adding a separate customer charge.","Αποθήκευση στην κατοικία χωρίς επιπλέον χρέωση πελάτη."):t("The bill is charged once in its invoice month and allocated using the plot shares at registration, without extra VAT.","Ο λογαριασμός χρεώνεται μία φορά στον μήνα έκδοσης και επιμερίζεται βάσει των χιλιοστών κατά την καταχώριση, χωρίς επιπλέον ΦΠΑ.")}</p>
-      <div className="flex flex-wrap gap-2"><button type="submit" className="primary-button" disabled={busy||!form.bill_type}>{tr(busy?"Saving...":"Save record")}</button><button type="button" className="refresh-button" disabled={busy} onClick={()=>{setForm(null);setFile(null);setError("");}}>{tr("Cancel")}</button></div>
-    </form>}
+    {form&&(file?<UtilityReview url={previewUrl} title={(villa||group).name+" · "+kindLabel(form.bill_type)} busy={busy} onCancel={cancelReview}>{reviewForm}</UtilityReview>:reviewForm)}
+
     {villa&&bills.length>0&&<h4 className="font-semibold">{t("Latest bills","Πρόσφατοι λογαριασμοί")}</h4>}
     {bills.map(bill=><div key={bill.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
       <div><strong className="text-sm text-slate-800">{kindLabel(bill.bill_type)}{bill.provider_name?" · "+bill.provider_name:""}</strong><p className="text-xs text-slate-500">{dateLabel(bill.invoice_date)}{bill.invoice_number?" · "+bill.invoice_number:""}</p>{villa&&<p className="text-sm text-teal-800">{dateLabel(bill.billing_from)} – {dateLabel(bill.billing_to)} · {bill.bill_type==="water"?Number(bill.consumption)/1000+" m³":Number(bill.consumption)+" kWh"}</p>}</div>

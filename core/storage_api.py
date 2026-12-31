@@ -11,6 +11,75 @@ from .signals import refresh_material_periods
 from django.utils import timezone
 
 
+def _stock_code(product):
+    raw = product.supplier_code.strip().upper().removeprefix("ΕΙΔΗ-")
+    return raw.zfill(8) if raw.isdecimal() else ""
+
+
+def _stock_name(name):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if c.isalnum())
+
+
+def _suggest_name(item):
+    import base64, io
+    from PIL import Image
+    from .invoice_ocr import _read_panel
+    with Image.open(io.BytesIO(base64.b64decode(item["preview"]))) as image:
+        description = image.crop((round(image.width*.32),0,image.width-3,image.height))
+        try:
+            return " ".join(_read_panel(description, language="ell+eng").split())[:200]
+        except (OSError, RuntimeError):
+            return ""
+
+
+def _resolve_scanned_rows(rows, supplier):
+    # The caller locks the supplier and posts the full delivery atomically.
+    catalog = list(StorageProduct.objects.order_by("pk"))
+    result = []
+    for row in rows:
+        code = str(row.get("code") or "")
+        if not code:
+            if row.get("new_product"):
+                raise ValidationError("A new scanned product requires a supplier code.")
+            result.append(row)
+            continue
+        if not (code.isascii() and code.isdecimal() and len(code)==8):
+            raise ValidationError("Check the supplier product code.")
+        matches = [p for p in catalog if p.supplier_id in (None,supplier.pk) and _stock_code(p)==code]
+        if len(matches)>1 or (matches and not matches[0].active):
+            raise ValidationError(f"{code}: multiple or inactive matches. Check the stock catalogue.")
+        if row.get("new_product"):
+            name = " ".join(str(row.get("name") or "").split())
+            key = _stock_name(name)
+            if not key:
+                raise ValidationError(f"{code}: confirm a product name.")
+            if matches:
+                product = matches[0]
+                if key != _stock_name(product.name):
+                    raise ValidationError(f"{code}: already linked to {product.name}. Select that product.")
+            else:
+                duplicate = next((p for p in catalog if _stock_name(p.name)==key), None)
+                if duplicate:
+                    raise ValidationError(f"{name}: already exists. Select {duplicate.name} from stock.")
+                product = StorageProduct(name=name, supplier=supplier, supplier_code="ΕΙΔΗ-"+code,
+                    category=row["category"], unit=row["unit"], package_size=row["units"])
+                product.full_clean()
+                product.save()
+                catalog.append(product)
+        else:
+            product = StorageProduct.objects.select_for_update().get(pk=row["product"],active=True)
+            if matches and product.pk != matches[0].pk:
+                raise ValidationError(f"{code}: already linked to {matches[0].name}. Check the product code.")
+            if not matches and not product.supplier_code and product.supplier_id in (None,supplier.pk):
+                product.supplier = supplier
+                product.supplier_code = "ΕΙΔΗ-"+code
+                product.save(update_fields=["supplier","supplier_code"])
+                catalog = [product if p.pk==product.pk else p for p in catalog]
+        result.append(dict(row,product=product.pk))
+    return result
+
+
 class StorageManagerView(APIView):
     permission_classes = [BusinessAccess]
 
@@ -58,12 +127,15 @@ class StorageManagerView(APIView):
         for product in StorageProduct.objects.filter(active=True).only("pk","supplier_code","supplier_id"):
             if product.supplier_id and product.supplier_id != result["supplier"]:
                 continue
-            code = product.supplier_code.strip().upper().removeprefix("ΕΙΔΗ-")
-            if code.isdecimal() and (product.supplier_id or product.supplier_code.startswith("ΕΙΔΗ-")):
-                by_code.setdefault(code.zfill(8), []).append(product.pk)
+            code = _stock_code(product)
+            if code:
+                by_code.setdefault(code, []).append(product.pk)
         for item in result["items"]:
             matches = by_code.get(item["code"], [])
             item["product"] = matches[0] if len(matches)==1 else None
+            if not matches:
+                item["name"] = _suggest_name(item)
+                item["new_product"] = True
         return Response(result, headers={"Cache-Control":"private, no-store"})
 
     def post(self, request):
@@ -90,6 +162,8 @@ class StorageManagerView(APIView):
                     rows = d['rows']
                     if not rows:
                         raise ValidationError('Add at least one product.')
+                    if marker:
+                        rows = _resolve_scanned_rows(rows, supplier)
                     for row in sorted(rows, key=lambda r: int(r['product'])):
                         p = StorageProduct.objects.get(pk=row['product'], active=True)
                         StorageReceipt.objects.create(product=p, supplier=supplier, invoice=None, opening_stock=False, notes=marker, delivery_date=d['date'], quantity=row['quantity'], units_per_package=row.get('units', 1), net_unit_price=row.get('price', 0), vat=0, discount=0)
