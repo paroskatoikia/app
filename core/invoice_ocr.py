@@ -129,10 +129,17 @@ def extract(words,suppliers,own_tax_numbers=()):
             profile["tax_number"] = ocr_layout("paros_en_lefko")["tax_number"]
     profiles=[p for p in r['suppliers'] if p.get('tax_number') in tax or any(label(a) in label(top) for a in p['aliases'])]
     profile=profiles[0] if len(profiles)==1 else None
+    def compact(value):
+        return label(value).replace(' ', '')
     supplier_matches=[s for s in suppliers if re.sub(r'\D','',s.tax_number or '') in tax]
-    if not supplier_matches and profile:
-        supplier_matches=[s for s in suppliers if any(label(a)==label(s.name) or (len(label(a))>=6 and label(a) in label(s.name)) for a in profile['aliases'])]
+    if not supplier_matches:
+        supplier_matches=[s for s in suppliers if len(compact(s.name)) >= 6 and (compact(s.name) in compact(top) or (profile and any(compact(s.name) in compact(a) or compact(a) in compact(s.name) for a in profile['aliases'])))]
     supplier=supplier_matches[0] if len(supplier_matches)==1 else None
+    scanned_tax=next(iter(tax)) if len(tax)==1 else ''
+    if profile and profile.get('tax_number') in tax:
+        scanned_tax=profile['tax_number']
+    if supplier and scanned_tax and re.sub(r'\D','',supplier.tax_number or '') not in ('',scanned_tax):
+        notes.append('Supplier VAT conflicts with scanned invoice.'); supplier=None
     if not supplier: notes.append('Select existing supplier manually.')
     layouts=profile['layouts'] if profile else []
     full=(0,0,1,1); alias=g.get('label_aliases',{})
@@ -168,7 +175,7 @@ def extract(words,suppliers,own_tax_numbers=()):
     if not amount and amount!=0: notes.append('Total missing or ambiguous.')
     if len(numbers)!=1: notes.append('Invoice number missing or ambiguous.')
     if len(dates)!=1: notes.append('Issue date missing or ambiguous.')
-    return dict(suggested_supplier=supplier,suggested_supplier_name=supplier.name if supplier else profile['aliases'][0] if profile else top[:200],suggested_tax_number=supplier.tax_number if supplier else profile.get('tax_number') or '' if profile else next(iter(tax)) if len(tax)==1 else '',suggested_invoice_number=next(iter(numbers)) if len(numbers)==1 else '',suggested_invoice_date=next(iter(dates)) if len(dates)==1 else None,suggested_amount=amount,review_notes=' '.join(notes+['Verify every field and printed series against original.']))
+    return dict(suggested_supplier=supplier,suggested_supplier_name=supplier.name if supplier else profile['aliases'][0] if profile else top[:200],suggested_tax_number=scanned_tax,suggested_invoice_number=next(iter(numbers)) if len(numbers)==1 else '',suggested_invoice_date=next(iter(dates)) if len(dates)==1 else None,suggested_amount=amount,review_notes=' '.join(notes+['Verify every field and printed series against original.']))
 
 def suggest_document(data):
     from django.conf import settings

@@ -1962,6 +1962,28 @@ class PendingInvoiceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                 self.check_object_permissions(request, pending)
                 if pending.confirmed_at is not None:
                     raise APIValidationError('This document has already been confirmed.')
+                if request.data.get('update_supplier_tax') is True:
+                    import re
+                    if request.data.get(
+                            'company_fuel') or pending.ocr_status != PendingInvoice.OCRStatus.READY or not pending.suggested_supplier_id or str(
+                            pending.suggested_supplier_id) != str(request.data.get('supplier')):
+                        raise APIValidationError('Verify the OCR supplier before updating its VAT number.')
+                    tax = re.sub(r'\D', '', pending.suggested_tax_number or '')
+                    if len(tax) != 9 or (sum(int(tax[i]) * 2 ** (8 - i) for i in range(8)) % 11) % 10 != int(tax[-1]):
+                        raise APIValidationError('Scanned Greek VAT number is invalid.')
+                    suppliers = list(Supplier.objects.select_for_update().order_by('pk'))
+                    supplier = next((item for item in suppliers if item.pk == pending.suggested_supplier_id), None)
+                    if supplier is None:
+                        raise APIValidationError('Supplier no longer exists.')
+                    existing = re.sub(r'\D', '', supplier.tax_number or '')
+                    if existing and existing != tax:
+                        raise APIValidationError('Existing supplier VAT number conflicts with scanned VAT.')
+                    if any(item.pk != supplier.pk and re.sub(r'\D', '', item.tax_number or '') == tax for item in
+                           suppliers):
+                        raise APIValidationError('VAT number already belongs to another supplier.')
+                    if not existing:
+                        supplier.tax_number = tax
+                        supplier.save(update_fields=['tax_number'])
                 if request.data.get('grouped_villa'):
                     if request.data.get('ownership') != 'customer' or request.data.get(
                             'company_fuel') or request.data.get('special_project') or request.data.get('house'):
