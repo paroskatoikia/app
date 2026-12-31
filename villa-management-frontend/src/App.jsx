@@ -4218,6 +4218,41 @@ function stockEuro(value){
 function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOptions,receipts,supplier,date,today,save,disabled,t,blank}){
   const [markup,setMarkup]=useState('');
   const [zoom,setZoom]=useState(100);
+  const [trimmedPreview,setTrimmedPreview]=useState('');
+  useEffect(()=>{
+    setTrimmedPreview('');
+    setZoom(100);
+    if(!info.preview)return;
+    let cancelled=false;
+    const image=new Image();
+    image.onload=()=>{
+      if(cancelled)return;
+      try {
+        const w=image.naturalWidth,h=image.naturalHeight;
+        const canvas=document.createElement('canvas');
+        canvas.width=w;canvas.height=h;
+        const ctx=canvas.getContext('2d',{willReadFrequently:true});
+        ctx.drawImage(image,0,0);
+        const pixels=ctx.getImageData(0,0,w,h).data;
+        let left=w,right=-1,top=h,bottom=-1;
+        const cols=new Uint32Array(w), rows=new Uint32Array(h);
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+          const i=(y*w+x)*4;
+          if(pixels[i+3]>128 && Math.min(pixels[i],pixels[i+1],pixels[i+2])<180){cols[x]++;rows[y]++;}
+        }
+        for(let x=0;x<w;x++)if(cols[x]>=Math.max(2,Math.floor(h*0.001))){left=Math.min(left,x);right=x;}
+        for(let y=0;y<h;y++)if(rows[y]>=Math.max(2,Math.floor(w*0.001))){top=Math.min(top,y);bottom=y;}
+        if(right<=left||bottom<=top)return;
+        const pad=Math.max(8,Math.round(Math.min(w,h)*0.018));
+        left=Math.max(0,left-pad);top=Math.max(0,top-pad);right=Math.min(w-1,right+pad);bottom=Math.min(h-1,bottom+pad);
+        const crop=document.createElement('canvas');crop.width=right-left+1;crop.height=bottom-top+1;
+        crop.getContext('2d').drawImage(image,left,top,crop.width,crop.height,0,0,crop.width,crop.height);
+        if(!cancelled)setTrimmedPreview(crop.toDataURL('image/png'));
+      } catch { /* Keep original preview if trimming is unavailable. */ }
+    };
+    image.src='data:image/jpeg;base64,'+info.preview;
+    return ()=>{cancelled=true;};
+  },[info.preview]);
   const [accepted,setAccepted]=useState(false);
   const [override,setOverride]=useState(false);
   useEffect(()=>{setAccepted(false);setOverride(false)},[rows,info,supplier,date]);
@@ -4262,10 +4297,10 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
     </label>;
   }
   return <div className={info.preview?"stock-review-workspace":"grid min-w-0 gap-4"}>
-    <style>{` .stock-review-workspace {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;} .stock-review-invoice {min-width:0;min-height:0;display:flex;flex-direction:column;} .stock-review-image {height:65vh;min-height:0;overflow:auto;} .stock-review-products {min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;} .stock-review-products > * {flex-shrink:0;} @media (min-width: 900px) { .stock-review-workspace {grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:82vh;height:82dvh;max-height:82dvh;overflow:hidden;align-items:stretch;} .stock-review-invoice {height:100%;overflow:hidden;box-sizing:border-box;} .stock-review-image {height:0;flex:1 1 0;overflow:auto;} .stock-review-products {height:100%;max-height:100%;overflow-y:scroll;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:10px;box-sizing:border-box;} } `}</style>
-    {info.preview&&<aside className="stock-review-invoice rounded-xl border bg-slate-50 p-2">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><strong>{t("Original invoice","Αρχικό τιμολόγιο")}</strong><div className="flex items-center gap-3"><button type="button" onClick={()=>setZoom(z=>Math.max(75,z-25))}>−</button><button type="button" onClick={()=>setZoom(100)}>{zoom===100?t("Fit page","Πλήρης σελίδα"):zoom+"%"}</button><button type="button" onClick={()=>setZoom(z=>Math.min(250,z+25))}>+</button></div></div>
-      <div className="stock-review-image bg-white"><img alt={t("Original invoice","Αρχικό τιμολόγιο")} src={"data:image/jpeg;base64,"+info.preview} style={zoom===100?{width:"100%",height:"100%",objectFit:"contain",objectPosition:"top center"}:{width:zoom+"%",maxWidth:"none",height:"auto"}}/></div>
+    <style>{` .stock-review-workspace {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;} .stock-review-invoice {min-width:0;min-height:0;display:flex;flex-direction:column;} .stock-review-image {height:65vh;min-height:0;overflow:auto;} .stock-review-products {min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;} .stock-review-products > * {flex-shrink:0;} @media (min-width: 900px) { .stock-review-workspace {grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:82vh;height:82dvh;max-height:82dvh;overflow:hidden;align-items:stretch;} .stock-review-invoice {height:100%;overflow:hidden;box-sizing:border-box;} .stock-review-image {height:0;flex:1 1 0;overflow:auto;} .stock-review-products {height:100%;max-height:100%;overflow-y:scroll;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:10px;box-sizing:border-box;} } `}</style>
+    {info.preview&&<aside className="stock-review-invoice rounded-xl border bg-slate-50 p-1">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2"><strong>{t("Original invoice","Αρχικό τιμολόγιο")}</strong><div className="flex items-center gap-3"><button type="button" onClick={()=>setZoom(z=>Math.max(60,z-10))}>−</button><button type="button" onClick={()=>setZoom(100)}>{zoom===100?t("Fit width","Πλάτος σελίδας"):zoom+"%"}</button><button type="button" onClick={()=>setZoom(z=>Math.min(250,z+10))}>+</button></div></div>
+      <div className="stock-review-image bg-white"><img alt={t("Original invoice","Αρχικό τιμολόγιο")} src={trimmedPreview||("data:image/jpeg;base64,"+info.preview)} style={{display:"block",width:zoom+"%",maxWidth:"none",height:"auto",margin:zoom<100?"0 auto":"0"}}/></div>
     </aside>}
     <section className={info.preview?"stock-review-products":"grid min-w-0 content-start gap-4"} tabIndex={info.preview?0:undefined} aria-label={t("Scrollable product review","Κυλιόμενη λίστα προϊόντων")}>
     <div className="grid items-end gap-3 rounded-xl bg-slate-100 p-4 text-sm sm:grid-cols-2">
