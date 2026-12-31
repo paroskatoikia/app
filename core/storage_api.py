@@ -11,6 +11,11 @@ from .signals import refresh_material_periods
 from django.utils import timezone
 
 
+def _tax_digits(value):
+    import re
+    return re.sub(r"\D", "", str(value or ""))
+
+
 def _stock_code(product):
     raw = product.supplier_code.strip().upper().removeprefix("ΕΙΔΗ-")
     return raw.zfill(8) if raw.isdecimal() else ""
@@ -120,9 +125,11 @@ class StorageManagerView(APIView):
             result = scan_stock(upload.read(), int(request.data.get("page", 1)))
         except (OSError, RuntimeError) as exc:
             raise ValidationError("Unreadable invoice. Try another scan or enter manually.") from exc
-        suppliers = list(Supplier.objects.filter(tax_number=result["tax"])[:2])
+        suppliers = [s for s in Supplier.objects.all() if _tax_digits(s.tax_number) == result["tax"]]
         supplier = suppliers[0] if len(suppliers)==1 else None
         result["supplier"] = supplier.pk if supplier else None
+        result["supplier_name"] = supplier.name if supplier else result.get("supplier_name", "")
+        result["supplier_match_count"] = len(suppliers)
         by_code = {}
         for product in StorageProduct.objects.filter(active=True).only("pk","supplier_code","supplier_id"):
             if product.supplier_id and product.supplier_id != result["supplier"]:
@@ -153,7 +160,7 @@ class StorageManagerView(APIView):
                     marker = ""
                     if d.get("scan_number"):
                         number = str(d["scan_number"])
-                        if not number.isdecimal() or supplier.tax_number != "802329269":
+                        if not number.isdecimal() or _tax_digits(supplier.tax_number) != "802329269":
                             raise ValidationError("Verify the scanned supplier and number.")
                         year = date.fromisoformat(d["date"]).year
                         marker = f"Stock OCR · {year} · {number}"

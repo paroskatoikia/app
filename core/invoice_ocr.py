@@ -654,5 +654,5 @@ def _stock_table(image):
             total=str(amounts["payable"])
             verified=(net_sum==amounts["net"] and not any(item["issues"] for item in items)
                       and gross_sum.quantize(Decimal(".01"),ROUND_HALF_UP)==amounts["gross"])
-    return dict(tax=tax,number=numbers[0],date=dates.pop().isoformat(),
+    return dict(tax=tax,supplier_name=guide["supplier"],number=numbers[0],date=dates.pop().isoformat(),
                 total=total,verified=verified,items=items)
