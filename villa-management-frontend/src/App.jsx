@@ -4267,9 +4267,49 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
   };
   const keyOf=name=>String(name||"").normalize("NFKD").toLowerCase().replace(/ς/g,"σ").replace(/[^\p{L}\p{N}]/gu,"");
   const duplicate=r=>r.product==="new"&&r.name&&products.find(p=>keyOf(p.name)===keyOf(r.name));
-  const invalid=rows.filter(r=>!r.product||(r.source&&r.vat==="")||(r.product==="new"&&(!keyOf(r.name)||!r.category||!r.unit||duplicate(r)))||
-    (r.source&&!/^\d{8}$/.test(r.code))||!(Number(r.quantity)>0)||!(Number(r.units)>0)||r.price===''||!(Number(r.price)>=0)).length;
-  const ready=!disabled&&info.total!==''&&Number(info.total)>=0&&supplier&&date&&date<=today&&/^\d{4,8}$/.test(info.number)&&rows.length>0&&!invalid&&Number.isFinite(total)&&(!different||override)&&accepted;
+  const [attempted,setAttempted]=useState(false);
+  const validNumber=(v,min=0)=>v!==''&&v!=null&&Number.isFinite(Number(v))&&Number(v)>=min;
+  const rowErrors=r=>{
+    const e={};
+    if(!r.product||(r.product!=="new"&&!available.some(p=>String(p.id)===String(r.product))))e.product=t("Select a product","Επιλέξτε προϊόν");
+    if(r.source&&!/^\d{8}$/.test(r.code))e.code=t("Supplier code must have 8 digits","Ο κωδικός πρέπει να έχει 8 ψηφία");
+    if(r.source&&r.vat==="")e.vat=t("Select VAT","Επιλέξτε ΦΠΑ");
+    if(!validNumber(r.quantity)||Number(r.quantity)<=0)e.quantity=t("Enter a positive quantity","Συμπληρώστε θετική ποσότητα");
+    if(!validNumber(r.units)||Number(r.units)<=0)e.units=t("Enter units per package","Συμπληρώστε τεμάχια ανά συσκευασία");
+    if(!validNumber(r.price))e.price=t("Enter a valid purchase price","Συμπληρώστε έγκυρη τιμή αγοράς");
+    if(r.product==="new"){
+      if(!keyOf(r.name))e.name=t("Enter product name","Συμπληρώστε ονομασία");
+      else if(duplicate(r))e.name=t("Existing product: select ","Υπάρχον προϊόν: επιλέξτε ")+duplicate(r).name;
+      if(!r.category)e.category=t("Select category","Επιλέξτε κατηγορία");
+      if(!r.unit)e.unit=t("Select unit","Επιλέξτε μονάδα");
+    }
+    return e;
+  };
+  const errors=rows.map(rowErrors);
+  const invalid=errors.filter(e=>Object.keys(e).length).length;
+  const generalErrors=[];
+  if(!validNumber(info.total))generalErrors.push(t("Enter the invoice total","Συμπληρώστε το σύνολο τιμολογίου"));
+  if(!supplier)generalErrors.push(t("Select supplier","Επιλέξτε προμηθευτή"));
+  if(!date||date>today)generalErrors.push(t("Enter a valid invoice date (not in the future)","Συμπληρώστε έγκυρη ημερομηνία (όχι μελλοντική)"));
+  if(!/^\d{4,8}$/.test(info.number))generalErrors.push(t("Invoice number must contain 4–8 digits","Ο αριθμός τιμολογίου πρέπει να έχει 4–8 ψηφία"));
+  if(!rows.length||!Number.isFinite(total))generalErrors.push(t("Check delivery total and products","Ελέγξτε το σύνολο και τα προϊόντα"));
+  if(different&&!override)generalErrors.push(t("Confirm the difference from the invoice total","Επιβεβαιώστε τη διαφορά από το σύνολο τιμολογίου"));
+  if(!accepted)generalErrors.push(t("Confirm that you checked products, quantities and prices","Επιβεβαιώστε τον έλεγχο προϊόντων, ποσοτήτων και τιμών"));
+  const ready=!disabled&&!invalid&&!generalErrors.length;
+  const red=" !border-red-500 !bg-red-50";
+  const flag=(i,k)=>attempted&&errors[i]?.[k]?red:"";
+  const reviewPanel=useRef(null);
+  function confirmStock(){
+    setAttempted(true);
+    if(!ready){
+      const first=errors.findIndex(e=>Object.keys(e).length);
+      const panel=reviewPanel.current;
+      const target=first>=0?panel?.querySelector(`[data-stock-row="${first}"]`):panel?.querySelector('[data-stock-errors]');
+      if(panel&&target)panel.scrollTo({top:panel.scrollTop+target.getBoundingClientRect().top-panel.getBoundingClientRect().top-8,behavior:'smooth'});
+      return;
+    }
+    save({action:'receive',supplier,date,scan_number:info.number,rows:rows.map(({product,quantity,units,price,code,name,category,unit})=>({product,quantity,units,price,code,...(product==="new"?{new_product:true,name,category,unit}:{})}))});
+  }
   const control="mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-teal-500";
   function change(index,patch){
     setRows(old=>old.map((r,j)=>{
@@ -4293,7 +4333,7 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
   }
   function num(i,r,key,label,step){
     return <label className="min-w-0 text-xs font-semibold text-slate-600">{label}
-      <input className={control+((r[key]===''||r[key]==null||!Number.isFinite(Number(r[key]))||((key==='quantity'||key==='units')&&Number(r[key])<=0))?' !border-red-500 !bg-red-50':'')} type="number" step={step} min="0" value={r[key]??''} onChange={e=>change(i,{[key]:e.target.value})}/>
+      <input className={control+flag(i,key)+((r[key]===''||r[key]==null||!Number.isFinite(Number(r[key]))||((key==='quantity'||key==='units')&&Number(r[key])<=0))?' !border-red-500 !bg-red-50':'')} type="number" step={step} min="0" value={r[key]??''} onChange={e=>change(i,{[key]:e.target.value})}/>
     </label>;
   }
   return <div className={info.preview?"stock-review-workspace":"grid min-w-0 gap-4"}>
@@ -4302,7 +4342,7 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2"><strong>{t("Original invoice","Αρχικό τιμολόγιο")}</strong><div className="flex items-center gap-3"><button type="button" onClick={()=>setZoom(z=>Math.max(60,z-10))}>−</button><button type="button" onClick={()=>setZoom(100)}>{zoom===100?t("Fit width","Πλάτος σελίδας"):zoom+"%"}</button><button type="button" onClick={()=>setZoom(z=>Math.min(250,z+10))}>+</button></div></div>
       <div className="stock-review-image bg-white"><img alt={t("Original invoice","Αρχικό τιμολόγιο")} src={trimmedPreview||("data:image/jpeg;base64,"+info.preview)} style={{display:"block",width:zoom+"%",maxWidth:"none",height:"auto",margin:zoom<100?"0 auto":"0"}}/></div>
     </aside>}
-    <section className={info.preview?"stock-review-products":"grid min-w-0 content-start gap-4"} tabIndex={info.preview?0:undefined} aria-label={t("Scrollable product review","Κυλιόμενη λίστα προϊόντων")}>
+    <section ref={reviewPanel} className={info.preview?"stock-review-products":"grid min-w-0 content-start gap-4"} tabIndex={info.preview?0:undefined} aria-label={t("Scrollable product review","Κυλιόμενη λίστα προϊόντων")}>
     <div className="grid items-end gap-3 rounded-xl bg-slate-100 p-4 text-sm sm:grid-cols-2">
       <label>{t("Invoice number","Αριθμός τιμολογίου")}<input className={control} value={info.number} onChange={e=>setInfo({...info,number:e.target.value})}/></label>
       {info.manualTotal?<label>{t("Enter invoice total","Συμπληρώστε το σύνολο τιμολογίου")}<input type="number" step="0.01" min="0" className={control} value={info.total} onChange={e=>setInfo({...info,total:e.target.value})}/></label>:<div>{t("Scanned total","Σύνολο τιμολογίου")}<strong className="block text-lg">{info.total===""?"—":stockEuro(Number(info.total))}</strong></div>}
@@ -4314,11 +4354,12 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
     {rows.map((r,i)=>{
       const p=r.product==="new"?{stock:0}:available.find(x=>String(x.id)===r.product);
       const old=before.get(r.product),next=after.get(draftKey(r));
-      return <article key={i} className={'grid min-w-0 gap-3 rounded-xl border p-4 '+(p?'border-teal-200 bg-white':'border-amber-300 bg-amber-50')}>
+      return <article key={i} data-stock-row={i} className={'grid min-w-0 gap-3 rounded-xl border p-4 '+(attempted&&Object.keys(errors[i]).length?'border-red-500 bg-red-50':p?'border-teal-200 bg-white':'border-amber-300 bg-amber-50')}>
         <div className="flex items-center justify-between gap-2 text-sm font-semibold">
           <span>{i+1} · {r.source?.code||t("Manual row","Νέα γραμμή")} · {stockEuro(stockLineTotal(r))}</span>
           <button type="button" className="text-rose-700" disabled={rows.length===1} onClick={()=>setRows(old=>old.filter((_,j)=>j!==i))}>{t("Remove","Αφαίρεση")}</button>
         </div>
+        {attempted&&Object.keys(errors[i]).length>0&&<div role="alert" className="rounded-lg border border-red-400 bg-red-50 p-3 text-sm font-semibold text-red-800">{Object.entries(errors[i]).map(([key,message])=><div key={key}>{message}</div>)}</div>}
         {!!r.source?.issues?.length&&<div className="min-w-0 rounded-lg border border-red-300 bg-red-50 p-3">
           <strong className="text-sm text-red-800">{t("Check row","Έλεγχος γραμμής")} {i+1} · {r.source.issues.map(key=>reviewLabels[key]).join(" · ")}</strong>
           <div className="mt-2 overflow-auto rounded bg-white"><img src={"data:image/png;base64,"+r.source.line_preview} className="w-full min-w-[980px] max-w-none" alt={t("Original invoice row","Αρχική γραμμή τιμολογίου")}/></div>
@@ -4327,18 +4368,18 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
           <div>{r.source&&<><img className="w-full max-w-md rounded border bg-white" src={"data:image/png;base64,"+r.source.preview} alt={r.source.code}/>
           <div className="mt-1 text-xs text-slate-500">OCR · {r.source.quantity} × €{r.source.net_price} + {r.source.vat}%</div></>}</div>
           <label className="min-w-0 text-sm font-semibold">{p?t("Product","Προϊόν"):t("Select the matching product","Επιλέξτε το αντίστοιχο προϊόν")}
-            <SearchableSelect className={control} value={r.product} onChange={e=>change(i,{product:e.target.value})}><option value="">—</option>{r.source&&<option value="new">{t("+ Create new product","+ Δημιουργία προϊόντος")}</option>}{available.map(x=><option key={x.id} value={String(x.id)}>{x.name}</option>)}</SearchableSelect>
+            <SearchableSelect className={control+flag(i,"product")} value={r.product} onChange={e=>change(i,{product:e.target.value})}><option value="">—</option>{r.source&&<option value="new">{t("+ Create new product","+ Δημιουργία προϊόντος")}</option>}{available.map(x=><option key={x.id} value={String(x.id)}>{x.name}</option>)}</SearchableSelect>
           </label>
         </div>
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
           {r.source&&<label className="text-xs font-semibold text-slate-600">{t("Supplier code","Κωδικός είδους")}<input className={control+(!/^\d{8}$/.test(r.code)?" !border-red-500 !bg-red-50":"")} inputMode="numeric" maxLength={8} value={r.code} onChange={e=>change(i,{code:e.target.value.replace(/\D/g,"")})}/></label>}
           {r.product==="new"&&<div className="col-span-full grid gap-3 rounded-lg bg-amber-50 p-3 sm:grid-cols-2">
             <label className="col-span-full text-sm font-bold text-amber-900">{t("New product · verify the name or select an existing product above","Νέο είδος · ελέγξτε την ονομασία ή επιλέξτε υπάρχον προϊόν παραπάνω")}
-              <input className={control} maxLength={200} value={r.name} onChange={e=>change(i,{name:e.target.value})}/>
+              <input className={control+flag(i,"name")} maxLength={200} value={r.name} onChange={e=>change(i,{name:e.target.value})}/>
             </label>
             {duplicate(r)&&<span className="col-span-full text-sm font-semibold text-rose-800">{t("Already in stock. Select","Υπάρχει ήδη. Επιλέξτε")} {duplicate(r).name}</span>}
-            <label>{t("Category","Κατηγορία")}<select className={control} value={r.category} onChange={e=>change(i,{category:e.target.value})}>{categories.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
-            <label>{t("Unit","Μονάδα")}<select className={control} value={r.unit} onChange={e=>change(i,{unit:e.target.value})}>{unitOptions.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+            <label>{t("Category","Κατηγορία")}<select className={control+flag(i,"category")} value={r.category} onChange={e=>change(i,{category:e.target.value})}>{categories.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+            <label>{t("Unit","Μονάδα")}<select className={control+flag(i,"unit")} value={r.unit} onChange={e=>change(i,{unit:e.target.value})}>{unitOptions.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
           </div>}
           {num(i,r,'quantity',t("Packages","Συσκευασίες"),'.001')}
           {num(i,r,'units',t("Units / pack","Τεμάχια / συσκ."),'.001')}
@@ -4358,10 +4399,11 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
     })}
     <button type="button" className="rounded-xl border border-dashed border-teal-500 p-3 font-semibold text-teal-800" onClick={()=>setRows(old=>[...old,{...blank(),net:''}])}>+ {t("Add product row","Προσθήκη γραμμής")}</button>
     <div className="grid gap-3 rounded-xl bg-slate-900 p-5 text-sm text-white">
+      {attempted&&(invalid>0||generalErrors.length>0)&&<div data-stock-errors role="alert" className="rounded-lg border border-red-400 bg-red-50 p-3 text-red-900"><strong>{t("Cannot save yet. Please correct:","Δεν είναι δυνατή η αποθήκευση. Διορθώστε:")}</strong>{generalErrors.map((message,i)=><div key={i}>{message}</div>)}{errors.map((e,i)=>Object.keys(e).length>0&&<button key={i} type="button" className="block text-left underline" onClick={()=>{const panel=reviewPanel.current;const target=panel?.querySelector(`[data-stock-row="${i}"]`);if(panel&&target)panel.scrollTo({top:panel.scrollTop+target.getBoundingClientRect().top-panel.getBoundingClientRect().top-8,behavior:'smooth'});}}>{t("Row","Γραμμή")} {i+1}: {Object.values(e).join(" · ")}</button>)}</div>}
       {!!invalid&&<strong className="text-amber-300">{t("Rows requiring review","Γραμμές για έλεγχο")} · {invalid}</strong>}
       {different&&<label className="text-amber-300"><input type="checkbox" checked={override} onChange={e=>setOverride(e.target.checked)}/> {t("I checked the difference from the invoice","Έλεγξα τη διαφορά από το τιμολόγιο")} ({stockEuro(total-Number(info.total))})</label>}
       <label><input type="checkbox" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/> {t("I checked products, quantities and prices.","Έλεγξα τα προϊόντα, τις ποσότητες και τις τιμές.")}</label>
-      <button type="button" className="rounded-lg bg-teal-600 p-3 font-bold text-white disabled:opacity-40" disabled={!ready} onClick={()=>save({action:'receive',supplier,date,scan_number:info.number,rows:rows.map(({product,quantity,units,price,code,name,category,unit})=>({product,quantity,units,price,code,...(product==="new"?{new_product:true,name,category,unit}:{})}))})}>
+      <button type="button" className="rounded-lg bg-teal-600 p-3 font-bold text-white disabled:opacity-40" disabled={disabled} onClick={confirmStock}>
         {t("Confirm and update stock","Επιβεβαίωση και ενημέρωση αποθήκης")} · {stockEuro(total)}
       </button>
     </div>
