@@ -4261,12 +4261,12 @@ function StockScanReview({info,setInfo,rows,setRows,products,categories,unitOpti
       <input className={control+((r[key]===''||r[key]==null||!Number.isFinite(Number(r[key]))||((key==='quantity'||key==='units')&&Number(r[key])<=0))?' !border-red-500 !bg-red-50':'')} type="number" step={step} min="0" value={r[key]??''} onChange={e=>change(i,{[key]:e.target.value})}/>
     </label>;
   }
-  return <div className="grid min-w-0 gap-4 xl:grid-cols-2 xl:items-start">
-    {info.preview&&<aside className="min-w-0 rounded-xl border bg-slate-50 p-3 xl:sticky xl:top-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><strong>{t("Original invoice","Αρχικό τιμολόγιο")}</strong><div className="flex items-center gap-3"><button type="button" onClick={()=>setZoom(z=>Math.max(75,z-25))}>−</button><span>{zoom}%</span><button type="button" onClick={()=>setZoom(z=>Math.min(250,z+25))}>+</button></div></div>
-      <div className="max-h-[75vh] overflow-auto bg-white"><img alt={t("Original invoice","Αρχικό τιμολόγιο")} src={"data:image/jpeg;base64,"+info.preview} style={{width:zoom+"%",maxWidth:"none"}}/></div>
+  return <div className={"grid min-w-0 gap-4 "+(info.preview?"lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:h-[86dvh] lg:items-stretch":"")}>
+    {info.preview&&<aside className="flex min-h-0 min-w-0 flex-col rounded-xl border bg-slate-50 p-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><strong>{t("Original invoice","Αρχικό τιμολόγιο")}</strong><div className="flex items-center gap-3"><button type="button" onClick={()=>setZoom(z=>Math.max(75,z-25))}>−</button><button type="button" onClick={()=>setZoom(100)}>{zoom===100?t("Fit page","Πλήρης σελίδα"):zoom+"%"}</button><button type="button" onClick={()=>setZoom(z=>Math.min(250,z+25))}>+</button></div></div>
+      <div className="min-h-0 flex-1 overflow-auto bg-white" style={{height:"76dvh"}}><img alt={t("Original invoice","Αρχικό τιμολόγιο")} src={"data:image/jpeg;base64,"+info.preview} style={zoom===100?{width:"100%",height:"100%",objectFit:"contain",objectPosition:"top center"}:{width:zoom+"%",maxWidth:"none",height:"auto"}}/></div>
     </aside>}
-    <section className="grid min-w-0 gap-4">
+    <section className={"grid min-w-0 content-start gap-4 "+(info.preview?"lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-2":"")}>
     <div className="grid items-end gap-3 rounded-xl bg-slate-100 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
       <label>{t("Invoice number","Αριθμός τιμολογίου")}<input className={control} value={info.number} onChange={e=>setInfo({...info,number:e.target.value})}/></label>
       {info.manualTotal?<label>{t("Enter invoice total","Συμπληρώστε το σύνολο τιμολογίου")}<input type="number" step="0.01" min="0" className={control} value={info.total} onChange={e=>setInfo({...info,total:e.target.value})}/></label>:<div>{t("Scanned total","Σύνολο τιμολογίου")}<strong className="block text-lg">{info.total===""?"—":stockEuro(Number(info.total))}</strong></div>}
